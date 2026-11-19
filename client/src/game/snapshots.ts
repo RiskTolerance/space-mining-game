@@ -1,0 +1,103 @@
+import { Quaternion, Vector3 } from "three";
+
+import type { EntityId } from "../net/protocol/EntityId";
+import type { EntityKind } from "../net/protocol/EntityKind";
+import type { EntityState } from "../net/protocol/EntityState";
+import type { PlayerId } from "../net/protocol/PlayerId";
+import type { ServerMsg } from "../net/protocol/ServerMsg";
+
+export type SnapshotMsg = Extract<ServerMsg, { type: "snapshot" }>;
+
+/** An entity as it should be drawn this frame. */
+export interface EntityFrame {
+  id: EntityId;
+  kind: EntityKind;
+  owner: PlayerId | null;
+  position: Vector3;
+  orientation: Quaternion;
+}
+
+/**
+ * Render this far behind the estimated server time, so there's almost always
+ * a newer snapshot to interpolate toward (3 ticks at 30 Hz).
+ */
+const INTERPOLATION_DELAY_MS = 100;
+const MAX_SNAPSHOTS = 64;
+/** How quickly the server-clock estimate follows new samples. */
+const CLOCK_SMOOTHING = 0.05;
+/** Snap the clock estimate instead of easing when it's off by more than this. */
+const CLOCK_RESYNC_MS = 250;
+
+interface StoredSnapshot {
+  tick: number;
+  entities: Map<EntityId, EntityState>;
+}
+
+/**
+ * Buffers server snapshots and produces smoothly interpolated entity state
+ * for any local render time. Snapshots arrive at the tick rate (with jitter);
+ * frames render at the display rate.
+ */
+export class SnapshotBuffer {
+  private snapshots: StoredSnapshot[] = [];
+  private tickMs = 1000 / 30;
+  /** Estimated (server time − local time) in ms. Null until the first snapshot. */
+  private clockOffsetMs: number | null = null;
+
+  reset(tickRate: number): void {
+    this.snapshots = [];
+    this.tickMs = 1000 / tickRate;
+    this.clockOffsetMs = null;
+  }
+
+  get latestTick(): number | null {
+    return this.snapshots.at(-1)?.tick ?? null;
+  }
+
+  push(msg: SnapshotMsg, now: number): void {
+    const latest = this.latestTick;
+    if (latest !== null && msg.tick <= latest) return;
+
+    this.snapshots.push({ tick: msg.tick, entities: new Map(msg.entities.map((e) => [e.id, e])) });
+    if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
+
+    const sample = msg.tick * this.tickMs - now;
+    if (this.clockOffsetMs === null || Math.abs(sample - this.clockOffsetMs) > CLOCK_RESYNC_MS) {
+      this.clockOffsetMs = sample;
+    } else {
+      this.clockOffsetMs += (sample - this.clockOffsetMs) * CLOCK_SMOOTHING;
+    }
+  }
+
+  /** Entity state at local time `now` (a `performance.now()` timestamp). */
+  sample(now: number): EntityFrame[] {
+    if (this.clockOffsetMs === null) return [];
+    const renderTick = (now + this.clockOffsetMs - INTERPOLATION_DELAY_MS) / this.tickMs;
+
+    // Newest snapshot at or before renderTick (or the oldest we have).
+    let i = this.snapshots.length - 1;
+    while (i > 0 && this.snapshots[i]!.tick > renderTick) i--;
+    const from = this.snapshots[i];
+    if (!from) return [];
+    const to = this.snapshots[i + 1] ?? from;
+    const span = to.tick - from.tick;
+    const t = span > 0 ? Math.min(Math.max((renderTick - from.tick) / span, 0), 1) : 0;
+
+    const frames: EntityFrame[] = [];
+    const target = new Vector3();
+    const targetRot = new Quaternion();
+    for (const [id, next] of to.entities) {
+      const prev = from.entities.get(id) ?? next; // just spawned: no history yet
+      frames.push({
+        id,
+        kind: next.kind,
+        owner: next.owner,
+        position: new Vector3().fromArray(prev.position).lerp(target.fromArray(next.position), t),
+        orientation: new Quaternion()
+          .fromArray(prev.orientation)
+          .slerp(targetRot.fromArray(next.orientation), t),
+      });
+    }
+    return frames;
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "space-sim",
+  "private": true,
+  "workspaces": ["client"],
+  "scripts": {
+    "dev": "concurrently --kill-others --names server,client --prefix-colors cyan,magenta \"cargo run -p server\" \"npm run dev -w client\"",
+    "build": "cargo build --release -p server && npm run build -w client",
+    "start": "./target/release/server",
+    "gen:protocol": "cargo test -p server export_bindings",
+    "check": "cargo test && cargo clippy --all-targets -- -D warnings && npm run typecheck -w client"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}
