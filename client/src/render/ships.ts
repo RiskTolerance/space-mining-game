@@ -1,10 +1,10 @@
 import * as THREE from "three";
 
-import { RESOURCE_INFO, SLOT_COLORS } from "../game/resources";
+import { RESOURCE_INFO, TUG_COLORS } from "../game/resources";
 import type { EntityFrame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
-import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Resource } from "../net/protocol/Resource";
+import type { ShipState } from "../net/protocol/ShipState";
 import {
   beamGeometry,
   beamMaterial,
@@ -16,7 +16,7 @@ import {
 import { type Model, placeholderShip } from "./models";
 import type { Particles } from "./particles";
 
-/** The material in prospector.glb that is repainted in the crew colour. */
+/** The material in prospector.glb that is repainted in the tug's colour. */
 const ACCENT_MATERIAL = "Accent";
 const PLUME_RADIUS = 0.9; // m at the nozzle
 const PLUME_LENGTH = 20; // m at throttle 1
@@ -40,12 +40,13 @@ interface ShipVisual {
   readonly impactGlow: THREE.Sprite;
   accents: THREE.Mesh[];
   laser: THREE.Vector3;
-  slot: number;
+  /** Tug number the accents are painted for; -1 before the first sync. */
+  tug: number;
   sparkDebt: number;
 }
 
 /**
- * Draws the crew's tugs: hull (painted in the pilot's colour), drive plume
+ * Draws the crew's tugs: hull (painted in the tug's colour), drive plume
  * scaled by throttle, and the mining beam with sparks where it cuts.
  */
 export class ShipRenderer {
@@ -53,7 +54,7 @@ export class ShipRenderer {
 
   private readonly visuals = new Map<EntityId, ShipVisual>();
   private model: Model = placeholderShip();
-  private readonly accentMaterials = SLOT_COLORS.map(
+  private readonly accentMaterials = TUG_COLORS.map(
     (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }),
   );
   private readonly particles: Particles;
@@ -63,7 +64,7 @@ export class ShipRenderer {
   }
 
   setModel(model: Model): void {
-    // Keep the model's own Accent shading, just recoloured per slot.
+    // Keep the model's own Accent shading, just recoloured per tug.
     const source = findAccent(model.scene);
     if (source) {
       for (const mat of this.accentMaterials) {
@@ -82,14 +83,14 @@ export class ShipRenderer {
 
   sync(
     ships: readonly EntityFrame[],
-    players: ReadonlyMap<EntityId, PlayerState>,
+    states: ReadonlyMap<EntityId, ShipState>,
     rocks: RockLookup,
     time: number,
     dt: number,
   ): void {
     const seen = new Set<EntityId>();
     for (const ship of ships) {
-      const player = players.get(ship.id);
+      const state = states.get(ship.id);
       let visual = this.visuals.get(ship.id);
       if (!visual) {
         visual = this.createVisual();
@@ -97,20 +98,20 @@ export class ShipRenderer {
       }
       seen.add(ship.id);
 
-      const slot = player?.slot ?? 0;
-      if (visual.slot !== slot) {
-        visual.slot = slot;
+      const tug = state?.tug ?? 0;
+      if (visual.tug !== tug) {
+        visual.tug = tug;
         for (const mesh of visual.accents)
-          mesh.material = this.accentMaterials[slot % this.accentMaterials.length]!;
+          mesh.material = this.accentMaterials[tug % this.accentMaterials.length]!;
       }
 
-      const docked = player?.docked ?? false;
+      const docked = state?.docked ?? false;
       visual.root.visible = !docked;
       visual.root.position.copy(ship.position);
       visual.root.quaternion.copy(ship.orientation);
 
       this.updatePlume(visual, docked ? 0 : ship.throttle, time);
-      this.updateBeam(visual, docked ? null : (player?.mining ?? null), rocks, time, dt);
+      this.updateBeam(visual, docked ? null : (state?.mining ?? null), rocks, time, dt);
     }
 
     for (const [id, visual] of this.visuals) {
@@ -144,7 +145,7 @@ export class ShipRenderer {
       impactGlow,
       accents: [],
       laser: new THREE.Vector3(),
-      slot: -1,
+      tug: -1,
       sparkDebt: 0,
     };
     this.setBody(visual);
@@ -161,7 +162,7 @@ export class ShipRenderer {
     body.traverse((obj) => {
       if (obj instanceof THREE.Mesh && isAccent(obj.material)) visual.accents.push(obj);
     });
-    const accent = this.accentMaterials[Math.max(visual.slot, 0) % this.accentMaterials.length]!;
+    const accent = this.accentMaterials[Math.max(visual.tug, 0) % this.accentMaterials.length]!;
     for (const mesh of visual.accents) mesh.material = accent;
 
     const drive = this.model.anchors.get("Drive") ?? new THREE.Vector3(0, 0, 8);

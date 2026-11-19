@@ -5,8 +5,7 @@ import type { AsteroidField } from "../game/field";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame, Frame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
-import type { PlayerId } from "../net/protocol/PlayerId";
-import type { PlayerState } from "../net/protocol/PlayerState";
+import type { ShipState } from "../net/protocol/ShipState";
 import type { Resource } from "../net/protocol/Resource";
 import type { Rules } from "../net/protocol/Rules";
 import { AsteroidRenderer } from "./asteroids";
@@ -30,7 +29,8 @@ const LOOK_ABOVE = 7;
 
 export interface ViewState {
   frame: Frame | null;
-  playerId: PlayerId | null;
+  /** The tug the local player is aboard: the floating origin follows it. */
+  ownShip: EntityId | null;
   field: AsteroidField;
   /** Emphasise the delivery zone (0..1). */
   dockEmphasis: number;
@@ -183,14 +183,14 @@ export class View {
     const frame = state.frame;
     const ships: EntityFrame[] = [];
     let mothership: EntityFrame | undefined;
-    const players = new Map<EntityId, PlayerState>();
-    for (const p of frame?.players ?? []) players.set(p.ship, p);
+    const states = new Map<EntityId, ShipState>();
+    for (const s of frame?.ships ?? []) states.set(s.id, s);
     for (const e of frame?.entities ?? []) {
       if (e.kind === "mothership") mothership = e;
       else ships.push(e);
     }
 
-    const own = ships.find((e) => e.owner !== null && e.owner === state.playerId);
+    const own = ships.find((e) => e.id === state.ownShip);
     if (own) this.origin.copy(own.position);
     else if (mothership) this.origin.copy(mothership.position).add(this.mothership.dockOffset);
     this.world.position.copy(this.origin).negate();
@@ -212,7 +212,7 @@ export class View {
       this.cameraWorld(new THREE.Vector3()),
     );
     this.asteroids.sync(state.field, dt, time);
-    this.ships.sync(ships, players, (id) => this.rock(id), time, dt);
+    this.ships.sync(ships, states, (id) => this.rock(id), time, dt);
     this.particles.update(dt);
   }
 

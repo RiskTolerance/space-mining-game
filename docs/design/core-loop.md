@@ -298,7 +298,7 @@ That makes about three hours per campaign, saved between stages.
 
 In rough build order:
 
-1. **Crew model:** tugs that exist independently of players, two seats, inputs by seat, cargo on the ship (see the research README).
+1. **Crew model** (done): tugs that exist independently of players, two seats, inputs by seat, cargo on the ship. Tab switches seats in a tug and T changes tugs at the Meridian. Until an autopilot exists, a player alone in a tug works both seats.
 2. **Propellant and mass:** `propellant` on each ship, acceleration from total mass in place of `LADEN_PENALTY`, refuelling at the bay drawn from the water line, and exhaust speed and tank size in `Rules`.
 3. **Cockpit** (the cutter and maintenance work build on it):
    - stages 0–2 of the cockpit note: a `Cockpit` empty and a two-seat interior model, the cockpit camera with V to switch views, the two-pass render, and client-side prediction of the ship's attitude;

@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { crewed } from "../game/crew";
   import { formatClock } from "../game/resources";
-  import type { PlayerState } from "../net/protocol/PlayerState";
+  import type { ShipState } from "../net/protocol/ShipState";
   import type { HudState } from "./state.svelte";
 
-  let { hud, me }: { hud: HudState; me: PlayerState | null } = $props();
+  let { hud, myShip }: { hud: HudState; myShip: ShipState | null } = $props();
 
   /** Big centred message for connection trouble and the end-of-level phases. */
   const banner = $derived.by((): { title: string; detail: string } | null => {
@@ -16,12 +17,13 @@
     if (hud.status !== "open") return { title: "Connecting", detail: "Reaching the game server…" };
     const mission = hud.mission;
     if (mission?.phase === "recall") {
-      const aboard = hud.players.filter((p) => p.docked).length;
+      const tugs = hud.ships.filter(crewed);
+      const aboard = tugs.filter((s) => s.docked).length;
       const clock = formatClock(mission.timer ?? 0);
       return {
         title: "Quotas met · all hands return",
-        detail: me?.docked
-          ? `Aboard. ${aboard}/${hud.players.length} ships docked · departing in ${clock}`
+        detail: myShip?.docked
+          ? `Aboard. ${aboard}/${tugs.length} tugs docked · departing in ${clock}`
           : `Fly into the cargo bay · drive ignition in ${clock}`,
       };
     }

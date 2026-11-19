@@ -4,7 +4,7 @@ Co-op multiplayer space sim. Authoritative Rust server, three.js client, WebSock
 
 ## The game
 
-Near-future hard sci-fi: no aliens, no energy weapons, ships built like flying skyscrapers. Up to four players crew mining tugs out of an Earth expedition ship, the **EEV Meridian**, which is parked at the edge of an asteroid belt and can't move on until it's resupplied.
+Near-future hard sci-fi: no aliens, no energy weapons, ships built like flying skyscrapers. Up to four players crew two mining tugs, a pilot and a cutter in each, out of an Earth expedition ship, the **EEV Meridian**, which is parked at the edge of an asteroid belt and can't move on until it's resupplied.
 
 **Level 1: Belt resupply.** The Meridian needs three things:
 
@@ -14,7 +14,7 @@ Near-future hard sci-fi: no aliens, no energy weapons, ships built like flying s
 | Nickel-iron | Rusty rocks, through the middle       | Structural metal for repairs      |
 | Platinum    | Dark rocks with bright veins, deepest | Drive and electronics parts; rare |
 
-Fly to a rock, hold **Space** to cut it with the mining laser (it has to be within 80 m), fill your 60 t hold, and fly back into the delivery zone off the Meridian's starboard cargo bay, where cargo unloads automatically. A full hold makes the tug sluggish. When every quota is met the crew is recalled: fly into the bay (or wait for the 90 s timer to reel you in), the Meridian lights its drive and burns out of the belt, and after a summary the next belt is generated.
+The pilot flies the tug to a rock and the cutter holds **Space** to cut it with the mining laser (it has to be within 80 m). Alone in a tug, you do both. Fill the tug's 60 t hold, and fly back into the delivery zone off the Meridian's starboard cargo bay, where cargo unloads automatically. A full hold makes the tug sluggish. When every quota is met the crew is recalled: fly into the bay (or wait for the 90 s timer to reel you in), the Meridian lights its drive and burns out of the belt, and after a summary the next belt is generated.
 
 ## Getting started
 
@@ -25,7 +25,7 @@ bun install
 bun run dev
 ```
 
-Then open http://localhost:5173. Open more tabs for more crew (up to four; a fifth is told the crew is full and retries every few seconds).
+Then open http://localhost:5173. Open more tabs for more crew (up to four; a fifth is told the crew is full and retries every few seconds). Players fill Tug 1 (pilot, then cutter) before Tug 2; an empty tug waits in the Meridian's cargo bay.
 
 | Input         |                                                                  |
 | ------------- | ---------------------------------------------------------------- |
@@ -33,6 +33,8 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 | **Q / E**     | Thrust down / up                                                 |
 | **Shift**     | Burn harder (3× thrust)                                          |
 | **Space**     | Mine the targeted rock (the one nearest your line of sight)      |
+| **Tab**       | Switch seats in your tug (swaps with whoever sits there)         |
+| **T**         | Change tug: take a free seat in the other one, at the Meridian   |
 | Drag / scroll | Orbit / zoom the camera                                          |
 | `` ` ``       | Debug overlay                                                    |
 
@@ -66,12 +68,12 @@ server/src/
   net.rs           one reader + writer task per WebSocket
   protocol.rs      every wire message; the source of truth for both sides
   game/mod.rs      fixed-tick game loop; owns all state; crew cap, field resync
-  game/world.rs    ships, mining, cargo, the mothership and the mission phases
+  game/world.rs    tugs and seats, mining, cargo, the mothership and the mission phases
   game/field.rs    seeded asteroid belt generation
 client/src/
   main.ts          wires everything together; targeting and input sending
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
-  game/            snapshot interpolation, asteroid field store, targeting, resource names/colours
+  game/            snapshot interpolation, asteroid field store, targeting, crew seats, resource names/colours
   render/view.ts   renderer, chase camera, floating origin, frame timing
   render/          ships, mothership, procedural asteroids, drive plumes, particles, backdrop
   input/           keyboard → thrust, burn, mine
@@ -122,10 +124,10 @@ Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/w
 
 Modelled in Blender (`assets/*.blend`) and exported as glTF binary to `client/public/models/`: metres, nose toward -Z, +Y up (Blender: nose +Y, up +Z; the exporter converts). The client finds parts by name:
 
-| Model            | Size   | Named empties                                   | Materials the code looks for        |
-| ---------------- | ------ | ----------------------------------------------- | ----------------------------------- |
-| `prospector.glb` | ~16 m  | `Drive` (nozzle exit), `Laser` (emitter tip)    | `Accent` is repainted per crew slot |
-| `mothership.glb` | ~400 m | `Drive` (nozzle exit), `Dock` (cargo bay mouth) | `Light` emission is capped          |
+| Model            | Size   | Named empties                                   | Materials the code looks for  |
+| ---------------- | ------ | ----------------------------------------------- | ----------------------------- |
+| `prospector.glb` | ~16 m  | `Drive` (nozzle exit), `Laser` (emitter tip)    | `Accent` is repainted per tug |
+| `mothership.glb` | ~400 m | `Drive` (nozzle exit), `Dock` (cargo bay mouth) | `Light` emission is capped    |
 
 The server doesn't load models. Its collision hull for the Meridian (a capsule of radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) are hand-matched to `mothership.glb`, so keep them in step if the hull changes. If a model fails to load, the client draws a simple stand-in.
 

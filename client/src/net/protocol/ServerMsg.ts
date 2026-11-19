@@ -5,11 +5,16 @@ import type { MissionState } from "./MissionState";
 import type { PlayerId } from "./PlayerId";
 import type { PlayerState } from "./PlayerState";
 import type { Rules } from "./Rules";
+import type { ShipState } from "./ShipState";
 
 /**
  * Server → client.
  */
 export type ServerMsg = { "type": "welcome", playerId: PlayerId, tickRate: number, rules: Rules, } | { "type": "full", maxPlayers: number, } | { "type": "pong", clientTime: number, } | { "type": "field", asteroids: Array<AsteroidState>, } | { "type": "snapshot", tick: number, entities: Array<EntityState>, players: Array<PlayerState>, 
+/**
+ * Every tug, crewed or not.
+ */
+ships: Array<ShipState>, 
 /**
  * Only asteroids that changed this tick. `remaining == 0` means it
  * was mined out and is gone.

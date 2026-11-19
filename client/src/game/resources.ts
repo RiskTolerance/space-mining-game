@@ -10,11 +10,11 @@ export const RESOURCE_INFO: Record<Resource, { name: string; short: string; colo
   platinum: { name: "Platinum", short: "PGM", color: "#d9cffc" },
 };
 
-/** Crew paint, by slot. Matches the ship accent colours. */
-export const SLOT_COLORS = ["#4fd1ff", "#ffb347", "#7ee081", "#ff6fa8"] as const;
+/** Tug paint, by tug number. Matches the hull accent colours and marks each tug's crew in the UI. */
+export const TUG_COLORS = ["#4fd1ff", "#ffb347", "#7ee081", "#ff6fa8"] as const;
 
-export function slotColor(slot: number): string {
-  return SLOT_COLORS[slot % SLOT_COLORS.length]!;
+export function tugColor(tug: number): string {
+  return TUG_COLORS[tug % TUG_COLORS.length]!;
 }
 
 export function totalTonnes(t: Tonnes): number {

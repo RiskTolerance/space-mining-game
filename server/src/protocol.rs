@@ -52,6 +52,10 @@ pub enum ClientMsg {
         /// Asteroid to run the mining laser on. Ignored unless it's in range.
         mine: Option<EntityId>,
     },
+    /// Move to a seat: the other seat in your own tug (swapping with whoever
+    /// sits there), or a free seat in the other tug while both tugs are at
+    /// the mothership. Refused otherwise.
+    TakeSeat { ship: EntityId, seat: Seat },
 }
 
 /// Server → client.
@@ -73,6 +77,8 @@ pub enum ServerMsg {
         tick: u32,
         entities: Vec<EntityState>,
         players: Vec<PlayerState>,
+        /// Every tug, crewed or not.
+        ships: Vec<ShipState>,
         /// Only asteroids that changed this tick. `remaining == 0` means it
         /// was mined out and is gone.
         asteroids: Vec<AsteroidState>,
@@ -102,7 +108,6 @@ pub struct Rules {
 pub struct EntityState {
     pub id: EntityId,
     pub kind: EntityKind,
-    pub owner: Option<PlayerId>,
     pub position: Vec3,
     pub velocity: Vec3,
     pub orientation: Quat,
@@ -123,15 +128,53 @@ pub enum EntityKind {
 #[ts(export)]
 pub struct PlayerState {
     pub id: PlayerId,
-    /// Crew position, `0..max_players`. Stable while connected; picks the paint colour.
+    /// Crew number, `0..max_players`. Stable while connected; names the player.
     pub slot: u32,
+    /// The tug this player is aboard.
     pub ship: EntityId,
+    pub seat: Seat,
+}
+
+/// The two forward seats in a tug.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Seat {
+    /// Flies the tug: thrust and boost.
+    Pilot,
+    /// Runs the mining laser.
+    Cutter,
+}
+
+impl Seat {
+    pub const ALL: [Seat; 2] = [Seat::Pilot, Seat::Cutter];
+
+    pub fn other(self) -> Seat {
+        match self {
+            Seat::Pilot => Seat::Cutter,
+            Seat::Cutter => Seat::Pilot,
+        }
+    }
+}
+
+/// A mining tug. Tugs belong to the crew, not to a player: they exist whether
+/// or not anyone is aboard, and their hold and tally survive crew changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShipState {
+    pub id: EntityId,
+    /// Tug number, `0..tug count`. Picks the paint colour and launch slot.
+    pub tug: u32,
+    pub pilot: Option<PlayerId>,
+    pub cutter: Option<PlayerId>,
     pub cargo: Tonnes,
-    /// Everything this player has unloaded into the mothership this level.
+    /// Everything this tug has unloaded into the mothership this level.
     pub delivered: Tonnes,
     /// The asteroid being mined this tick, if the laser is actually cutting.
     pub mining: Option<EntityId>,
-    /// Aboard the mothership for departure; the ship isn't drawn or flown.
+    /// Stowed in the mothership's cargo bay: not drawn or flown. Empty tugs
+    /// are always stowed, and everyone is during departure.
     pub docked: bool,
 }
 
@@ -283,6 +326,10 @@ mod tests {
             decode(r#"{"type":"input","thrust":[0,0,0],"boost":false,"mine":null}"#).unwrap(),
             ClientMsg::Input { thrust: Vec3([0.0, 0.0, 0.0]), boost: false, mine: None }
         );
+        assert_eq!(
+            decode(r#"{"type":"takeSeat","ship":3,"seat":"cutter"}"#).unwrap(),
+            ClientMsg::TakeSeat { ship: EntityId(3), seat: Seat::Cutter }
+        );
         assert!(decode(r#"{"type":"nope"}"#).is_err());
     }
 
@@ -310,13 +357,13 @@ mod tests {
             entities: vec![EntityState {
                 id: EntityId(1),
                 kind: EntityKind::Mothership,
-                owner: None,
                 position: Vec3([1.0, 2.0, 3.0]),
                 velocity: Vec3([0.0, 0.0, 0.0]),
                 orientation: Quat([0.0, 0.0, 0.0, 1.0]),
                 throttle: 0.0,
             }],
             players: vec![],
+            ships: vec![],
             asteroids: vec![],
             mission: MissionState {
                 phase: MissionPhase::Recall,
@@ -329,9 +376,9 @@ mod tests {
         assert_eq!(
             encoded(&snapshot),
             concat!(
-                r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"mothership","owner":null,"#,
+                r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"mothership","#,
                 r#""position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"throttle":0.0}],"#,
-                r#""players":[],"asteroids":[],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
+                r#""players":[],"ships":[],"asteroids":[],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
                 r#""required":{"ice":1.0,"iron":2.0,"platinum":3.0},"delivered":{"ice":0.0,"iron":0.0,"platinum":0.0}}}"#
             )
         );

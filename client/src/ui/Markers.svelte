@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { slotColor } from "../game/resources";
+  import { tugColor } from "../game/resources";
   import type { MarkerView } from "./state.svelte";
 
   let { markers }: { markers: MarkerView } = $props();
@@ -55,11 +55,11 @@
   </div>
 {/if}
 
-{#each markers.tags as tag (tag.slot)}
+{#each markers.tags as tag (tag.tug)}
   <div
     class="absolute top-0 left-0 -ml-[30px] w-[60px] text-center font-mono text-[10px] will-change-transform"
     style:transform="translate({tag.x}px, {tag.y}px)"
-    style:color={slotColor(tag.slot)}
+    style:color={tugColor(tag.tug)}
   >
     {tag.label}
   </div>

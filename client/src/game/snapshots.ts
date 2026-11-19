@@ -4,9 +4,9 @@ import type { EntityId } from "../net/protocol/EntityId";
 import type { EntityKind } from "../net/protocol/EntityKind";
 import type { EntityState } from "../net/protocol/EntityState";
 import type { MissionState } from "../net/protocol/MissionState";
-import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ServerMsg } from "../net/protocol/ServerMsg";
+import type { ShipState } from "../net/protocol/ShipState";
 
 export type SnapshotMsg = Extract<ServerMsg, { type: "snapshot" }>;
 
@@ -14,7 +14,6 @@ export type SnapshotMsg = Extract<ServerMsg, { type: "snapshot" }>;
 export interface EntityFrame {
   id: EntityId;
   kind: EntityKind;
-  owner: PlayerId | null;
   position: Vector3;
   velocity: Vector3;
   orientation: Quaternion;
@@ -25,6 +24,7 @@ export interface EntityFrame {
 export interface Frame {
   entities: EntityFrame[];
   players: readonly PlayerState[];
+  ships: readonly ShipState[];
   mission: MissionState;
 }
 
@@ -43,13 +43,14 @@ interface StoredSnapshot {
   tick: number;
   entities: Map<EntityId, EntityState>;
   players: PlayerState[];
+  ships: ShipState[];
   mission: MissionState;
 }
 
 /**
  * Buffers server snapshots and produces smoothly interpolated entity state
  * for any local render time. Snapshots arrive at the tick rate (with jitter);
- * frames render at the display rate. Player and mission state isn't
+ * frames render at the display rate. Player, tug and mission state isn't
  * interpolated: it comes from the newer of the two snapshots being blended.
  */
 export class SnapshotBuffer {
@@ -76,6 +77,7 @@ export class SnapshotBuffer {
       tick: msg.tick,
       entities: new Map(msg.entities.map((e) => [e.id, e])),
       players: msg.players,
+      ships: msg.ships,
       mission: msg.mission,
     });
     if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
@@ -110,7 +112,6 @@ export class SnapshotBuffer {
       entities.push({
         id,
         kind: next.kind,
-        owner: next.owner,
         position: new Vector3().fromArray(prev.position).lerp(target.fromArray(next.position), t),
         velocity: new Vector3().fromArray(prev.velocity).lerp(target.fromArray(next.velocity), t),
         orientation: new Quaternion()
@@ -119,6 +120,6 @@ export class SnapshotBuffer {
         throttle: prev.throttle + (next.throttle - prev.throttle) * t,
       });
     }
-    return { entities, players: to.players, mission: to.mission };
+    return { entities, players: to.players, ships: to.ships, mission: to.mission };
   }
 }

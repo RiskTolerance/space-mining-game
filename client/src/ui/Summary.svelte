@@ -1,34 +1,45 @@
 <script lang="ts">
+  import { crewed, crewLabel, holder, SEATS, tugName } from "../game/crew";
   import {
     formatClock,
     formatTonnes,
     RESOURCE_INFO,
     RESOURCES,
-    slotColor,
     totalTonnes,
+    tugColor,
   } from "../game/resources";
   import type { MissionState } from "../net/protocol/MissionState";
   import type { PlayerId } from "../net/protocol/PlayerId";
   import type { PlayerState } from "../net/protocol/PlayerState";
+  import type { ShipState } from "../net/protocol/ShipState";
 
   interface Props {
     mission: MissionState;
+    ships: readonly ShipState[];
     players: readonly PlayerState[];
     playerId: PlayerId | null;
   }
 
-  let { mission, players, playerId }: Props = $props();
+  let { mission, ships, players, playerId }: Props = $props();
 
+  /** Each tug that hauled anything or has crew, best haul first. */
   const rows = $derived(
-    [...players]
+    ships
+      .filter((s) => crewed(s) || totalTonnes(s.delivered) > 0)
       .sort((a, b) => totalTonnes(b.delivered) - totalTonnes(a.delivered))
-      .map((p) => ({
-        id: p.id,
-        name: p.id === playerId ? `You · P${p.slot + 1}` : `Pilot ${p.slot + 1}`,
-        color: slotColor(p.slot),
-        delivered: p.delivered,
-        total: totalTonnes(p.delivered),
-      })),
+      .map((s) => {
+        const crew = SEATS.flatMap((seat) => {
+          const who = holder(s, seat);
+          return who === null ? [] : [crewLabel(who, players, playerId)];
+        });
+        return {
+          id: s.id,
+          name: crew.length > 0 ? `${tugName(s.tug)} · ${crew.join(", ")}` : tugName(s.tug),
+          color: tugColor(s.tug),
+          delivered: s.delivered,
+          total: totalTonnes(s.delivered),
+        };
+      }),
   );
 </script>
 

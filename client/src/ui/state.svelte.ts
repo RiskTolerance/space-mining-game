@@ -5,6 +5,7 @@ import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Rules } from "../net/protocol/Rules";
+import type { ShipState } from "../net/protocol/ShipState";
 
 /**
  * The bridge between the game loop and the Svelte UI.
@@ -30,11 +31,13 @@ export interface HudState {
   rules: Rules | null;
   playerId: PlayerId | null;
   players: readonly PlayerState[];
+  /** Both tugs, crewed or not. */
+  ships: readonly ShipState[];
   mission: MissionState | null;
-  /** Own ship speed, m/s. */
+  /** Speed of the tug we're aboard, m/s. */
   speed: number;
   target: Target | null;
-  /** Metres from the own ship to the delivery zone's edge (0 inside). */
+  /** Metres from our tug to the delivery zone's edge (0 inside). */
   dockDistance: number | null;
   debug: {
     rttMs: number | null;
@@ -65,8 +68,8 @@ export interface MarkerView {
     urgent: boolean;
     label: string;
   } | null;
-  /** Name tags on the other pilots' ships. */
-  tags: { slot: number; x: number; y: number; label: string }[];
+  /** Name tags on the other tug. */
+  tags: { tug: number; x: number; y: number; label: string }[];
 }
 
 const EMPTY_HUD: HudState = {
@@ -75,6 +78,7 @@ const EMPTY_HUD: HudState = {
   rules: null,
   playerId: null,
   players: [],
+  ships: [],
   mission: null,
   speed: 0,
   target: null,

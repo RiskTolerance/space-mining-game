@@ -3,6 +3,8 @@
     { keys: ["W A S D", "Q E"], action: "thrust" },
     { keys: ["Shift"], action: "burn" },
     { keys: ["Space"], action: "mine" },
+    { keys: ["Tab"], action: "switch seat" },
+    { keys: ["T"], action: "change tug · at the Meridian" },
     { keys: [], action: "drag look · scroll zoom" },
     { keys: ["`"], action: "debug" },
   ];

@@ -13,6 +13,7 @@
 
   const hud = $derived(ui.hud);
   const me = $derived(hud.players.find((p) => p.id === hud.playerId) ?? null);
+  const myShip = $derived(me ? (hud.ships.find((s) => s.id === me.ship) ?? null) : null);
 </script>
 
 <!-- The whole overlay ignores the pointer so drags reach the 3D view. -->
@@ -22,19 +23,25 @@
   {#if hud.mission}
     <MissionPanel mission={hud.mission} />
   {/if}
-  <CrewPanel players={hud.players} playerId={hud.playerId} rules={hud.rules} />
-  {#if me && !me.docked && hud.rules}
+  <CrewPanel ships={hud.ships} players={hud.players} playerId={hud.playerId} rules={hud.rules} />
+  {#if me && myShip && !myShip.docked && hud.rules}
     <ShipPanel
       {me}
+      ship={myShip}
       rules={hud.rules}
       target={hud.target}
       speed={hud.speed}
       dockDistance={hud.dockDistance}
     />
   {/if}
-  <Banner {hud} {me} />
+  <Banner {hud} {myShip} />
   {#if hud.mission?.phase === "complete"}
-    <Summary mission={hud.mission} players={hud.players} playerId={hud.playerId} />
+    <Summary
+      mission={hud.mission}
+      ships={hud.ships}
+      players={hud.players}
+      playerId={hud.playerId}
+    />
   {/if}
   <HelpPanel />
   {#if ui.showDebug}

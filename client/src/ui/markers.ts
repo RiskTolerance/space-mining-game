@@ -1,5 +1,6 @@
 import type { Vector3 } from "three";
 
+import { tugName } from "../game/crew";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Target } from "../game/targeting";
 import type { ScreenPoint, View } from "../render/view";
@@ -13,8 +14,8 @@ export interface MarkerInput {
   dock: { position: Vector3; distance: number } | null;
   /** Make the dock marker loud: hold full, or the crew is recalled. */
   dockUrgent: boolean;
-  /** Other crew ships to tag. */
-  crew: { slot: number; position: Vector3 }[];
+  /** Other tugs out in the belt, to tag. */
+  tugs: { tug: number; position: Vector3 }[];
 }
 
 /** Keep edge-pinned markers this far in, leaving room for their labels. */
@@ -24,7 +25,7 @@ const EDGE_MARGIN_Y = 48;
 /**
  * Projects the markers into screen space for the Markers component: the
  * bracket on the targeted rock, the waypoint to the mothership's cargo bay
- * and tags on the other pilots.
+ * and tags on the other tug.
  */
 export function buildMarkers(view: View, input: MarkerInput): MarkerView {
   const { innerWidth: w, innerHeight: h } = window;
@@ -66,17 +67,17 @@ function bracket(view: View, { target, cutting }: MarkerInput): MarkerView["brac
   };
 }
 
-function tags(view: View, { crew }: MarkerInput): MarkerView["tags"] {
+function tags(view: View, { tugs }: MarkerInput): MarkerView["tags"] {
   const camera = view.cameraWorld();
-  return crew.flatMap((c) => {
-    const p = view.project(c.position);
+  return tugs.flatMap((t) => {
+    const p = view.project(t.position);
     if (p.behind) return [];
     return [
       {
-        slot: c.slot,
+        tug: t.tug,
         x: p.x,
         y: p.y - 26,
-        label: `P${c.slot + 1} · ${formatDistance(camera.distanceTo(c.position))}`,
+        label: `${tugName(t.tug)} · ${formatDistance(camera.distanceTo(t.position))}`,
       },
     ];
   });

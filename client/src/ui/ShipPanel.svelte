@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { controls } from "../game/crew";
   import {
     formatDistance,
     formatTonnes,
@@ -9,9 +10,12 @@
   import type { Target } from "../game/targeting";
   import type { PlayerState } from "../net/protocol/PlayerState";
   import type { Rules } from "../net/protocol/Rules";
+  import type { ShipState } from "../net/protocol/ShipState";
 
   interface Props {
     me: PlayerState;
+    /** The tug we're aboard. */
+    ship: ShipState;
     rules: Rules;
     target: Target | null;
     /** m/s */
@@ -20,15 +24,20 @@
     dockDistance: number | null;
   }
 
-  let { me, rules, target, speed, dockDistance }: Props = $props();
+  let { me, ship, rules, target, speed, dockDistance }: Props = $props();
 
   const capacity = $derived(rules.cargoCapacity);
-  const load = $derived(totalTonnes(me.cargo));
+  const load = $derived(totalTonnes(ship.cargo));
+  const pilot = $derived(controls(ship, me.id, "pilot"));
+  const cutter = $derived(controls(ship, me.id, "cutter"));
+  const role = $derived(
+    pilot && cutter ? "Solo · fly and cut" : pilot ? "Pilot · you fly" : "Cutter · you mine",
+  );
 
-  /** The one line that tells the pilot what to do next. */
+  /** The one line that tells this seat what to do next. */
   const status = $derived.by((): { text: string; tone: "active" | "ready" | "warn" | "idle" } => {
     const inDock = dockDistance !== null && dockDistance <= 0;
-    if (me.mining !== null && target) {
+    if (ship.mining !== null && target) {
       const name = RESOURCE_INFO[target.asteroid.resource].name.toLowerCase();
       return {
         text: `Cutting ${name} · ${formatTonnes(target.asteroid.remaining)} t left in rock`,
@@ -39,10 +48,18 @@
     if (load >= capacity - 1e-6) {
       return { text: "Hold full · return to the Meridian's cargo bay", tone: "warn" };
     }
+    if (!cutter) {
+      return { text: `Fly your cutter within ${rules.miningRange} m of a rock`, tone: "idle" };
+    }
     if (target?.inRange) return { text: "In range · hold Space to mine", tone: "ready" };
     if (target) {
       const name = RESOURCE_INFO[target.asteroid.resource].name;
-      return { text: `${name} ahead · close to ${rules.miningRange} m to mine`, tone: "idle" };
+      return pilot
+        ? { text: `${name} ahead · close to ${rules.miningRange} m to mine`, tone: "idle" }
+        : {
+            text: `${name} · ${formatDistance(target.distance)} out · your pilot closes to ${rules.miningRange} m`,
+            tone: "idle",
+          };
     }
     return { text: "Look at an asteroid to target it", tone: "idle" };
   });
@@ -74,7 +91,7 @@
         <div
           class="h-full bg-(--res) shadow-[inset_0_0_6px_rgb(0_0_0/0.4)] transition-[width] duration-200 ease-linear"
           style:--res={RESOURCE_INFO[r].color}
-          style:width="{(me.cargo[r] / capacity) * 100}%"
+          style:width="{(ship.cargo[r] / capacity) * 100}%"
         ></div>
       {/each}
     </div>
@@ -85,6 +102,10 @@
     <span>
       <span class="label text-dim">Speed</span>
       <span class="font-mono text-xs tabular-nums">{speed.toFixed(0)} m/s</span>
+    </span>
+    <span>
+      <span class="label text-dim">Seat</span>
+      <span class="text-xs">{role}</span>
     </span>
     <span>
       <span class="label text-dim">Cargo bay</span>

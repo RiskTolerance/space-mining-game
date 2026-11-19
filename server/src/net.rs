@@ -55,6 +55,9 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                 Ok(ClientMsg::Input { thrust, boost, mine }) => {
                     game.send(Command::Input { player_id, thrust, boost, mine }).await;
                 }
+                Ok(ClientMsg::TakeSeat { ship, seat }) => {
+                    game.send(Command::TakeSeat { player_id, ship, seat }).await;
+                }
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }
         }

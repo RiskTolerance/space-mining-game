@@ -1,7 +1,13 @@
-//! World state and the per-tick simulation for level 1: the crew flies mining
-//! tugs out of the mothership, cuts ice and ore out of the belt, and hauls it
-//! back until the mothership's quotas are met. Then everyone boards and the
-//! mothership burns out of the belt.
+//! World state and the per-tick simulation for level 1: the crew flies two
+//! mining tugs out of the mothership, cuts ice and ore out of the belt, and
+//! hauls it back until the mothership's quotas are met. Then everyone boards
+//! and the mothership burns out of the belt.
+//!
+//! Each tug has two seats. The pilot flies; the cutter runs the mining laser.
+//! A player alone in a tug works both, until an autopilot can cover the empty
+//! seat. Tugs belong to the crew, not to a player: they exist from the start,
+//! wait stowed in the mothership's cargo bay while nobody is aboard, and keep
+//! their hold and tally through crew changes.
 //!
 //! The flight model is arcade-Newtonian: thrust plus a little drag so ships
 //! settle, and ships turn to put their main drive behind the thrust (so
@@ -15,10 +21,12 @@ use glam::{DMat3, DQuat, DVec3};
 use super::field;
 use crate::protocol::{
     AsteroidState, EntityId, EntityKind, EntityState, MissionPhase, MissionState, PlayerId, PlayerState, Resource,
-    Rules, ServerMsg, Tonnes, Vec3,
+    Rules, Seat, ServerMsg, ShipState, Tonnes, Vec3,
 };
 
-pub const MAX_PLAYERS: u32 = 4;
+/// Two seats in each tug.
+pub const TUG_COUNT: u32 = 2;
+pub const MAX_PLAYERS: u32 = TUG_COUNT * 2;
 
 // Ships.
 const THRUST_ACCEL: f64 = 30.0; // m/s² at full thrust with an empty hold
@@ -51,7 +59,7 @@ const HULL_HALF_SEGMENT: f64 = 168.0; // the round caps add HULL_RADIUS at each 
 /// Centre of the delivery zone, just outside the starboard cargo bay.
 const DOCK_OFFSET: DVec3 = DVec3::new(75.0, 0.0, 20.0);
 const DOCK_RANGE: f64 = 55.0;
-/// Where boarded ships ride, inside the cargo bay.
+/// Where stowed tugs ride, inside the cargo bay.
 const STOWED_OFFSET: DVec3 = DVec3::new(20.0, 0.0, 20.0);
 const DEPART_SPOOL_TIME: f64 = 3.0; // s of drive glow before it moves
 const DEPART_ACCEL: f64 = 60.0; // m/s² at full burn
@@ -78,6 +86,7 @@ pub struct World {
     mothership: Mothership,
     // BTreeMaps so snapshots list things in a stable order.
     players: BTreeMap<PlayerId, Player>,
+    /// The tugs, in tug-number order. They live as long as the world.
     ships: BTreeMap<EntityId, Ship>,
     asteroids: BTreeMap<EntityId, Asteroid>,
     /// Asteroids touched this tick, reported in the snapshot.
@@ -97,27 +106,32 @@ struct Mothership {
     throttle: f64,
 }
 
+#[derive(Clone, Copy)]
 struct Player {
     slot: u32,
     ship: EntityId,
-    cargo: Tonnes,
-    delivered: Tonnes,
-    /// What the player wants to mine.
-    mine_target: Option<EntityId>,
-    /// What the laser actually cut this tick.
-    mining: Option<EntityId>,
-    docked: bool,
+    seat: Seat,
 }
 
 struct Ship {
-    owner: PlayerId,
+    tug: u32,
+    pilot: Option<PlayerId>,
+    cutter: Option<PlayerId>,
     position: DVec3,
     velocity: DVec3,
     orientation: DQuat,
-    /// World-space, length ≤ 1.
+    /// World-space, length ≤ 1. Set by whoever flies.
     thrust: DVec3,
     boost: bool,
     throttle: f64,
+    cargo: Tonnes,
+    delivered: Tonnes,
+    /// What the cutter wants to mine.
+    mine_target: Option<EntityId>,
+    /// What the laser actually cut this tick.
+    mining: Option<EntityId>,
+    /// Stowed in the cargo bay: carried by the mothership, not flown.
+    docked: bool,
 }
 
 struct Asteroid {
@@ -153,6 +167,78 @@ impl Asteroid {
     }
 }
 
+impl Ship {
+    fn new(tug: u32) -> Self {
+        Self {
+            tug,
+            pilot: None,
+            cutter: None,
+            position: DVec3::ZERO,
+            velocity: DVec3::ZERO,
+            orientation: DQuat::IDENTITY,
+            thrust: DVec3::ZERO,
+            boost: false,
+            throttle: 0.0,
+            cargo: Tonnes::default(),
+            delivered: Tonnes::default(),
+            mine_target: None,
+            mining: None,
+            docked: true,
+        }
+    }
+
+    fn seat(&self, seat: Seat) -> Option<PlayerId> {
+        match seat {
+            Seat::Pilot => self.pilot,
+            Seat::Cutter => self.cutter,
+        }
+    }
+
+    fn seat_mut(&mut self, seat: Seat) -> &mut Option<PlayerId> {
+        match seat {
+            Seat::Pilot => &mut self.pilot,
+            Seat::Cutter => &mut self.cutter,
+        }
+    }
+
+    fn is_crewed(&self) -> bool {
+        self.pilot.is_some() || self.cutter.is_some()
+    }
+
+    /// Whether `player` works the controls of `seat`: their own seat, or an
+    /// empty one in their tug (nothing else covers it yet).
+    fn controls(&self, player: PlayerId, seat: Seat) -> bool {
+        match self.seat(seat) {
+            Some(holder) => holder == player,
+            None => self.seat(seat.other()) == Some(player),
+        }
+    }
+
+    /// Drops what `seat` was commanding, so a new occupant starts from rest.
+    fn clear_controls(&mut self, seat: Seat) {
+        match seat {
+            Seat::Pilot => {
+                self.thrust = DVec3::ZERO;
+                self.boost = false;
+            }
+            Seat::Cutter => self.mine_target = None,
+        }
+    }
+
+    fn state(&self, id: EntityId) -> ShipState {
+        ShipState {
+            id,
+            tug: self.tug,
+            pilot: self.pilot,
+            cutter: self.cutter,
+            cargo: self.cargo,
+            delivered: self.delivered,
+            mining: self.mining,
+            docked: self.docked,
+        }
+    }
+}
+
 impl Mothership {
     fn to_world(&self, local: DVec3) -> DVec3 {
         self.position + self.orientation * local
@@ -162,9 +248,9 @@ impl Mothership {
         self.to_world(DOCK_OFFSET)
     }
 
-    /// Where a ship in crew slot `slot` starts: lined up off the cargo bay, facing the belt.
-    fn spawn_point(&self, slot: u32) -> (DVec3, DQuat) {
-        let offset = DOCK_OFFSET + DVec3::new(25.0, 0.0, (f64::from(slot) - 1.5) * 22.0);
+    /// Where tug number `tug` launches: lined up off the cargo bay, facing the belt.
+    fn launch_point(&self, tug: u32) -> (DVec3, DQuat) {
+        let offset = DOCK_OFFSET + DVec3::new(25.0, 0.0, (f64::from(tug) - 0.5) * 30.0);
         (self.to_world(offset), self.orientation * DQuat::from_rotation_y(-FRAC_PI_2))
     }
 
@@ -173,6 +259,11 @@ impl Mothership {
         let axis = self.orientation * DVec3::Z;
         let t = (point - self.position).dot(axis).clamp(-HULL_HALF_SEGMENT, HULL_HALF_SEGMENT);
         self.position + axis * t
+    }
+
+    /// Stowed tugs or ones inside the delivery zone: close enough to change crew.
+    fn has_alongside(&self, ship: &Ship) -> bool {
+        ship.docked || ship.position.distance(self.dock_centre()) <= DOCK_RANGE
     }
 }
 
@@ -213,6 +304,10 @@ impl World {
             field_reset: false,
         };
         world.mothership.id = world.allocate_id();
+        for tug in 0..TUG_COUNT {
+            let id = world.allocate_id();
+            world.ships.insert(id, Ship::new(tug));
+        }
         world.start_level();
         world
     }
@@ -231,61 +326,81 @@ impl World {
         self.players.len()
     }
 
-    /// Spawns a ship for `player`, replacing any ship they already had.
-    /// Returns `None` if every crew slot is taken.
+    /// Seats `player` in the first free seat, filling one tug (pilot, then
+    /// cutter) before the next, so a pair shares a tug. Replaces any seat they
+    /// already had. Returns their tug, or `None` if every seat is taken.
     pub fn add_player(&mut self, player: PlayerId) -> Option<EntityId> {
         self.remove_player(player);
         let slot = (0..MAX_PLAYERS).find(|s| self.players.values().all(|p| p.slot != *s))?;
+        let (ship, seat) = self
+            .ships
+            .iter()
+            .find_map(|(&id, s)| Seat::ALL.into_iter().find(|&seat| s.seat(seat).is_none()).map(|seat| (id, seat)))?;
 
-        let id = self.allocate_id();
-        let (position, orientation) = self.mothership.spawn_point(slot);
-        self.ships.insert(
-            id,
-            Ship {
-                owner: player,
-                position,
-                velocity: DVec3::ZERO,
-                orientation,
-                thrust: DVec3::ZERO,
-                boost: false,
-                throttle: 0.0,
-            },
-        );
-        self.players.insert(
-            player,
-            Player {
-                slot,
-                ship: id,
-                cargo: Tonnes::default(),
-                delivered: Tonnes::default(),
-                mine_target: None,
-                mining: None,
-                docked: matches!(self.mission.phase, MissionPhase::Departing | MissionPhase::Complete),
-            },
-        );
+        self.board(player, ship, seat);
+        self.players.insert(player, Player { slot, ship, seat });
         self.empty_for = None;
-        Some(id)
+        Some(ship)
     }
 
     pub fn remove_player(&mut self, player: PlayerId) {
         if let Some(p) = self.players.remove(&player) {
-            self.ships.remove(&p.ship);
+            self.leave_seat(player, p.ship, p.seat);
         }
         if self.players.is_empty() && self.empty_for.is_none() {
             self.empty_for = Some(0.0);
         }
     }
 
-    /// Ignores non-finite thrust and clamps its magnitude to 1.
+    /// Moves `player` to `seat` in `ship`. Within their own tug the move always
+    /// works, swapping with whoever sits there. Changing tugs needs a free seat
+    /// and both tugs at the mothership. Returns whether the player moved.
+    pub fn take_seat(&mut self, player: PlayerId, ship: EntityId, seat: Seat) -> bool {
+        let Some(&p) = self.players.get(&player) else { return false };
+        if !self.ships.contains_key(&ship) || (p.ship == ship && p.seat == seat) {
+            return false;
+        }
+
+        if p.ship == ship {
+            let tug = self.ships.get_mut(&ship).expect("checked above");
+            let other = tug.seat(seat);
+            *tug.seat_mut(seat) = Some(player);
+            *tug.seat_mut(p.seat) = other;
+            tug.clear_controls(Seat::Pilot);
+            tug.clear_controls(Seat::Cutter);
+            if let Some(other) = other.and_then(|o| self.players.get_mut(&o)) {
+                other.seat = p.seat;
+            }
+        } else {
+            let (here, there) = (&self.ships[&p.ship], &self.ships[&ship]);
+            if there.seat(seat).is_some() || !self.mothership.has_alongside(here) || !self.mothership.has_alongside(there)
+            {
+                return false;
+            }
+            self.leave_seat(player, p.ship, p.seat);
+            self.board(player, ship, seat);
+        }
+        let moved = self.players.get_mut(&player).expect("checked above");
+        moved.ship = ship;
+        moved.seat = seat;
+        true
+    }
+
+    /// Ignores non-finite thrust and clamps its magnitude to 1. Each part of
+    /// the input only counts from a player who works that seat's controls.
     pub fn set_input(&mut self, player: PlayerId, thrust: Vec3, boost: bool, mine: Option<EntityId>) {
         let thrust = DVec3::from(thrust);
-        let Some(p) = self.players.get_mut(&player) else { return };
-        p.mine_target = mine;
+        let Some(p) = self.players.get(&player) else { return };
         let Some(ship) = self.ships.get_mut(&p.ship) else { return };
-        if thrust.is_finite() {
-            ship.thrust = thrust.clamp_length_max(1.0);
+        if ship.controls(player, Seat::Pilot) {
+            if thrust.is_finite() {
+                ship.thrust = thrust.clamp_length_max(1.0);
+            }
+            ship.boost = boost;
         }
-        ship.boost = boost;
+        if ship.controls(player, Seat::Cutter) {
+            ship.mine_target = mine;
+        }
     }
 
     /// True once after the asteroid field has been regenerated.
@@ -318,7 +433,6 @@ impl World {
         let mut entities = vec![EntityState {
             id: ms.id,
             kind: EntityKind::Mothership,
-            owner: None,
             position: ms.position.into(),
             velocity: ms.velocity.into(),
             orientation: ms.orientation.into(),
@@ -327,32 +441,22 @@ impl World {
         entities.extend(self.ships.iter().map(|(&id, ship)| EntityState {
             id,
             kind: EntityKind::Ship,
-            owner: Some(ship.owner),
             position: ship.position.into(),
             velocity: ship.velocity.into(),
             orientation: ship.orientation.into(),
             throttle: ship.throttle,
         }));
 
-        let players = self
-            .players
-            .iter()
-            .map(|(&id, p)| PlayerState {
-                id,
-                slot: p.slot,
-                ship: p.ship,
-                cargo: p.cargo,
-                delivered: p.delivered,
-                mining: p.mining,
-                docked: p.docked,
-            })
-            .collect();
+        let players =
+            self.players.iter().map(|(&id, p)| PlayerState { id, slot: p.slot, ship: p.ship, seat: p.seat }).collect();
+        let ships = self.ships.iter().map(|(&id, ship)| ship.state(id)).collect();
 
         let m = &self.mission;
         ServerMsg::Snapshot {
             tick: self.tick,
             entities,
             players,
+            ships,
             asteroids: self.changed.clone(),
             mission: MissionState {
                 phase: m.phase,
@@ -375,7 +479,33 @@ impl World {
         id
     }
 
-    /// Fresh belt, mothership back on station, everyone's hold empty and quotas reset.
+    /// Puts `player` in an empty `seat`. A stowed tug that was empty launches,
+    /// unless the crew is already being recalled or the level is over.
+    fn board(&mut self, player: PlayerId, ship: EntityId, seat: Seat) {
+        let launch = self.mission.phase == MissionPhase::Mining;
+        let Some(tug) = self.ships.get_mut(&ship) else { return };
+        let was_empty = !tug.is_crewed();
+        *tug.seat_mut(seat) = Some(player);
+        if was_empty && tug.docked && launch {
+            (tug.position, tug.orientation) = self.mothership.launch_point(tug.tug);
+            tug.velocity = DVec3::ZERO;
+            tug.docked = false;
+        }
+    }
+
+    /// Frees `player`'s seat. A tug left empty is stowed, hold and all.
+    fn leave_seat(&mut self, player: PlayerId, ship: EntityId, seat: Seat) {
+        let Some(tug) = self.ships.get_mut(&ship) else { return };
+        if tug.seat(seat) == Some(player) {
+            *tug.seat_mut(seat) = None;
+            tug.clear_controls(seat);
+        }
+        if !tug.is_crewed() {
+            tug.docked = true;
+        }
+    }
+
+    /// Fresh belt, mothership back on station, holds empty and quotas reset.
     fn start_level(&mut self) {
         let seed = self.seed;
         self.seed = self.seed.wrapping_add(1);
@@ -409,17 +539,21 @@ impl World {
         };
         self.mission = Mission::new(required);
 
-        for p in self.players.values_mut() {
-            p.cargo = Tonnes::default();
-            p.delivered = Tonnes::default();
-            p.mining = None;
-            p.docked = false;
-            if let Some(ship) = self.ships.get_mut(&p.ship) {
-                (ship.position, ship.orientation) = self.mothership.spawn_point(p.slot);
-                ship.velocity = DVec3::ZERO;
-                ship.throttle = 0.0;
+        for ship in self.ships.values_mut() {
+            ship.cargo = Tonnes::default();
+            ship.delivered = Tonnes::default();
+            ship.mine_target = None;
+            ship.mining = None;
+            ship.thrust = DVec3::ZERO;
+            ship.boost = false;
+            ship.throttle = 0.0;
+            ship.velocity = DVec3::ZERO;
+            ship.docked = !ship.is_crewed();
+            if !ship.docked {
+                (ship.position, ship.orientation) = self.mothership.launch_point(ship.tug);
             }
         }
+        self.carry_docked_ships();
         if self.players.is_empty() {
             self.empty_for = Some(0.0);
         }
@@ -430,13 +564,11 @@ impl World {
         let drag = (-LINEAR_DRAG * dt).exp();
         let turn = 1.0 - (-TURN_RATE * dt).exp();
 
-        for p in self.players.values() {
-            if p.docked {
+        for ship in self.ships.values_mut() {
+            if ship.docked {
                 continue;
             }
-            let Some(ship) = self.ships.get_mut(&p.ship) else { continue };
-
-            let load = (p.cargo.total() / CARGO_CAPACITY).clamp(0.0, 1.0);
+            let load = (ship.cargo.total() / CARGO_CAPACITY).clamp(0.0, 1.0);
             let boost = if ship.boost { BOOST_FACTOR } else { 1.0 };
             let accel = THRUST_ACCEL * boost / (1.0 + LADEN_PENALTY * load);
             ship.velocity += ship.thrust * accel * dt;
@@ -445,7 +577,7 @@ impl World {
             ship.throttle = ship.thrust.length() * boost;
 
             // Point the laser at the rock being mined; otherwise put the drive behind the thrust.
-            let target = p.mine_target.and_then(|id| self.asteroids.get(&id)).filter(|rock| {
+            let target = ship.mine_target.and_then(|id| self.asteroids.get(&id)).filter(|rock| {
                 ship.position.distance(rock.position) - rock.radius() <= MINING_RANGE + SHIP_RADIUS
             });
             let heading = match target {
@@ -467,14 +599,14 @@ impl World {
 
     fn mine(&mut self, dt: f64) {
         let mut touched = BTreeSet::new();
-        for p in self.players.values_mut() {
-            p.mining = None;
-            if p.docked {
+        for ship in self.ships.values_mut() {
+            ship.mining = None;
+            if ship.docked {
                 continue;
             }
-            let (Some(target), Some(ship)) = (p.mine_target, self.ships.get(&p.ship)) else { continue };
+            let Some(target) = ship.mine_target else { continue };
             let Some(rock) = self.asteroids.get_mut(&target) else { continue };
-            let space = CARGO_CAPACITY - p.cargo.total();
+            let space = CARGO_CAPACITY - ship.cargo.total();
             if space <= 1e-9 || ship.position.distance(rock.position) - rock.radius() > MINING_RANGE {
                 continue;
             }
@@ -483,8 +615,8 @@ impl World {
             if rock.remaining < 1e-6 {
                 rock.remaining = 0.0;
             }
-            p.cargo[rock.resource] += cut;
-            p.mining = Some(target);
+            ship.cargo[rock.resource] += cut;
+            ship.mining = Some(target);
             touched.insert(target);
         }
 
@@ -497,21 +629,22 @@ impl World {
         }
     }
 
+    /// Empties holds into the mothership: tugs in the delivery zone, and
+    /// stowed ones (which ride inside the cargo bay).
     fn unload(&mut self, dt: f64) {
         if !self.mission.accepts_cargo() {
             return;
         }
         let dock = self.mothership.dock_centre();
-        for p in self.players.values_mut() {
-            let Some(ship) = self.ships.get(&p.ship) else { continue };
-            if p.docked || ship.position.distance(dock) > DOCK_RANGE {
+        for ship in self.ships.values_mut() {
+            if !ship.docked && ship.position.distance(dock) > DOCK_RANGE {
                 continue;
             }
             let mut budget = DELIVERY_RATE * dt;
             for r in Resource::ALL {
-                let moved = p.cargo[r].min(budget);
-                p.cargo[r] -= moved;
-                p.delivered[r] += moved;
+                let moved = ship.cargo[r].min(budget);
+                ship.cargo[r] -= moved;
+                ship.delivered[r] += moved;
                 self.mission.delivered[r] += moved;
                 budget -= moved;
             }
@@ -534,17 +667,16 @@ impl World {
             }
             MissionPhase::Recall => {
                 let dock = self.mothership.dock_centre();
-                for p in self.players.values_mut() {
-                    let Some(ship) = self.ships.get(&p.ship) else { continue };
+                for ship in self.ships.values_mut() {
                     if ship.position.distance(dock) <= DOCK_RANGE {
-                        p.docked = true;
+                        ship.docked = true;
                     }
                 }
-                let aboard = self.players.values().all(|p| p.docked);
+                let aboard = self.ships.values().all(|s| s.docked);
                 if (aboard && !self.players.is_empty()) || expired {
                     // Anyone still out gets reeled in; nobody is left behind.
-                    for p in self.players.values_mut() {
-                        p.docked = true;
+                    for ship in self.ships.values_mut() {
+                        ship.docked = true;
                     }
                     m.phase = MissionPhase::Departing;
                     m.timer = Some(DEPART_TIME);
@@ -574,21 +706,21 @@ impl World {
         }
     }
 
-    /// Boarded ships ride along inside the cargo bay.
+    /// Stowed tugs ride along inside the cargo bay, side by side.
     fn carry_docked_ships(&mut self) {
         let ms = &self.mothership;
-        for p in self.players.values_mut() {
-            if !p.docked {
+        for ship in self.ships.values_mut() {
+            if !ship.docked {
                 continue;
             }
-            p.mine_target = None;
-            if let Some(ship) = self.ships.get_mut(&p.ship) {
-                ship.position = ms.to_world(STOWED_OFFSET);
-                ship.velocity = ms.velocity;
-                ship.orientation = ms.orientation;
-                ship.thrust = DVec3::ZERO;
-                ship.throttle = 0.0;
-            }
+            let berth = STOWED_OFFSET + DVec3::new(0.0, 0.0, (f64::from(ship.tug) - 0.5) * 20.0);
+            ship.position = ms.to_world(berth);
+            ship.velocity = ms.velocity;
+            ship.orientation = ms.orientation;
+            ship.thrust = DVec3::ZERO;
+            ship.boost = false;
+            ship.throttle = 0.0;
+            ship.mine_target = None;
         }
     }
 }
@@ -627,18 +759,39 @@ mod tests {
     const DT: f64 = 1.0 / 30.0;
     const P1: PlayerId = PlayerId(1);
     const P2: PlayerId = PlayerId(2);
+    const P3: PlayerId = PlayerId(3);
+    const P4: PlayerId = PlayerId(4);
 
     fn world() -> World {
         World::new(WorldConfig { seed: 1, quota_scale: 1.0 })
     }
 
+    fn tug_of(world: &World, player: PlayerId) -> EntityId {
+        world.players[&player].ship
+    }
+
     fn ship(world: &World, player: PlayerId) -> &Ship {
-        &world.ships[&world.players[&player].ship]
+        &world.ships[&tug_of(world, player)]
     }
 
     fn ship_mut(world: &mut World, player: PlayerId) -> &mut Ship {
-        let id = world.players[&player].ship;
+        let id = tug_of(world, player);
         world.ships.get_mut(&id).unwrap()
+    }
+
+    /// The tug `player` isn't aboard.
+    fn other_tug(world: &World, player: PlayerId) -> EntityId {
+        let mine = tug_of(world, player);
+        *world.ships.keys().find(|&&id| id != mine).unwrap()
+    }
+
+    /// P1 alone in one tug, P2 alone in the other: two independent ships.
+    fn two_solo_tugs(world: &mut World) {
+        world.add_player(P1);
+        world.add_player(P2);
+        let other = other_tug(world, P1);
+        assert!(world.take_seat(P2, other, Seat::Pilot), "both tugs start at the mothership");
+        assert_ne!(tug_of(world, P1), tug_of(world, P2));
     }
 
     fn steps(world: &mut World, seconds: f64) {
@@ -669,7 +822,7 @@ mod tests {
             .0
     }
 
-    /// Parks `player`'s ship just off `rock`'s surface.
+    /// Parks `player`'s tug just off `rock`'s surface.
     fn park_at(world: &mut World, player: PlayerId, rock: EntityId) {
         let a = &world.asteroids[&rock];
         let spot = a.position - DVec3::X * (a.radius() + 20.0);
@@ -705,7 +858,7 @@ mod tests {
         let speed_after = |boost: bool, cargo: f64| {
             let mut world = world();
             world.add_player(P1);
-            world.players.get_mut(&P1).unwrap().cargo.iron = cargo;
+            ship_mut(&mut world, P1).cargo.iron = cargo;
             world.set_input(P1, Vec3([0.0, 1.0, 0.0]), boost, None);
             steps(&mut world, 1.0);
             ship(&world, P1).velocity.length()
@@ -727,27 +880,97 @@ mod tests {
     }
 
     #[test]
-    fn players_own_exactly_one_ship_and_the_crew_is_capped() {
+    fn players_fill_one_tug_before_the_next_and_the_crew_is_capped() {
         let mut world = world();
         world.add_player(P1);
         world.add_player(P1);
-        assert_eq!(world.ships.len(), 1);
+        assert_eq!(world.player_count(), 1, "rejoining replaces the old seat");
+        assert_eq!(world.ships.len(), TUG_COUNT as usize, "tugs exist whoever is aboard");
 
-        for i in 2..=MAX_PLAYERS {
-            assert!(world.add_player(PlayerId(i)).is_some());
+        for p in [P2, P3, P4] {
+            assert!(world.add_player(p).is_some());
         }
+        let first = tug_of(&world, P1);
+        assert_eq!((tug_of(&world, P2), world.players[&P2].seat), (first, Seat::Cutter));
+        assert_eq!(world.players[&P1].seat, Seat::Pilot);
+        let second = tug_of(&world, P3);
+        assert_ne!(second, first);
+        assert_eq!((world.players[&P3].seat, tug_of(&world, P4), world.players[&P4].seat), (
+            Seat::Pilot,
+            second,
+            Seat::Cutter
+        ));
         assert!(world.add_player(PlayerId(99)).is_none(), "fifth player should be turned away");
-        let mut slots: Vec<_> = world.players.values().map(|p| p.slot).collect();
-        slots.sort_unstable();
-        assert_eq!(slots, (0..MAX_PLAYERS).collect::<Vec<_>>());
 
-        // A freed slot is reused.
+        // A freed seat and crew number are reused.
         world.remove_player(P2);
+        assert_eq!(world.ships[&first].cutter, None);
         assert!(world.add_player(PlayerId(99)).is_some());
         assert_eq!(world.players[&PlayerId(99)].slot, 1);
+        assert_eq!(world.ships[&first].cutter, Some(PlayerId(99)));
+    }
+
+    #[test]
+    fn the_pilot_flies_and_the_cutter_mines() {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        let rock = biggest_rock(&world, Resource::Ice);
+
+        world.set_input(P2, Vec3([1.0, 0.0, 0.0]), true, Some(rock));
+        world.set_input(P1, Vec3([0.0, 1.0, 0.0]), false, None);
+        let s = ship(&world, P1);
+        assert_eq!(s.thrust, DVec3::Y, "only the pilot's thrust counts");
+        assert!(!s.boost);
+        assert_eq!(s.mine_target, Some(rock), "the pilot's input doesn't clear the cutter's target");
+
+        // Alone in the tug, the remaining player works both seats.
+        world.remove_player(P1);
+        assert_eq!(ship(&world, P2).thrust, DVec3::ZERO, "the departing pilot's thrust is dropped");
+        world.set_input(P2, Vec3([1.0, 0.0, 0.0]), true, None);
+        let s = ship(&world, P2);
+        assert_eq!((s.thrust, s.boost, s.mine_target), (DVec3::X, true, None));
+    }
+
+    #[test]
+    fn seats_swap_in_a_tug_but_tugs_only_change_at_the_mothership() {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        let first = tug_of(&world, P1);
+        let second = other_tug(&world, P1);
+        assert!(world.ships[&second].docked, "an empty tug waits in the bay");
+
+        assert!(world.take_seat(P2, first, Seat::Pilot));
+        assert_eq!((world.ships[&first].pilot, world.ships[&first].cutter), (Some(P2), Some(P1)));
+        assert_eq!(world.players[&P1].seat, Seat::Cutter);
+
+        assert!(world.take_seat(P2, second, Seat::Pilot), "at the mothership, the free tug can be boarded");
+        assert_eq!(tug_of(&world, P2), second);
+        assert!(!world.ships[&second].docked, "boarding an empty tug launches it");
+        assert_eq!(world.ships[&first].pilot, None);
+
+        // Out in the belt, nobody changes tugs.
+        ship_mut(&mut world, P2).position = DVec3::new(-1500.0, 0.0, 0.0);
+        assert!(!world.take_seat(P1, second, Seat::Cutter));
+        assert_eq!(tug_of(&world, P1), first);
+        assert!(!world.take_seat(P1, second, Seat::Pilot), "an occupied seat in another tug is refused");
+    }
+
+    #[test]
+    fn an_empty_tug_is_stowed_and_its_hold_unloads() {
+        let mut world = world();
+        world.add_player(P1);
+        let tug = tug_of(&world, P1);
+        ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
+        ship_mut(&mut world, P1).cargo = Tonnes { ice: 12.0, iron: 0.0, platinum: 0.0 };
 
         world.remove_player(P1);
-        assert_eq!(world.player_count(), MAX_PLAYERS as usize - 1);
+        assert!(world.ships[&tug].docked);
+        steps(&mut world, 1.0);
+        assert_eq!(world.ships[&tug].cargo.total(), 0.0);
+        assert_eq!(world.mission.delivered.ice, 12.0);
+        assert!(world.ships[&tug].position.distance(world.mothership.position) < HULL_RADIUS * 2.0);
     }
 
     #[test]
@@ -782,21 +1005,21 @@ mod tests {
         // Out of range: nothing happens.
         world.set_input(P1, Vec3([0.0; 3]), false, Some(rock));
         world.step(DT);
-        assert_eq!(world.players[&P1].mining, None);
-        assert_eq!(world.players[&P1].cargo.total(), 0.0);
+        assert_eq!(ship(&world, P1).mining, None);
+        assert_eq!(ship(&world, P1).cargo.total(), 0.0);
 
         park_at(&mut world, P1, rock);
         world.step(DT);
         let snapshot_changes = world.changed.len();
-        assert_eq!(world.players[&P1].mining, Some(rock));
+        assert_eq!(ship(&world, P1).mining, Some(rock));
         assert_eq!(snapshot_changes, 1, "the mined rock is reported");
-        assert!(world.players[&P1].cargo.ice > 0.0);
+        assert!(ship(&world, P1).cargo.ice > 0.0);
         assert!(world.asteroids[&rock].remaining < before);
 
         steps(&mut world, 30.0);
-        let cargo = world.players[&P1].cargo;
+        let cargo = ship(&world, P1).cargo;
         assert!((cargo.total() - CARGO_CAPACITY).abs() < 1e-6, "hold should be exactly full, has {cargo:?}");
-        assert_eq!(world.players[&P1].mining, None, "a full hold stops the laser");
+        assert_eq!(ship(&world, P1).mining, None, "a full hold stops the laser");
         let mined = before - world.asteroids.get(&rock).map_or(0.0, |a| a.remaining);
         assert!((mined - cargo.ice).abs() < 1e-6, "mass is conserved");
     }
@@ -812,41 +1035,40 @@ mod tests {
         steps(&mut world, 1.0);
 
         assert!(!world.asteroids.contains_key(&rock));
-        assert!((world.players[&P1].cargo.platinum - 1.0).abs() < 1e-9);
+        assert!((ship(&world, P1).cargo.platinum - 1.0).abs() < 1e-9);
     }
 
     #[test]
     fn cargo_unloads_at_the_dock_and_counts_toward_the_quota() {
         let mut world = world();
         world.add_player(P1);
-        world.players.get_mut(&P1).unwrap().cargo = Tonnes { ice: 20.0, iron: 10.0, platinum: 5.0 };
+        ship_mut(&mut world, P1).cargo = Tonnes { ice: 20.0, iron: 10.0, platinum: 5.0 };
 
         park_at_dock(&mut world, P1);
         steps(&mut world, 2.0);
 
-        let p = &world.players[&P1];
-        assert_eq!(p.cargo.total(), 0.0);
-        assert_eq!(p.delivered, Tonnes { ice: 20.0, iron: 10.0, platinum: 5.0 });
-        assert_eq!(world.mission.delivered, p.delivered);
+        let s = ship(&world, P1);
+        assert_eq!(s.cargo.total(), 0.0);
+        assert_eq!(s.delivered, Tonnes { ice: 20.0, iron: 10.0, platinum: 5.0 });
+        assert_eq!(world.mission.delivered, s.delivered);
         assert_eq!(world.mission.phase, MissionPhase::Mining);
     }
 
     #[test]
     fn meeting_quotas_recalls_the_crew_then_the_mothership_leaves_and_the_level_restarts() {
         let mut world = World::new(WorldConfig { seed: 1, quota_scale: 0.01 });
-        world.add_player(P1);
-        world.add_player(P2);
+        two_solo_tugs(&mut world);
         let required = world.mission.required;
         world.take_field_reset();
         let first_rock = *world.asteroids.keys().next().unwrap();
 
-        world.players.get_mut(&P1).unwrap().cargo = required;
+        ship_mut(&mut world, P1).cargo = required;
         park_at_dock(&mut world, P1);
         ship_mut(&mut world, P2).position = DVec3::new(-300.0, 0.0, 0.0);
         steps(&mut world, 1.0);
         assert_eq!(world.mission.phase, MissionPhase::Recall);
-        assert!(world.players[&P1].docked, "a ship in the zone during recall is aboard");
-        assert!(!world.players[&P2].docked);
+        assert!(ship(&world, P1).docked, "a tug in the zone during recall is aboard");
+        assert!(!ship(&world, P2).docked);
 
         park_at_dock(&mut world, P2);
         world.step(DT);
@@ -857,29 +1079,28 @@ mod tests {
         assert_eq!(world.mission.phase, MissionPhase::Complete);
         let travelled = world.mothership.position.distance(start);
         assert!(travelled > 500.0, "mothership should have burned away, moved {travelled} m");
-        assert!(ship(&world, P1).position.distance(world.mothership.to_world(STOWED_OFFSET)) < 1e-6);
+        assert!(ship(&world, P1).position.distance(world.mothership.position) < HULL_RADIUS * 2.0);
 
         steps(&mut world, COMPLETE_TIME + 0.1);
         assert_eq!(world.mission.phase, MissionPhase::Mining);
         assert!(world.take_field_reset(), "a new level sends a new field");
         assert!(!world.asteroids.contains_key(&first_rock), "the new field has new ids");
         assert_eq!(world.mothership.position, DVec3::ZERO);
-        assert!(!world.players[&P1].docked);
-        assert_eq!(world.players[&P1].delivered, Tonnes::default());
+        assert!(!ship(&world, P1).docked, "crewed tugs launch again");
+        assert_eq!(ship(&world, P1).delivered, Tonnes::default());
     }
 
     #[test]
     fn recall_times_out_and_reels_everyone_in() {
         let mut world = World::new(WorldConfig { seed: 1, quota_scale: 0.01 });
-        world.add_player(P1);
-        world.add_player(P2);
-        world.players.get_mut(&P1).unwrap().cargo = world.mission.required;
+        two_solo_tugs(&mut world);
+        ship_mut(&mut world, P1).cargo = world.mission.required;
         park_at_dock(&mut world, P1);
         ship_mut(&mut world, P2).position = DVec3::new(2000.0, 0.0, 0.0);
 
         steps(&mut world, RECALL_TIME + 1.5);
         assert_eq!(world.mission.phase, MissionPhase::Departing);
-        assert!(world.players.values().all(|p| p.docked));
+        assert!(world.ships.values().all(|s| s.docked));
     }
 
     #[test]

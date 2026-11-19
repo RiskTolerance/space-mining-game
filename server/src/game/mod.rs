@@ -17,7 +17,7 @@ use tokio::sync::mpsc::{self, error::TryRecvError, error::TrySendError};
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::protocol::{self, EntityId, PlayerId, ServerMsg, Vec3};
+use crate::protocol::{self, EntityId, PlayerId, Seat, ServerMsg, Vec3};
 use world::{MAX_PLAYERS, World};
 pub use world::WorldConfig;
 
@@ -28,6 +28,7 @@ pub enum Command {
     Join { player_id: PlayerId, outbound: mpsc::Sender<Message> },
     Leave { player_id: PlayerId },
     Input { player_id: PlayerId, thrust: Vec3, boost: bool, mine: Option<EntityId> },
+    TakeSeat { player_id: PlayerId, ship: EntityId, seat: Seat },
 }
 
 struct Client {
@@ -115,6 +116,10 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
             info!(player = player_id.0, players = world.player_count(), "player left");
         }
         Command::Input { player_id, thrust, boost, mine } => world.set_input(player_id, thrust, boost, mine),
+        Command::TakeSeat { player_id, ship, seat } => {
+            let moved = world.take_seat(player_id, ship, seat);
+            debug!(player = player_id.0, ship = ship.0, ?seat, moved, "seat change");
+        }
     }
 }
 
