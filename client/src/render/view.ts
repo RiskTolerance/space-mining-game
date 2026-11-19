@@ -1,10 +1,23 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 import type { EntityFrame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import { createStarfield } from "./starfield";
+
+/** Nose toward -Z, +Y up, metres. Source: assets/ship.blend. */
+const SHIP_MODEL_URL = `${import.meta.env.BASE_URL}models/ship.glb`;
+/** The material in ship.glb that is repainted in the owner colour. */
+const ACCENT_MATERIAL = "Accent";
+
+interface ShipVisual {
+  /** Takes the entity's position and orientation; holds the body. */
+  readonly root: THREE.Group;
+  /** Meshes painted in the owner colour. */
+  accents: THREE.Mesh[];
+}
 
 /**
  * Owns the three.js renderer, camera and scene graph, and mirrors entity
@@ -25,15 +38,17 @@ export class View {
   private readonly starfield: THREE.Points;
   /** Holds everything placed in world coordinates; offset by -origin each frame. */
   private readonly world = new THREE.Group();
-  private readonly ships = new Map<EntityId, THREE.Mesh>();
+  private readonly ships = new Map<EntityId, ShipVisual>();
+  /** ship.glb once loaded. Ships get clones, which share its geometry and materials. */
+  private shipModel: THREE.Object3D | null = null;
 
-  // PLACEHOLDER ship visuals.
-  private readonly shipGeometry = new THREE.ConeGeometry(1, 3, 12).rotateX(-Math.PI / 2); // tip → -Z
-  private readonly ownShipMaterial = new THREE.MeshStandardMaterial({
+  /** Stands in for ship.glb until it loads, or if it fails to. */
+  private readonly placeholderGeometry = new THREE.ConeGeometry(1, 3, 12).rotateX(-Math.PI / 2); // tip → -Z
+  private readonly ownAccent = new THREE.MeshStandardMaterial({
     color: 0x4fd1ff,
     flatShading: true,
   });
-  private readonly otherShipMaterial = new THREE.MeshStandardMaterial({
+  private readonly otherAccent = new THREE.MeshStandardMaterial({
     color: 0xff9a3c,
     flatShading: true,
   });
@@ -71,6 +86,8 @@ export class View {
 
     window.addEventListener("resize", () => this.resize());
     this.resize();
+
+    void this.loadShipModel();
   }
 
   /** Starts the render loop. `onFrame` runs before each render. */
@@ -92,23 +109,52 @@ export class View {
     const seen = new Set<EntityId>();
     for (const entity of entities) {
       seen.add(entity.id);
-      let mesh = this.ships.get(entity.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(this.shipGeometry);
-        this.ships.set(entity.id, mesh);
-        this.world.add(mesh);
+      let ship = this.ships.get(entity.id);
+      if (!ship) {
+        ship = { root: new THREE.Group(), accents: [] };
+        this.setBody(ship);
+        this.ships.set(entity.id, ship);
+        this.world.add(ship.root);
       }
-      mesh.material = entity === own ? this.ownShipMaterial : this.otherShipMaterial;
-      mesh.position.copy(entity.position);
-      mesh.quaternion.copy(entity.orientation);
+      const accent = entity === own ? this.ownAccent : this.otherAccent;
+      for (const mesh of ship.accents) mesh.material = accent;
+      ship.root.position.copy(entity.position);
+      ship.root.quaternion.copy(entity.orientation);
     }
 
-    for (const [id, mesh] of this.ships) {
+    for (const [id, ship] of this.ships) {
       if (!seen.has(id)) {
-        this.world.remove(mesh);
+        this.world.remove(ship.root);
         this.ships.delete(id);
       }
     }
+  }
+
+  private async loadShipModel(): Promise<void> {
+    try {
+      const gltf = await new GLTFLoader().loadAsync(SHIP_MODEL_URL);
+      this.shipModel = gltf.scene;
+      for (const ship of this.ships.values()) this.setBody(ship);
+    } catch (err) {
+      console.error(`Couldn't load ${SHIP_MODEL_URL}; ships stay as placeholders.`, err);
+    }
+  }
+
+  /** Gives a ship the model's body, or the placeholder cone until the model loads. */
+  private setBody(ship: ShipVisual): void {
+    ship.root.clear();
+    if (!this.shipModel) {
+      const cone = new THREE.Mesh(this.placeholderGeometry);
+      ship.root.add(cone);
+      ship.accents = [cone];
+      return;
+    }
+    const body = this.shipModel.clone();
+    ship.root.add(body);
+    ship.accents = [];
+    body.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && isAccent(obj.material)) ship.accents.push(obj);
+    });
   }
 
   private resize(): void {
@@ -117,4 +163,8 @@ export class View {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
   }
+}
+
+function isAccent(material: THREE.Material | THREE.Material[]): boolean {
+  return !Array.isArray(material) && material.name === ACCENT_MATERIAL;
 }
