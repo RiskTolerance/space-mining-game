@@ -13,6 +13,11 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: GENERATED,
+    // Format .svelte files too (Oxfmt bundles prettier-plugin-svelte; it
+    // needs the `svelte` package, which the client installs).
+    svelte: true,
+    // Keep Tailwind classes in Tailwind's canonical order, using our theme.
+    sortTailwindcss: { stylesheet: "./client/src/style.css" },
   },
   lint: {
     ignorePatterns: GENERATED,

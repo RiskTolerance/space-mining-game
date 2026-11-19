@@ -6,6 +6,7 @@
 //! client's outbound channel. No locks, and every state change happens at a
 //! tick boundary in arrival order.
 
+mod field;
 mod world;
 
 use std::collections::HashMap;
@@ -16,8 +17,9 @@ use tokio::sync::mpsc::{self, error::TryRecvError, error::TrySendError};
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::protocol::{self, PlayerId, ServerMsg, Vec3};
-use world::World;
+use crate::protocol::{self, EntityId, PlayerId, ServerMsg, Vec3};
+use world::{MAX_PLAYERS, World};
+pub use world::WorldConfig;
 
 pub const TICK_RATE: u32 = 30;
 const COMMAND_BUFFER: usize = 4096;
@@ -25,7 +27,14 @@ const COMMAND_BUFFER: usize = 4096;
 pub enum Command {
     Join { player_id: PlayerId, outbound: mpsc::Sender<Message> },
     Leave { player_id: PlayerId },
-    Input { player_id: PlayerId, thrust: Vec3 },
+    Input { player_id: PlayerId, thrust: Vec3, boost: bool, mine: Option<EntityId> },
+}
+
+struct Client {
+    outbound: mpsc::Sender<Message>,
+    /// Needs the whole asteroid field: just joined, the level reset, or it
+    /// missed a snapshot (and so maybe some asteroid changes).
+    needs_field: bool,
 }
 
 #[derive(Clone)]
@@ -41,22 +50,22 @@ impl GameHandle {
     }
 }
 
-pub fn spawn() -> GameHandle {
+pub fn spawn(config: WorldConfig) -> GameHandle {
     let (commands, rx) = mpsc::channel(COMMAND_BUFFER);
-    tokio::spawn(run(rx));
+    tokio::spawn(run(rx, config));
     GameHandle { commands }
 }
 
-async fn run(mut commands: mpsc::Receiver<Command>) {
+async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
     let dt = 1.0 / f64::from(TICK_RATE);
     let mut interval = time::interval(Duration::from_secs_f64(dt));
     // If a tick overruns, skip the missed ones rather than bursting to catch up.
     // The sim always advances by a fixed `dt`, so overload slows game time down.
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
-    let mut world = World::default();
-    let mut clients: HashMap<PlayerId, mpsc::Sender<Message>> = HashMap::new();
-    info!(tick_rate = TICK_RATE, "game loop started");
+    info!(tick_rate = TICK_RATE, seed = config.seed, quota_scale = config.quota_scale, "game loop started");
+    let mut world = World::new(config);
+    let mut clients: HashMap<PlayerId, Client> = HashMap::new();
 
     loop {
         interval.tick().await;
@@ -70,21 +79,33 @@ async fn run(mut commands: mpsc::Receiver<Command>) {
         }
 
         world.step(dt);
+        if world.take_field_reset() {
+            for client in clients.values_mut() {
+                client.needs_field = true;
+            }
+        }
 
         if !clients.is_empty() {
+            send_field(&mut clients, &world);
             broadcast(&mut clients, &protocol::encode(&world.snapshot()));
         }
     }
 }
 
-fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, mpsc::Sender<Message>>) {
+fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Client>) {
     match command {
         Command::Join { player_id, outbound } => {
-            world.add_player(player_id);
-            let welcome = ServerMsg::Welcome { player_id, tick_rate: TICK_RATE };
+            if world.add_player(player_id).is_none() {
+                // Best effort: if these don't fit, the client was already gone.
+                let _ = outbound.try_send(protocol::encode(&ServerMsg::Full { max_players: MAX_PLAYERS }));
+                let _ = outbound.try_send(Message::Close(None));
+                info!(player = player_id.0, "crew full; turned a player away");
+                return;
+            }
+            let welcome = ServerMsg::Welcome { player_id, tick_rate: TICK_RATE, rules: World::rules() };
             // The channel is fresh, so this only fails if the client already hung up.
             if outbound.try_send(protocol::encode(&welcome)).is_ok() {
-                clients.insert(player_id, outbound);
+                clients.insert(player_id, Client { outbound, needs_field: true });
             }
             info!(player = player_id.0, players = world.player_count(), "player joined");
         }
@@ -93,17 +114,31 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, mp
             clients.remove(&player_id);
             info!(player = player_id.0, players = world.player_count(), "player left");
         }
-        Command::Input { player_id, thrust } => world.set_thrust(player_id, thrust),
+        Command::Input { player_id, thrust, boost, mine } => world.set_input(player_id, thrust, boost, mine),
+    }
+}
+
+/// Sends the whole asteroid field to clients that need it, encoding it at most once.
+/// A client with no room keeps the flag and gets it on a later tick.
+fn send_field(clients: &mut HashMap<PlayerId, Client>, world: &World) {
+    let mut field = None;
+    for client in clients.values_mut().filter(|c| c.needs_field) {
+        let msg = field.get_or_insert_with(|| protocol::encode(&world.field()));
+        if client.outbound.try_send(msg.clone()).is_ok() {
+            client.needs_field = false;
+        }
     }
 }
 
 /// Sends `msg` to every client without blocking the tick. A client whose
-/// buffer is full just misses this snapshot; the next one supersedes it anyway.
-fn broadcast(clients: &mut HashMap<PlayerId, mpsc::Sender<Message>>, msg: &Message) {
-    clients.retain(|player_id, outbound| match outbound.try_send(msg.clone()) {
+/// buffer is full just misses this snapshot; the next one supersedes it, but
+/// asteroid changes aren't repeated, so it gets the whole field again.
+fn broadcast(clients: &mut HashMap<PlayerId, Client>, msg: &Message) {
+    clients.retain(|player_id, client| match client.outbound.try_send(msg.clone()) {
         Ok(()) => true,
         Err(TrySendError::Full(_)) => {
             debug!(player = player_id.0, "client lagging; dropped a snapshot");
+            client.needs_field = true;
             true
         }
         Err(TrySendError::Closed(_)) => false,

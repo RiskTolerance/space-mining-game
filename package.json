@@ -11,7 +11,7 @@
     "build": "cargo build --release -p server && bun run --filter client build",
     "start": "./target/release/server",
     "gen:protocol": "cargo test -p server export_bindings",
-    "check": "cargo test && cargo clippy --all-targets -- -D warnings && vp check",
+    "check": "cargo test && cargo clippy --all-targets -- -D warnings && vp check && bun run --filter client check",
     "prepare": "vp config"
   },
   "devDependencies": {

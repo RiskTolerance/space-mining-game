@@ -6,13 +6,19 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
-    "preview": "vp preview"
+    "preview": "vp preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
+    "svelte": "^5.58.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/three": "^0.187.0",
+    "svelte-check": "^4.7.8",
+    "tailwindcss": "^4.3.5",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   }

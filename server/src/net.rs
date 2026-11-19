@@ -52,8 +52,8 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                     // Answered here rather than in the game loop so RTT excludes tick latency.
                     let _ = outbound.try_send(protocol::encode(&ServerMsg::Pong { client_time }));
                 }
-                Ok(ClientMsg::Input { thrust }) => {
-                    game.send(Command::Input { player_id, thrust }).await;
+                Ok(ClientMsg::Input { thrust, boost, mine }) => {
+                    game.send(Command::Input { player_id, thrust, boost, mine }).await;
                 }
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }

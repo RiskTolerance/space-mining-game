@@ -1,8 +1,20 @@
 # Space Sim
 
-Multiplayer space sim. Authoritative Rust server, three.js client, WebSockets in between.
+Co-op multiplayer space sim. Authoritative Rust server, three.js client, WebSockets in between.
 
-The game itself hasn't been designed yet. What's here is the plumbing: a fixed-tick server simulation, a typed protocol shared by both sides, and a client that renders interpolated server state. There's a placeholder flight model so you can see it all working.
+## The game
+
+Near-future hard sci-fi: no aliens, no energy weapons, ships built like flying skyscrapers. Up to four players crew mining tugs out of an Earth expedition ship, the **EEV Meridian**, which is parked at the edge of an asteroid belt and can't move on until it's resupplied.
+
+**Level 1: Belt resupply.** The Meridian needs three things:
+
+| Resource    | Where                                 | Why                               |
+| ----------- | ------------------------------------- | --------------------------------- |
+| Water ice   | Bright rocks, closest to the ship     | Water, oxygen and reaction mass   |
+| Nickel-iron | Rusty rocks, through the middle       | Structural metal for repairs      |
+| Platinum    | Dark rocks with bright veins, deepest | Drive and electronics parts; rare |
+
+Fly to a rock, hold **Space** to cut it with the mining laser (it has to be within 80 m), fill your 60 t hold, and fly back into the delivery zone off the Meridian's starboard cargo bay, where cargo unloads automatically. A full hold makes the tug sluggish. When every quota is met the crew is recalled: fly into the bay (or wait for the 90 s timer to reel you in), the Meridian lights its drive and burns out of the belt, and after a summary the next belt is generated.
 
 ## Getting started
 
@@ -13,7 +25,16 @@ bun install
 bun run dev
 ```
 
-Then open http://localhost:5173. Open a second tab to see another ship. **WASD** moves relative to the camera, **Q/E** moves down/up, drag to orbit, scroll to zoom.
+Then open http://localhost:5173. Open more tabs for more crew (up to four; a fifth is told the crew is full and retries every few seconds).
+
+| Input         |                                                                  |
+| ------------- | ---------------------------------------------------------------- |
+| **W A S D**   | Thrust relative to the camera (the tug turns its drive to match) |
+| **Q / E**     | Thrust down / up                                                 |
+| **Shift**     | Burn harder (3× thrust)                                          |
+| **Space**     | Mine the targeted rock (the one nearest your line of sight)      |
+| Drag / scroll | Orbit / zoom the camera                                          |
+| `` ` ``       | Debug overlay                                                    |
 
 `bun run dev` runs the Rust server on `:3000` and the Vite+ dev server on `:5173`. The dev server proxies `/ws` to the Rust server, so the client always connects same-origin. The client reconnects automatically while the server is compiling or restarting.
 
@@ -32,6 +53,8 @@ Then open http://localhost:5173. Open a second tab to see another ship. **WASD**
 
 - **Bun** is the package manager and script runner (`bun.lock`, root `package.json` workspace).
 - **[Vite+](https://viteplus.dev)** is the frontend toolchain behind the `vp` CLI: the Vite dev server and build, Oxfmt formatting, Oxlint linting and type checking. Workspace-wide settings live in the root `vite.config.ts`; the client's dev/build config is `client/vite.config.ts`. `vite` resolves to Vite+'s bundled core through the catalog and override in the root `package.json`.
+- **[Svelte 5](https://svelte.dev)** (runes, no SvelteKit) renders the UI and **[Tailwind CSS v4](https://tailwindcss.com)** styles it. Both are Vite plugins in `client/vite.config.ts`. Design tokens (colours, fonts, animations) live in the `@theme` block of `client/src/style.css` and become utilities like `text-ink` or `bg-panel`.
+- `vp check` covers `.svelte` files too: Oxfmt formats them and sorts Tailwind classes (`fmt.svelte` and `fmt.sortTailwindcss` in the root `vite.config.ts`), and Oxlint lints their scripts. TypeScript inside `.svelte` files is checked by **svelte-check**, which `bun run check` runs after `vp check`.
 - A **pre-commit hook** (`.vite-hooks/pre-commit`, installed by `bun install`) runs `vp check --fix` on staged files.
 - The `vp` CLI is installed locally. Run it with `bunx vp …`; the global Vite+ installer isn't needed.
 
@@ -42,15 +65,19 @@ server/src/
   main.rs          config, router (/ws, /health, static files), shutdown
   net.rs           one reader + writer task per WebSocket
   protocol.rs      every wire message; the source of truth for both sides
-  game/mod.rs      fixed-tick game loop; owns all state
-  game/world.rs    entities and the per-tick step (placeholder physics)
+  game/mod.rs      fixed-tick game loop; owns all state; crew cap, field resync
+  game/world.rs    ships, mining, cargo, the mothership and the mission phases
+  game/field.rs    seeded asteroid belt generation
 client/src/
-  main.ts          wires everything together
+  main.ts          wires everything together; targeting and input sending
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
-  game/snapshots.ts  snapshot buffer, server clock estimate, interpolation
-  render/          three.js view (floating origin), starfield
-  input/           keyboard → movement axes
-  ui/hud.ts        debug overlay
+  game/            snapshot interpolation, asteroid field store, targeting, resource names/colours
+  render/view.ts   renderer, chase camera, floating origin, frame timing
+  render/          ships, mothership, procedural asteroids, drive plumes, particles, backdrop
+  input/           keyboard → thrust, burn, mine
+  ui/              Svelte HUD: App.svelte and its panels, the marker layer,
+                   state.svelte.ts (the game → UI bridge), markers.ts (screen projection)
+assets/            Blender sources for the glTF models in client/public/models
 ```
 
 ## How it fits together
@@ -65,8 +92,10 @@ View ◄─ SnapshotBuffer ◄── Snapshot ◄── ws ── net.rs writer 
 ```
 
 - **The game loop owns everything.** It runs in one task at 30 Hz. Connections send it `Command`s over a channel and never touch state directly, so there are no locks and every change lands on a tick boundary.
-- **Snapshots are full state, every tick.** Each one is serialized once and fanned out to all clients. A slow client misses snapshots rather than holding up the tick. Interest management and delta compression come later, once there's enough world for them to matter.
+- **Snapshots are full state, every tick,** except for asteroids. Each snapshot is serialized once and fanned out to all clients. A slow client misses snapshots rather than holding up the tick.
+- **The asteroid field is sent once, then as changes.** Rocks don't move, so a client gets the whole field (`Field`) when it joins and when a level starts, and each snapshot lists only the rocks mined that tick. A client that misses a snapshot is flagged and sent the whole field again, so it can't drift out of step.
 - **The client renders the past.** It estimates the server clock from snapshot arrival times and draws about 100 ms behind it, interpolating between the two surrounding snapshots. There's no client-side prediction yet, so your own ship has one round trip of input lag.
+- **The UI only reads.** The game loop stays imperative. Each frame `main.ts` writes plain snapshots into one reactive `Ui` object (`ui/state.svelte.ts`): HUD data about ten times a second, marker positions every frame. Svelte components render from that and nothing else, so they never import three.js or the network code, and the game never touches the DOM.
 - **Floating origin.** The view draws everything relative to your ship, so world coordinates can get very large without losing float precision on the GPU. The server uses `f64` throughout.
 
 ## Protocol
@@ -79,18 +108,25 @@ Messages are JSON tagged unions (`{"type": "snapshot", ...}`) so they're easy to
 
 Server environment variables:
 
-| Variable     | Default                        |                              |
-| ------------ | ------------------------------ | ---------------------------- |
-| `BIND_ADDR`  | `127.0.0.1:3000`               | Listen address               |
-| `STATIC_DIR` | `client/dist`                  | Built client to serve at `/` |
-| `RUST_LOG`   | `server=debug,tower_http=info` | Log filter                   |
+| Variable      | Default                        |                                                                   |
+| ------------- | ------------------------------ | ----------------------------------------------------------------- |
+| `BIND_ADDR`   | `127.0.0.1:3000`               | Listen address                                                    |
+| `STATIC_DIR`  | `client/dist`                  | Built client to serve at `/`                                      |
+| `RUST_LOG`    | `server=debug,tower_http=info` | Log filter                                                        |
+| `FIELD_SEED`  | the clock                      | Seed for the first asteroid belt (each new level adds one)        |
+| `QUOTA_SCALE` | `1`                            | Multiplies the Meridian's quotas. Try `0.05` for a quick solo run |
 
 Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/ws`).
 
-## Placeholders to replace
+## Models
 
-These exist only so the pipeline has something to move. They're marked `PLACEHOLDER` in the code.
+Modelled in Blender (`assets/*.blend`) and exported as glTF binary to `client/public/models/`: metres, nose toward -Z, +Y up (Blender: nose +Y, up +Z; the exporter converts). The client finds parts by name:
 
-- Flight model in `game/world.rs`: thrust, drag, ships turning to face their velocity
-- Key bindings in `input/keyboard.ts`
-- Cone ships, debug grid and axes in `render/view.ts`
+| Model            | Size   | Named empties                                   | Materials the code looks for        |
+| ---------------- | ------ | ----------------------------------------------- | ----------------------------------- |
+| `prospector.glb` | ~16 m  | `Drive` (nozzle exit), `Laser` (emitter tip)    | `Accent` is repainted per crew slot |
+| `mothership.glb` | ~400 m | `Drive` (nozzle exit), `Dock` (cargo bay mouth) | `Light` emission is capped          |
+
+The server doesn't load models. Its collision hull for the Meridian (a capsule of radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) are hand-matched to `mothership.glb`, so keep them in step if the hull changes. If a model fails to load, the client draws a simple stand-in.
+
+`assets/ship.blend` and `client/public/models/ship.glb` are the earlier placeholder tug and aren't used any more.

@@ -1,3 +1,5 @@
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 
 // The Rust server (../server). In dev, Vite proxies the WebSocket to it so the
@@ -5,6 +7,9 @@ import { defineConfig } from "vite-plus";
 const GAME_SERVER = "http://127.0.0.1:3000";
 
 export default defineConfig({
+  // Svelte compiles the UI components; Tailwind generates the utility CSS
+  // they use (theme tokens live in src/style.css).
+  plugins: [svelte(), tailwindcss()],
   server: {
     port: 5173,
     strictPort: true,

@@ -3,7 +3,9 @@ import { Quaternion, Vector3 } from "three";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { EntityKind } from "../net/protocol/EntityKind";
 import type { EntityState } from "../net/protocol/EntityState";
+import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
+import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ServerMsg } from "../net/protocol/ServerMsg";
 
 export type SnapshotMsg = Extract<ServerMsg, { type: "snapshot" }>;
@@ -14,7 +16,16 @@ export interface EntityFrame {
   kind: EntityKind;
   owner: PlayerId | null;
   position: Vector3;
+  velocity: Vector3;
   orientation: Quaternion;
+  throttle: number;
+}
+
+/** Everything to draw this frame. */
+export interface Frame {
+  entities: EntityFrame[];
+  players: readonly PlayerState[];
+  mission: MissionState;
 }
 
 /**
@@ -31,12 +42,15 @@ const CLOCK_RESYNC_MS = 250;
 interface StoredSnapshot {
   tick: number;
   entities: Map<EntityId, EntityState>;
+  players: PlayerState[];
+  mission: MissionState;
 }
 
 /**
  * Buffers server snapshots and produces smoothly interpolated entity state
  * for any local render time. Snapshots arrive at the tick rate (with jitter);
- * frames render at the display rate.
+ * frames render at the display rate. Player and mission state isn't
+ * interpolated: it comes from the newer of the two snapshots being blended.
  */
 export class SnapshotBuffer {
   private snapshots: StoredSnapshot[] = [];
@@ -58,7 +72,12 @@ export class SnapshotBuffer {
     const latest = this.latestTick;
     if (latest !== null && msg.tick <= latest) return;
 
-    this.snapshots.push({ tick: msg.tick, entities: new Map(msg.entities.map((e) => [e.id, e])) });
+    this.snapshots.push({
+      tick: msg.tick,
+      entities: new Map(msg.entities.map((e) => [e.id, e])),
+      players: msg.players,
+      mission: msg.mission,
+    });
     if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
 
     const sample = msg.tick * this.tickMs - now;
@@ -69,35 +88,37 @@ export class SnapshotBuffer {
     }
   }
 
-  /** Entity state at local time `now` (a `performance.now()` timestamp). */
-  sample(now: number): EntityFrame[] {
-    if (this.clockOffsetMs === null) return [];
+  /** World state at local time `now` (a `performance.now()` timestamp). */
+  sample(now: number): Frame | null {
+    if (this.clockOffsetMs === null) return null;
     const renderTick = (now + this.clockOffsetMs - INTERPOLATION_DELAY_MS) / this.tickMs;
 
     // Newest snapshot at or before renderTick (or the oldest we have).
     let i = this.snapshots.length - 1;
     while (i > 0 && this.snapshots[i]!.tick > renderTick) i--;
     const from = this.snapshots[i];
-    if (!from) return [];
+    if (!from) return null;
     const to = this.snapshots[i + 1] ?? from;
     const span = to.tick - from.tick;
     const t = span > 0 ? Math.min(Math.max((renderTick - from.tick) / span, 0), 1) : 0;
 
-    const frames: EntityFrame[] = [];
+    const entities: EntityFrame[] = [];
     const target = new Vector3();
     const targetRot = new Quaternion();
     for (const [id, next] of to.entities) {
       const prev = from.entities.get(id) ?? next; // just spawned: no history yet
-      frames.push({
+      entities.push({
         id,
         kind: next.kind,
         owner: next.owner,
         position: new Vector3().fromArray(prev.position).lerp(target.fromArray(next.position), t),
+        velocity: new Vector3().fromArray(prev.velocity).lerp(target.fromArray(next.velocity), t),
         orientation: new Quaternion()
           .fromArray(prev.orientation)
           .slerp(targetRot.fromArray(next.orientation), t),
+        throttle: prev.throttle + (next.throttle - prev.throttle) * t,
       });
     }
-    return frames;
+    return { entities, players: to.players, mission: to.mission };
   }
 }

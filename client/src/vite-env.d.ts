@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+/// <reference types="svelte" />
 
 interface ImportMetaEnv {
   /** Overrides the WebSocket URL (default: same origin, `/ws`). */

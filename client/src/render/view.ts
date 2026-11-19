@@ -1,27 +1,53 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-import type { EntityFrame } from "../game/snapshots";
+import type { AsteroidField } from "../game/field";
+import { RESOURCE_INFO } from "../game/resources";
+import type { EntityFrame, Frame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { PlayerId } from "../net/protocol/PlayerId";
+import type { PlayerState } from "../net/protocol/PlayerState";
+import type { Resource } from "../net/protocol/Resource";
+import type { Rules } from "../net/protocol/Rules";
+import { AsteroidRenderer } from "./asteroids";
+import { createDistantBelt, createEnvironment, createSun, Dust, SUN_DIRECTION } from "./backdrop";
+import { FrameTimer, type FrameStats } from "./frame-timer";
+import { loadModels } from "./models";
+import { MothershipRenderer } from "./mothership";
+import { Particles } from "./particles";
+import { ShipRenderer } from "./ships";
 import { createStarfield } from "./starfield";
 
-/** Nose toward -Z, +Y up, metres. Source: assets/ship.blend. */
-const SHIP_MODEL_URL = `${import.meta.env.BASE_URL}models/ship.glb`;
-/** The material in ship.glb that is repainted in the owner colour. */
-const ACCENT_MATERIAL = "Accent";
+/** Chase-camera distance in normal flight, and when watching the departure. */
+const FLIGHT_DISTANCE = 48;
+const CINEMATIC_DISTANCE = 720;
+/**
+ * The camera orbits a point this far above the ship, so the ship sits low in
+ * frame and the line of sight (which is also "forward" for thrust) runs past
+ * it rather than down at it.
+ */
+const LOOK_ABOVE = 7;
 
-interface ShipVisual {
-  /** Takes the entity's position and orientation; holds the body. */
-  readonly root: THREE.Group;
-  /** Meshes painted in the owner colour. */
-  accents: THREE.Mesh[];
+export interface ViewState {
+  frame: Frame | null;
+  playerId: PlayerId | null;
+  field: AsteroidField;
+  /** Emphasise the delivery zone (0..1). */
+  dockEmphasis: number;
+  /** Pull the camera out to watch the mothership leave. */
+  cinematic: boolean;
+}
+
+export interface ScreenPoint {
+  x: number;
+  y: number;
+  /** Behind the camera: x/y are mirrored and need clamping to an edge. */
+  behind: boolean;
 }
 
 /**
- * Owns the three.js renderer, camera and scene graph, and mirrors entity
- * frames into meshes.
+ * Owns the three.js renderer, camera and scene graph, and mirrors game state
+ * into it.
  *
  * Floating origin: everything is drawn relative to the local player's ship,
  * which sits at the scene origin. World coordinates can grow huge in a space
@@ -30,131 +56,247 @@ interface ShipVisual {
  */
 export class View {
   readonly camera: THREE.PerspectiveCamera;
+  /** World position drawn at the scene origin (the local ship, usually). */
+  readonly origin = new THREE.Vector3();
 
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly frameTimer: FrameTimer;
   private readonly scene = new THREE.Scene();
   private readonly controls: OrbitControls;
   private readonly timer = new THREE.Timer();
   private readonly starfield: THREE.Points;
+  private readonly sun: THREE.Group;
+  private readonly dust = new Dust();
   /** Holds everything placed in world coordinates; offset by -origin each frame. */
   private readonly world = new THREE.Group();
-  private readonly ships = new Map<EntityId, ShipVisual>();
-  /** ship.glb once loaded. Ships get clones, which share its geometry and materials. */
-  private shipModel: THREE.Object3D | null = null;
-
-  /** Stands in for ship.glb until it loads, or if it fails to. */
-  private readonly placeholderGeometry = new THREE.ConeGeometry(1, 3, 12).rotateX(-Math.PI / 2); // tip → -Z
-  private readonly ownAccent = new THREE.MeshStandardMaterial({
-    color: 0x4fd1ff,
-    flatShading: true,
-  });
-  private readonly otherAccent = new THREE.MeshStandardMaterial({
-    color: 0xff9a3c,
-    flatShading: true,
-  });
+  private readonly particles = new Particles();
+  private readonly asteroids: AsteroidRenderer;
+  private readonly ships: ShipRenderer;
+  private readonly mothership = new MothershipRenderer();
+  private placedCamera = false;
+  private wasCinematic = false;
+  /** Orbit distance to restore after the cinematic. */
+  private flightDistance = FLIGHT_DISTANCE;
+  /** Orbit distance being eased toward, if any. */
+  private easeTarget: number | null = null;
 
   constructor(container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+    });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
+    this.frameTimer = new FrameTimer(this.renderer.getContext());
 
-    this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100_000);
-    this.camera.position.set(0, 8, 22);
+    this.camera = new THREE.PerspectiveCamera(60, 1, 1, 200_000);
+    this.camera.position.set(-FLIGHT_DISTANCE, LOOK_ABOVE + 5, 0);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.enablePan = false;
-    this.controls.minDistance = 5;
-    this.controls.maxDistance = 400;
+    this.controls.minDistance = 18;
+    this.controls.maxDistance = 1600;
+    this.controls.target.set(0, LOOK_ABOVE, 0);
 
     this.timer.connect(document); // pauses delta accumulation while the tab is hidden
 
-    this.scene.background = new THREE.Color(0x02030a);
-    this.scene.add(new THREE.HemisphereLight(0x8899bb, 0x0b0d18, 1.2));
-    const sun = new THREE.DirectionalLight(0xfff4e0, 2.5);
-    sun.position.set(1, 0.8, 0.4);
-    this.scene.add(sun);
+    this.scene.background = new THREE.Color(0x010207);
+    this.scene.environment = createEnvironment(this.renderer);
+    this.scene.environmentIntensity = 0.45;
+    this.scene.add(new THREE.HemisphereLight(0x6f7f9f, 0x15110d, 0.55));
+    const sunLight = new THREE.DirectionalLight(0xfff1de, 2.8);
+    sunLight.position.copy(SUN_DIRECTION);
+    this.scene.add(sunLight);
 
     this.starfield = createStarfield();
-    this.scene.add(this.starfield);
+    this.sun = createSun();
+    this.scene.add(this.starfield, this.sun, this.dust.points);
 
-    // PLACEHOLDER: a world-space reference so motion is visible before there's real content.
-    const grid = new THREE.GridHelper(2000, 100, 0x1d3550, 0x101c2c);
-    grid.position.y = -10;
-    this.world.add(grid, new THREE.AxesHelper(10));
+    this.asteroids = new AsteroidRenderer({
+      onDepleted: ({ position, radius, resource }) => this.debrisBurst(position, radius, resource),
+    });
+    this.ships = new ShipRenderer(this.particles);
+    this.world.add(
+      createDistantBelt(),
+      this.asteroids.group,
+      this.mothership.root,
+      this.ships.group,
+      this.particles.points,
+    );
     this.scene.add(this.world);
 
     window.addEventListener("resize", () => this.resize());
     this.resize();
 
-    void this.loadShipModel();
+    void loadModels().then((models) => {
+      if (models.prospector) this.ships.setModel(models.prospector);
+      if (models.mothership) this.mothership.setModel(models.mothership);
+    });
   }
 
-  /** Starts the render loop. `onFrame` runs before each render. */
+  /**
+   * Starts the render loop. `onFrame` runs before each render. An exception
+   * in it is logged and the loop carries on: three.js stops the loop for good
+   * if a frame throws, which would also stop input reaching the server.
+   */
   start(onFrame: (dt: number, now: number) => void): void {
+    let lastError = -Infinity;
     this.renderer.setAnimationLoop((now: number) => {
+      this.frameTimer.beginFrame();
       this.timer.update(now);
-      onFrame(this.timer.getDelta(), now);
+      try {
+        onFrame(Math.min(this.timer.getDelta(), 0.1), now);
+      } catch (err) {
+        if (now - lastError > 1000) console.error("frame update failed", err);
+        lastError = now;
+      }
       this.controls.update();
       this.starfield.position.copy(this.camera.position); // infinitely far away
+      this.sun.position.copy(this.camera.position);
+      this.dust.update(
+        this.cameraWorld(new THREE.Vector3()),
+        this.camera.position,
+        this.renderer.getPixelRatio(),
+      );
+      this.frameTimer.beginGpu();
       this.renderer.render(this.scene, this.camera);
+      this.frameTimer.endGpu();
+      this.frameTimer.endFrame();
     });
   }
 
-  /** Mirrors entity frames into the scene. */
-  sync(entities: readonly EntityFrame[], playerId: PlayerId | null): void {
-    const own = entities.find((e) => e.owner !== null && e.owner === playerId);
-    if (own) this.world.position.copy(own.position).negate();
-
-    const seen = new Set<EntityId>();
-    for (const entity of entities) {
-      seen.add(entity.id);
-      let ship = this.ships.get(entity.id);
-      if (!ship) {
-        ship = { root: new THREE.Group(), accents: [] };
-        this.setBody(ship);
-        this.ships.set(entity.id, ship);
-        this.world.add(ship.root);
-      }
-      const accent = entity === own ? this.ownAccent : this.otherAccent;
-      for (const mesh of ship.accents) mesh.material = accent;
-      ship.root.position.copy(entity.position);
-      ship.root.quaternion.copy(entity.orientation);
-    }
-
-    for (const [id, ship] of this.ships) {
-      if (!seen.has(id)) {
-        this.world.remove(ship.root);
-        this.ships.delete(id);
-      }
-    }
+  /** What frames are costing; see FrameTimer. */
+  get frameStats(): FrameStats {
+    return this.frameTimer.stats;
   }
 
-  private async loadShipModel(): Promise<void> {
-    try {
-      const gltf = await new GLTFLoader().loadAsync(SHIP_MODEL_URL);
-      this.shipModel = gltf.scene;
-      for (const ship of this.ships.values()) this.setBody(ship);
-    } catch (err) {
-      console.error(`Couldn't load ${SHIP_MODEL_URL}; ships stay as placeholders.`, err);
-    }
+  setRules(rules: Rules): void {
+    this.mothership.setRules(rules);
   }
 
-  /** Gives a ship the model's body, or the placeholder cone until the model loads. */
-  private setBody(ship: ShipVisual): void {
-    ship.root.clear();
-    if (!this.shipModel) {
-      const cone = new THREE.Mesh(this.placeholderGeometry);
-      ship.root.add(cone);
-      ship.accents = [cone];
-      return;
+  /** Mirrors game state into the scene. */
+  sync(state: ViewState, dt: number, now: number): void {
+    const time = now / 1000;
+    const frame = state.frame;
+    const ships: EntityFrame[] = [];
+    let mothership: EntityFrame | undefined;
+    const players = new Map<EntityId, PlayerState>();
+    for (const p of frame?.players ?? []) players.set(p.ship, p);
+    for (const e of frame?.entities ?? []) {
+      if (e.kind === "mothership") mothership = e;
+      else ships.push(e);
     }
-    const body = this.shipModel.clone();
-    ship.root.add(body);
-    ship.accents = [];
-    body.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && isAccent(obj.material)) ship.accents.push(obj);
+
+    const own = ships.find((e) => e.owner !== null && e.owner === state.playerId);
+    if (own) this.origin.copy(own.position);
+    else if (mothership) this.origin.copy(mothership.position).add(this.mothership.dockOffset);
+    this.world.position.copy(this.origin).negate();
+
+    if (own && !this.placedCamera) {
+      // Start behind the ship, looking past it toward the belt.
+      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(own.orientation);
+      this.camera.position
+        .copy(back.multiplyScalar(FLIGHT_DISTANCE))
+        .add(new THREE.Vector3(0, 14, 0));
+      this.placedCamera = true;
+    }
+    this.easeCameraDistance(state.cinematic, dt);
+
+    this.mothership.sync(
+      mothership,
+      time,
+      state.dockEmphasis,
+      this.cameraWorld(new THREE.Vector3()),
+    );
+    this.asteroids.sync(state.field, dt, time);
+    this.ships.sync(ships, players, (id) => this.rock(id), time, dt);
+    this.particles.update(dt);
+  }
+
+  /** Where `world` (world coordinates) lands on screen, in CSS pixels. */
+  project(world: THREE.Vector3): ScreenPoint {
+    const p = world.clone().sub(this.origin);
+    const viewSpace = p.clone().applyMatrix4(this.camera.matrixWorldInverse);
+    p.project(this.camera);
+    const behind = viewSpace.z > 0;
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    let x = (p.x * 0.5 + 0.5) * w;
+    let y = (-p.y * 0.5 + 0.5) * h;
+    if (behind) {
+      x = w - x;
+      y = h - y;
+    }
+    return { x, y, behind };
+  }
+
+  /** Screen-space radius in CSS pixels of a sphere at `world`. */
+  projectedRadius(world: THREE.Vector3, radius: number): number {
+    const distance = Math.max(world.clone().sub(this.origin).distanceTo(this.camera.position), 1);
+    const h = this.renderer.domElement.clientHeight;
+    return (
+      (radius / distance) * (h / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)))
+    );
+  }
+
+  /** Unit vector along the camera's line of sight, in world axes. */
+  aim(out = new THREE.Vector3()): THREE.Vector3 {
+    return this.camera.getWorldDirection(out);
+  }
+
+  /** The camera's position in world coordinates. */
+  cameraWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this.camera.position).add(this.origin);
+  }
+
+  /** A drawn rock: where it is and how big it currently looks. */
+  rock(id: EntityId): { position: THREE.Vector3; radius: number; resource: Resource } | undefined {
+    const mesh = this.asteroids.mesh(id);
+    if (!mesh) return undefined;
+    return {
+      position: mesh.position,
+      radius: mesh.scale.x,
+      resource: mesh.userData.resource as Resource,
+    };
+  }
+
+  private debrisBurst(position: THREE.Vector3, radius: number, resource: Resource): void {
+    const color = RESOURCE_INFO[resource].color;
+    this.particles.burst(position, {
+      count: 160,
+      color,
+      speed: 18,
+      life: 3,
+      size: radius * 0.18,
+      radius: radius * 0.6,
     });
+    this.particles.burst(position, {
+      count: 60,
+      color: 0xffd2a0,
+      speed: 35,
+      life: 1.2,
+      size: 1.5,
+      radius: radius * 0.3,
+    });
+  }
+
+  /** Pulls the camera out for the cinematic and back in afterwards; otherwise leaves zoom to the player. */
+  private easeCameraDistance(cinematic: boolean, dt: number): void {
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const current = offset.length();
+    if (cinematic !== this.wasCinematic) {
+      this.wasCinematic = cinematic;
+      if (cinematic) this.flightDistance = current;
+      this.easeTarget = cinematic ? CINEMATIC_DISTANCE : this.flightDistance;
+      this.controls.autoRotate = cinematic;
+      this.controls.autoRotateSpeed = 0.35;
+    }
+    if (this.easeTarget === null) return;
+    const next = current + (this.easeTarget - current) * (1 - Math.exp(-1.2 * dt));
+    this.camera.position.copy(this.controls.target).addScaledVector(offset, next / current);
+    if (Math.abs(next - this.easeTarget) < 0.5) this.easeTarget = null;
   }
 
   private resize(): void {
@@ -162,9 +304,6 @@ export class View {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.particles.setViewport(height * this.renderer.getPixelRatio(), this.camera.fov);
   }
-}
-
-function isAccent(material: THREE.Material | THREE.Material[]): boolean {
-  return !Array.isArray(material) && material.name === ACCENT_MATERIAL;
 }

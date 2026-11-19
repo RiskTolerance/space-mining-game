@@ -9,6 +9,9 @@
 //! codec later only touches this file and `client/src/net/codec.ts`.
 //!
 //! Coordinates: metres, right-handed, +Y up, -Z forward (three.js convention).
+//! Masses: tonnes.
+
+use std::ops::{Index, IndexMut};
 
 use axum::extract::ws::Message;
 use glam::{DQuat, DVec3};
@@ -41,8 +44,14 @@ pub enum ClientMsg {
     /// Latency probe; echoed back as [`ServerMsg::Pong`].
     Ping { client_time: f64 },
     /// Current control state. Replaces whatever was sent before.
-    /// `thrust` is a world-space direction with length ≤ 1.
-    Input { thrust: Vec3 },
+    Input {
+        /// World-space direction with length ≤ 1.
+        thrust: Vec3,
+        /// Burn harder: multiplies thrust.
+        boost: bool,
+        /// Asteroid to run the mining laser on. Ignored unless it's in range.
+        mine: Option<EntityId>,
+    },
 }
 
 /// Server → client.
@@ -50,11 +59,41 @@ pub enum ClientMsg {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum ServerMsg {
-    /// Always the first message on a connection.
-    Welcome { player_id: PlayerId, tick_rate: u32 },
+    /// Always the first message on an accepted connection.
+    Welcome { player_id: PlayerId, tick_rate: u32, rules: Rules },
+    /// Every crew slot is taken. The server closes the connection after this.
+    Full { max_players: u32 },
     Pong { client_time: f64 },
-    /// Full world state as of `tick`. Sent every tick.
-    Snapshot { tick: u32, entities: Vec<EntityState> },
+    /// Every asteroid in the field. Sent after `Welcome`, when the level
+    /// resets, and to resync a client that missed snapshots (and with them
+    /// asteroid changes). Replaces whatever the client had.
+    Field { asteroids: Vec<AsteroidState> },
+    /// World state as of `tick`. Sent every tick.
+    Snapshot {
+        tick: u32,
+        entities: Vec<EntityState>,
+        players: Vec<PlayerState>,
+        /// Only asteroids that changed this tick. `remaining == 0` means it
+        /// was mined out and is gone.
+        asteroids: Vec<AsteroidState>,
+        mission: MissionState,
+    },
+}
+
+/// Fixed numbers the client needs to draw the game. They don't change while connected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Rules {
+    pub max_players: u32,
+    /// Tonnes a ship's hold carries, all resources together.
+    pub cargo_capacity: f64,
+    /// Furthest the mining laser reaches, measured to the asteroid's surface.
+    pub mining_range: f64,
+    /// Centre of the mothership's delivery zone, in the mothership's local frame.
+    pub dock_offset: Vec3,
+    /// Radius of the delivery zone. Cargo unloads automatically inside it.
+    pub dock_range: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -67,6 +106,8 @@ pub struct EntityState {
     pub position: Vec3,
     pub velocity: Vec3,
     pub orientation: Quat,
+    /// Main drive output: 0 = off, 1 = full thrust, more while boosting.
+    pub throttle: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -74,6 +115,119 @@ pub struct EntityState {
 #[ts(export)]
 pub enum EntityKind {
     Ship,
+    Mothership,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayerState {
+    pub id: PlayerId,
+    /// Crew position, `0..max_players`. Stable while connected; picks the paint colour.
+    pub slot: u32,
+    pub ship: EntityId,
+    pub cargo: Tonnes,
+    /// Everything this player has unloaded into the mothership this level.
+    pub delivered: Tonnes,
+    /// The asteroid being mined this tick, if the laser is actually cutting.
+    pub mining: Option<EntityId>,
+    /// Aboard the mothership for departure; the ship isn't drawn or flown.
+    pub docked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AsteroidState {
+    pub id: EntityId,
+    pub resource: Resource,
+    pub position: Vec3,
+    /// Current radius; asteroids shrink as they're mined.
+    pub radius: f64,
+    /// Tonnes left to mine.
+    pub remaining: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Resource {
+    /// Water ice: drinking water, oxygen and reaction mass.
+    Ice,
+    /// Nickel-iron: structural metal for repairs.
+    Iron,
+    /// Platinum-group metals: drive and electronics parts. Rare.
+    Platinum,
+}
+
+impl Resource {
+    pub const ALL: [Resource; 3] = [Resource::Ice, Resource::Iron, Resource::Platinum];
+}
+
+/// An amount of each resource, in tonnes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Tonnes {
+    pub ice: f64,
+    pub iron: f64,
+    pub platinum: f64,
+}
+
+impl Tonnes {
+    pub fn total(&self) -> f64 {
+        self.ice + self.iron + self.platinum
+    }
+}
+
+impl Index<Resource> for Tonnes {
+    type Output = f64;
+    fn index(&self, resource: Resource) -> &f64 {
+        match resource {
+            Resource::Ice => &self.ice,
+            Resource::Iron => &self.iron,
+            Resource::Platinum => &self.platinum,
+        }
+    }
+}
+
+impl IndexMut<Resource> for Tonnes {
+    fn index_mut(&mut self, resource: Resource) -> &mut f64 {
+        match resource {
+            Resource::Ice => &mut self.ice,
+            Resource::Iron => &mut self.iron,
+            Resource::Platinum => &mut self.platinum,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MissionState {
+    pub phase: MissionPhase,
+    /// Seconds of play this level (counts only while someone is connected).
+    pub elapsed: f64,
+    /// Seconds left in the current phase, for phases that end on a clock.
+    pub timer: Option<f64>,
+    /// What the mothership needs before it can leave.
+    pub required: Tonnes,
+    /// What the crew has unloaded so far.
+    pub delivered: Tonnes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MissionPhase {
+    /// Fill the quotas.
+    Mining,
+    /// Quotas met: get back aboard before the timer runs out.
+    Recall,
+    /// Everyone's aboard and the mothership is burning out of the belt.
+    Departing,
+    /// Level over. The next one starts when the timer runs out.
+    Complete,
 }
 
 pub fn encode(msg: &ServerMsg) -> Message {
@@ -122,31 +276,73 @@ mod tests {
             ClientMsg::Ping { client_time: 12.5 }
         );
         assert_eq!(
-            decode(r#"{"type":"input","thrust":[0,0,-1]}"#).unwrap(),
-            ClientMsg::Input { thrust: Vec3([0.0, 0.0, -1.0]) }
+            decode(r#"{"type":"input","thrust":[0,0,-1],"boost":true,"mine":42}"#).unwrap(),
+            ClientMsg::Input { thrust: Vec3([0.0, 0.0, -1.0]), boost: true, mine: Some(EntityId(42)) }
+        );
+        assert_eq!(
+            decode(r#"{"type":"input","thrust":[0,0,0],"boost":false,"mine":null}"#).unwrap(),
+            ClientMsg::Input { thrust: Vec3([0.0, 0.0, 0.0]), boost: false, mine: None }
         );
         assert!(decode(r#"{"type":"nope"}"#).is_err());
     }
 
     #[test]
     fn encodes_server_messages() {
-        let welcome = ServerMsg::Welcome { player_id: PlayerId(7), tick_rate: 30 };
-        assert_eq!(encoded(&welcome), r#"{"type":"welcome","playerId":7,"tickRate":30}"#);
+        let full = ServerMsg::Full { max_players: 4 };
+        assert_eq!(encoded(&full), r#"{"type":"full","maxPlayers":4}"#);
+
+        let field = ServerMsg::Field {
+            asteroids: vec![AsteroidState {
+                id: EntityId(9),
+                resource: Resource::Platinum,
+                position: Vec3([1.0, 2.0, 3.0]),
+                radius: 8.0,
+                remaining: 30.0,
+            }],
+        };
+        assert_eq!(
+            encoded(&field),
+            r#"{"type":"field","asteroids":[{"id":9,"resource":"platinum","position":[1.0,2.0,3.0],"radius":8.0,"remaining":30.0}]}"#
+        );
 
         let snapshot = ServerMsg::Snapshot {
             tick: 3,
             entities: vec![EntityState {
                 id: EntityId(1),
-                kind: EntityKind::Ship,
+                kind: EntityKind::Mothership,
                 owner: None,
                 position: Vec3([1.0, 2.0, 3.0]),
                 velocity: Vec3([0.0, 0.0, 0.0]),
                 orientation: Quat([0.0, 0.0, 0.0, 1.0]),
+                throttle: 0.0,
             }],
+            players: vec![],
+            asteroids: vec![],
+            mission: MissionState {
+                phase: MissionPhase::Recall,
+                elapsed: 1.5,
+                timer: Some(60.0),
+                required: Tonnes { ice: 1.0, iron: 2.0, platinum: 3.0 },
+                delivered: Tonnes::default(),
+            },
         };
         assert_eq!(
             encoded(&snapshot),
-            r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"ship","owner":null,"position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0]}]}"#
+            concat!(
+                r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"mothership","owner":null,"#,
+                r#""position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"throttle":0.0}],"#,
+                r#""players":[],"asteroids":[],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
+                r#""required":{"ice":1.0,"iron":2.0,"platinum":3.0},"delivered":{"ice":0.0,"iron":0.0,"platinum":0.0}}}"#
+            )
         );
+    }
+
+    #[test]
+    fn tonnes_index_by_resource() {
+        let mut t = Tonnes::default();
+        t[Resource::Iron] += 5.0;
+        t[Resource::Platinum] = 1.5;
+        assert_eq!(t, Tonnes { ice: 0.0, iron: 5.0, platinum: 1.5 });
+        assert!((t.total() - 6.5).abs() < 1e-12);
     }
 }

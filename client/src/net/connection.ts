@@ -73,6 +73,11 @@ export class Connection {
     });
   }
 
+  /** Waits at least `ms` before the next reconnect attempt (e.g. the server is full). */
+  holdOff(ms: number): void {
+    this.retryMs = Math.max(this.retryMs, ms);
+  }
+
   /** Returns false (and drops the message) if not connected. */
   send(msg: ClientMsg): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
