@@ -29,8 +29,14 @@ export class View {
 
   // PLACEHOLDER ship visuals.
   private readonly shipGeometry = new THREE.ConeGeometry(1, 3, 12).rotateX(-Math.PI / 2); // tip → -Z
-  private readonly ownShipMaterial = new THREE.MeshStandardMaterial({ color: 0x4fd1ff, flatShading: true });
-  private readonly otherShipMaterial = new THREE.MeshStandardMaterial({ color: 0xff9a3c, flatShading: true });
+  private readonly ownShipMaterial = new THREE.MeshStandardMaterial({
+    color: 0x4fd1ff,
+    flatShading: true,
+  });
+  private readonly otherShipMaterial = new THREE.MeshStandardMaterial({
+    color: 0xff9a3c,
+    flatShading: true,
+  });
 
   constructor(container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });

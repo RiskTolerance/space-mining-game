@@ -2,7 +2,7 @@
 //!
 //! This file is the source of truth. ts-rs generates the matching TypeScript
 //! types into `client/src/net/protocol/` whenever `cargo test` runs, so run it
-//! (or `npm run gen:protocol`) after any change here and commit the output.
+//! (or `bun run gen:protocol`) after any change here and commit the output.
 //!
 //! Messages are JSON text frames for now so they're easy to read in devtools.
 //! Everything goes through [`encode`] / [`decode`], so swapping to a binary

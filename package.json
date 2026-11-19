@@ -1,15 +1,29 @@
 {
   "name": "space-sim",
   "private": true,
-  "workspaces": ["client"],
+  "workspaces": [
+    "client"
+  ],
   "scripts": {
-    "dev": "concurrently --kill-others --names server,client --prefix-colors cyan,magenta \"cargo run -p server\" \"npm run dev -w client\"",
-    "build": "cargo build --release -p server && npm run build -w client",
+    "dev": "bun run --parallel dev:server dev:client",
+    "dev:server": "cargo run -p server",
+    "dev:client": "bun run --filter client dev",
+    "build": "cargo build --release -p server && bun run --filter client build",
     "start": "./target/release/server",
     "gen:protocol": "cargo test -p server export_bindings",
-    "check": "cargo test && cargo clippy --all-targets -- -D warnings && npm run typecheck -w client"
+    "check": "cargo test && cargo clippy --all-targets -- -D warnings && vp check",
+    "prepare": "vp config"
   },
   "devDependencies": {
-    "concurrently": "^10.0.7"
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "overrides": {
+    "vite": "catalog:"
+  },
+  "packageManager": "bun@1.4.2",
+  "catalog": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8000",
+    "vite-plus": "1.7.0"
   }
 }

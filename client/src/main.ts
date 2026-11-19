@@ -56,7 +56,9 @@ connection.connect();
 /** Sends camera-relative movement as a world-space thrust when it changes. */
 function sendInput(now: number): void {
   if (now - lastInputAt < INPUT_INTERVAL_MS) return;
-  const thrust = movementAxes(keys, new Vector3()).applyQuaternion(view.camera.quaternion).toArray();
+  const thrust = movementAxes(keys, new Vector3())
+    .applyQuaternion(view.camera.quaternion)
+    .toArray();
   if (thrust.every((v, i) => Math.abs(v - lastThrust[i]!) < 1e-3)) return;
   if (connection.send({ type: "input", thrust })) {
     lastThrust = thrust;

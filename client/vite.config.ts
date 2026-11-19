@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vite-plus";
 
 // The Rust server (../server). In dev, Vite proxies the WebSocket to it so the
 // client always connects same-origin at /ws, exactly as it does in production.

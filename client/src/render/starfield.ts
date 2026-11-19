@@ -11,7 +11,10 @@ export function createStarfield(count = 6000, radius = 50_000): THREE.Points {
   const color = new THREE.Color();
 
   for (let i = 0; i < count; i++) {
-    dir.randomDirection().multiplyScalar(radius).toArray(positions, i * 3);
+    dir
+      .randomDirection()
+      .multiplyScalar(radius)
+      .toArray(positions, i * 3);
     // Mostly dim white, a few brighter and slightly tinted.
     const brightness = 0.35 + Math.random() ** 6 * 0.65;
     color.setHSL(0.55 + (Math.random() - 0.5) * 0.25, 0.4, brightness).toArray(colors, i * 3);

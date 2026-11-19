@@ -6,26 +6,34 @@ The game itself hasn't been designed yet. What's here is the plumbing: a fixed-t
 
 ## Getting started
 
-Requires Rust (stable, edition 2024) and Node 22+.
+Requires Rust (stable, edition 2024), [Bun](https://bun.sh) 1.4+, and Node 24 (Vite+ runs its tools on Node).
 
 ```bash
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Then open http://localhost:5173. Open a second tab to see another ship. **WASD** moves relative to the camera, **Q/E** moves down/up, drag to orbit, scroll to zoom.
 
-`npm run dev` runs the Rust server on `:3000` and Vite on `:5173`. Vite proxies `/ws` to the server, so the client always connects same-origin. The client reconnects automatically while the server is compiling or restarting.
+`bun run dev` runs the Rust server on `:3000` and the Vite+ dev server on `:5173`. The dev server proxies `/ws` to the Rust server, so the client always connects same-origin. The client reconnects automatically while the server is compiling or restarting.
 
 ## Commands
 
-| | |
-|---|---|
-| `npm run dev` | Server + client with hot reload (client only; restart the server for Rust changes) |
-| `npm run check` | Rust tests, clippy, TypeScript typecheck |
-| `npm run gen:protocol` | Regenerate the TypeScript protocol types from Rust |
-| `npm run build` | Release server binary + client bundle in `client/dist` |
-| `npm start` | Run the release server; it serves `client/dist` at http://localhost:3000 |
+|                        |                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `bun run dev`          | Server + client with hot reload (client only; restart the server for Rust changes) |
+| `bun run check`        | Rust tests and clippy, then `vp check` (format, lint, type check)                  |
+| `bunx vp check --fix`  | Auto-fix formatting and fixable lint issues                                        |
+| `bun run gen:protocol` | Regenerate the TypeScript protocol types from Rust                                 |
+| `bun run build`        | Release server binary + client bundle in `client/dist`                             |
+| `bun run start`        | Run the release server; it serves `client/dist` at http://localhost:3000           |
+
+## Toolchain
+
+- **Bun** is the package manager and script runner (`bun.lock`, root `package.json` workspace).
+- **[Vite+](https://viteplus.dev)** is the frontend toolchain behind the `vp` CLI: the Vite dev server and build, Oxfmt formatting, Oxlint linting and type checking. Workspace-wide settings live in the root `vite.config.ts`; the client's dev/build config is `client/vite.config.ts`. `vite` resolves to Vite+'s bundled core through the catalog and override in the root `package.json`.
+- A **pre-commit hook** (`.vite-hooks/pre-commit`, installed by `bun install`) runs `vp check --fix` on staged files.
+- The `vp` CLI is installed locally. Run it with `bunx vp …`; the global Vite+ installer isn't needed.
 
 ## Layout
 
@@ -63,7 +71,7 @@ View ◄─ SnapshotBuffer ◄── Snapshot ◄── ws ── net.rs writer 
 
 ## Protocol
 
-`server/src/protocol.rs` defines every message. [ts-rs](https://github.com/Aleph-Alpha/ts-rs) generates matching TypeScript into `client/src/net/protocol/` whenever `cargo test` runs. After changing the protocol, run `npm run gen:protocol` and commit the generated files. A protocol change that breaks the client then fails `npm run check`.
+`server/src/protocol.rs` defines every message. [ts-rs](https://github.com/Aleph-Alpha/ts-rs) generates matching TypeScript into `client/src/net/protocol/` whenever `cargo test` runs. After changing the protocol, run `bun run gen:protocol` and commit the generated files. A protocol change that breaks the client then fails `bun run check`. The generated files are excluded from formatting and linting.
 
 Messages are JSON tagged unions (`{"type": "snapshot", ...}`) so they're easy to read in devtools. All encoding goes through `protocol::encode`/`decode` and `client/src/net/codec.ts`, so moving to a binary format only touches those two files.
 
@@ -71,11 +79,11 @@ Messages are JSON tagged unions (`{"type": "snapshot", ...}`) so they're easy to
 
 Server environment variables:
 
-| Variable | Default | |
-|---|---|---|
-| `BIND_ADDR` | `127.0.0.1:3000` | Listen address |
-| `STATIC_DIR` | `client/dist` | Built client to serve at `/` |
-| `RUST_LOG` | `server=debug,tower_http=info` | Log filter |
+| Variable     | Default                        |                              |
+| ------------ | ------------------------------ | ---------------------------- |
+| `BIND_ADDR`  | `127.0.0.1:3000`               | Listen address               |
+| `STATIC_DIR` | `client/dist`                  | Built client to serve at `/` |
+| `RUST_LOG`   | `server=debug,tower_http=info` | Log filter                   |
 
 Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/ws`).
 
