@@ -78,15 +78,20 @@ const galaxyFragment = /* glsl */ `
     light *= 1.0 - absorb;
 
     // Warm core, cooler arms; dust reddens what it lets through.
-    vec3 cool = vec3(0.7, 0.79, 1.0);
-    vec3 warm = vec3(1.0, 0.8, 0.58);
+    vec3 cool = vec3(0.6, 0.73, 1.0);
+    vec3 warm = vec3(1.0, 0.76, 0.5);
     vec3 colour = mix(cool, warm, clamp(1.6 * bulge + 0.35 * centre + 0.5 * absorb, 0.0, 1.0));
+
+    // Emission nebulae: knots of hydrogen glowing pink along the plane,
+    // dimmed where dust lies in front.
+    float nebulae = smoothstep(0.56, 0.8, fbm(d * 5.0 + 13.7)) * exp(-ab / radians(3.0)) * (1.0 - 0.6 * absorb);
+    vec3 glow = vec3(1.0, 0.28, 0.4) * 2.6 * nebulae;
 
     // Unresolved stars: a fine grain, densest in the disc.
     float grain = pow(noise(d * 24.0 + 0.5), 8.0) * 5.0;
     vec3 stars = vec3(0.9, 0.93, 1.0) * grain * (0.02 + 0.6 * disc * (1.0 - absorb));
 
-    gl_FragColor = vec4(uBackground + uBrightness * (colour * light + stars), 1.0);
+    gl_FragColor = vec4(uBackground + uBrightness * (colour * light + glow + stars), 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -237,7 +242,7 @@ function starTemperature(random: () => number, flux: number): number {
   return 8000 + random() * 12_000;
 }
 
-/** Approximate blackbody colour (linear), brightest channel 1, half desaturated: stars look mostly white. */
+/** Approximate blackbody colour (linear), brightest channel 1, a little desaturated: stars look mostly white. */
 function starColor(kelvin: number, out: THREE.Color): THREE.Color {
   const t = kelvin / 100;
   const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332;
@@ -246,7 +251,7 @@ function starColor(kelvin: number, out: THREE.Color): THREE.Color {
   const c = (v: number) => THREE.MathUtils.clamp(v, 0, 255) / 255;
   out.setRGB(c(r), c(g), c(b), THREE.SRGBColorSpace);
   const max = Math.max(out.r, out.g, out.b);
-  return out.multiplyScalar(1 / max).lerp(new THREE.Color(1, 1, 1), 0.5);
+  return out.multiplyScalar(1 / max).lerp(new THREE.Color(1, 1, 1), 0.2);
 }
 
 /** Standard normal, Box-Muller. */

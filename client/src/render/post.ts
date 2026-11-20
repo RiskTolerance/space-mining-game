@@ -2,6 +2,8 @@ import * as THREE from "three";
 import type { SunLight } from "three/addons/lights/SunLight.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 
+import type { Resource } from "../net/protocol/Resource";
+
 /** Must match SUN_LIGHT_CASCADES in three's shader chunks. */
 const CASCADES = 2;
 /** How much work the light goes to: the dust's light shafts here, shadows in the view. */
@@ -23,7 +25,7 @@ const BLOOM_LEVELS = 5;
  * The sun's glare at its default reach: the core, the halo a few degrees
  * across and the veil across much of the view, where a sunlit rock is 1.
  */
-const GLARE: [number, number, number] = [40, 2.4, 0.09];
+const GLARE: [number, number, number] = [40, 1.45, 0.055];
 /** The sun's angular radius from the belt: 0.1°. */
 const SUN_ANGULAR_RADIUS = THREE.MathUtils.degToRad(0.1);
 
@@ -47,11 +49,22 @@ const DUST_MIN = new THREE.Vector3(250, -380, -1550);
 const DUST_MAX = new THREE.Vector3(3700, 380, 1550);
 const DUST_GRID = new THREE.Vector3(84, 20, 80);
 
-/** Anything that sheds dust: an asteroid or a landmark. */
+/** Anything that sheds dust: an asteroid or a landmark (no resource: carbonaceous rubble). */
 export interface DustSource {
   position: ArrayLike<number>;
   radius: number;
+  resource?: Resource;
 }
+
+/**
+ * The colour of the light each kind of dust scatters, from -1 (icy: white
+ * with a cool cast) through 0 (neutral grey, carbonaceous) to 1 (rusty
+ * tan: silicates and nickel-iron, redder than sunlight).
+ */
+const DUST_TINT: Record<Resource, number> = { ice: -1, iron: 1, platinum: 0.35 };
+const RUBBLE_TINT = 0.15;
+/** The belt-wide haze is mixed fines, a little redder than sunlight, like the zodiacal light. */
+const HAZE_TINT = 0.15;
 
 /** Tunables for the belt's dust. Distances in metres, extinction per metre. */
 export interface DustSettings {
@@ -140,6 +153,10 @@ const marchFragment = /* glsl */ `
   uniform float uTime;
   varying vec2 vUv;
 
+  // Light scattered in the shadows too: bounced off the belt, faint.
+  const float AMBIENT = 0.06;
+  const float HAZE_TINT = ${HAZE_TINT.toFixed(2)};
+
   // 1 where the sun reaches p (scene space), 0 in a shadow.
   float sunVisibility(vec3 p, float viewDepth) {
     for (int i = 0; i < CASCADES; i++) {
@@ -180,18 +197,22 @@ const marchFragment = /* glsl */ `
     return uHaze * exp(-h * h) * clouds * bunching;
   }
 
-  // Extinction per metre at a world position: clouds gathered around the
-  // rocks (see setDustSources), broken into drifting clumps and fading out
-  // at the edges of their box, over the haze.
-  float dust(vec3 world) {
+  // Extinction per metre at a world position (x): clouds gathered around
+  // the rocks (see setDustSources), broken into drifting clumps and fading
+  // out at the edges of their box, over the haze. And the dust's colour
+  // there (y), from -1 (icy) to 1 (rusty); see DUST_TINT.
+  vec2 dust(vec3 world) {
     vec3 q = (world - uDustMin) / uDustSize;
     vec3 edge = min(q, 1.0 - q);
     float inside = smoothstep(0.0, 0.05, min(edge.x, min(edge.y, edge.z)));
-    float local = texture(uDustVolume, clamp(q, 0.0, 1.0)).r * inside;
+    vec2 local = texture(uDustVolume, clamp(q, 0.0, 1.0)).rg;
     float broad = texture(uNoise, world / 640.0 + vec3(0.0, 0.0, uTime * 0.0015)).r;
     float fine = texture(uNoise, world / 170.0 + vec3(uTime * 0.003, 0.0, 0.0)).r;
     float clumps = 0.2 + 1.1 * smoothstep(0.32, 0.78, broad * 0.6 + fine * 0.4);
-    return uDensity * local * clumps + haze(world);
+    float clouds = uDensity * local.x * inside * clumps;
+    float belt = haze(world);
+    float sigma = clouds + belt;
+    return vec2(sigma, (clouds * (local.y * 2.0 - 1.0) + belt * HAZE_TINT) / max(sigma, 1e-12));
   }
 
   float phase(float cosTheta, float g) {
@@ -213,6 +234,7 @@ const marchFragment = /* glsl */ `
     float transmittance = 1.0;
     float sunlit = 0.0;
     float scattered = 0.0;
+    float tinted = 0.0; // scattered light × its tint
     float t0 = 0.0;
     for (int i = 0; i < STEPS; i++) {
       // Steps grow with distance: detail where shadows are sharp and close.
@@ -223,11 +245,12 @@ const marchFragment = /* glsl */ `
       t0 = t1;
 
       vec3 p = eye + dir * t;
-      float sigma = dust(p + uOrigin);
-      float stepTransmittance = exp(-sigma * dt);
+      vec2 here = dust(p + uOrigin);
+      float stepTransmittance = exp(-here.x * dt);
       float absorbed = transmittance * (1.0 - stepTransmittance);
       sunlit += absorbed * sunVisibility(p, t * forward);
       scattered += absorbed;
+      tinted += absorbed * here.y;
       transmittance *= stepTransmittance;
     }
 
@@ -243,13 +266,18 @@ const marchFragment = /* glsl */ `
         float absorbed = transmittance * (1.0 - stepTransmittance);
         sunlit += absorbed;
         scattered += absorbed;
+        tinted += absorbed * HAZE_TINT;
         transmittance *= stepTransmittance;
         t0 = t1;
       }
     }
 
-    float cosTheta = dot(dir, uSunDirection);
-    gl_FragColor = vec4(sunlit * phase(cosTheta, uAnisotropy), scattered, transmittance, surface);
+    // The light scattered toward the eye (in units of the sun's colour), the
+    // same times its tint (so blurring averages tints by brightness), the
+    // light let through, and the distance for the depth-aware upsample.
+    float light = sunlit * phase(dot(dir, uSunDirection), uAnisotropy) + AMBIENT * scattered;
+    float tint = tinted / max(scattered, 1e-6);
+    gl_FragColor = vec4(light, light * tint, transmittance, surface);
   }
 `;
 
@@ -351,7 +379,6 @@ const compositeFragment = /* glsl */ `
   uniform sampler2D uDust;
   uniform vec2 uDustSize;
   uniform vec3 uSunColor;
-  uniform vec3 uAmbientColor;
   uniform sampler2D uBloom;
   uniform float uBloomStrength;
   uniform vec3 uSunView;
@@ -385,7 +412,10 @@ const compositeFragment = /* glsl */ `
     }
     vec4 dust = sum / weights;
 
-    vec3 lit = scene * dust.b + uSunColor * dust.r + uAmbientColor * dust.g;
+    // Rusty dust scatters warmer light, icy dust cooler (about the same brightness).
+    float tint = clamp(dust.g / max(dust.r, 1e-6), -1.0, 1.0);
+    vec3 dustColour = 1.0 + tint * vec3(0.27, -0.02, -0.37);
+    vec3 lit = scene * dust.b + uSunColor * dust.r * dustColour;
 
     // Glare: light scattered inside the eye around the sun. A tight core,
     // a halo a few degrees wide and a faint veil much wider, all scaled by
@@ -463,13 +493,14 @@ export class PostProcess {
     this.blurTarget = new THREE.WebGLRenderTarget(1, 1, dustOptions);
 
     const grid = DUST_GRID;
+    // Density in red; the dust's tint in green (0.5 is neutral; see DUST_TINT).
     this.dustVolume = new THREE.Data3DTexture(
-      new Uint8Array(grid.x * grid.y * grid.z),
+      new Uint8Array(grid.x * grid.y * grid.z * 2),
       grid.x,
       grid.y,
       grid.z,
     );
-    this.dustVolume.format = THREE.RedFormat;
+    this.dustVolume.format = THREE.RGFormat;
     this.dustVolume.minFilter = this.dustVolume.magFilter = THREE.LinearFilter;
     this.dustVolume.unpackAlignment = 1;
     this.dustVolume.needsUpdate = true;
@@ -528,7 +559,6 @@ export class PostProcess {
         uDust: { value: this.blurTarget.texture },
         uDustSize: dustSize,
         uSunColor: { value: new THREE.Color() },
-        uAmbientColor: { value: new THREE.Color() },
         uBloom: { value: null },
         uBloomStrength: { value: 0 },
         uSunUv: { value: new THREE.Vector2() },
@@ -624,9 +654,11 @@ export class PostProcess {
     const grid = DUST_GRID;
     const cell = DUST_MAX.clone().sub(DUST_MIN).divide(grid);
     const field = new Float32Array(grid.x * grid.y * grid.z);
+    const tinted = new Float32Array(field.length); // density × tint
     const lo = [0, 0, 0];
     const hi = [0, 0, 0];
-    for (const { position, radius } of sources) {
+    for (const { position, radius, resource } of sources) {
+      const tint = resource ? DUST_TINT[resource] : RUBBLE_TINT;
       // Bigger rocks shed more, up to a point: a landmark's cloud would
       // otherwise swallow the field.
       const sigma = 60 + Math.min(radius, 70) * 3;
@@ -644,13 +676,21 @@ export class PostProcess {
           for (let x = lo[0]!; x <= hi[0]!; x++) {
             const dx = DUST_MIN.x + (x + 0.5) * cell.x - position[0]!;
             const d2 = dx * dx + dy * dy + dz * dz;
-            field[(z * grid.y + y) * grid.x + x]! += amount * Math.exp(-d2 / (2 * sigma * sigma));
+            const shed = amount * Math.exp(-d2 / (2 * sigma * sigma));
+            const i = (z * grid.y + y) * grid.x + x;
+            field[i]! += shed;
+            tinted[i]! += shed * tint;
           }
         }
       }
     }
     const data = this.dustVolume.image.data as Uint8Array;
-    for (let i = 0; i < field.length; i++) data[i] = Math.round(255 * Math.min(1, field[i]! / 1.3));
+    for (let i = 0; i < field.length; i++) {
+      const density = field[i]!;
+      data[i * 2] = Math.round(255 * Math.min(1, density / 1.3));
+      const tint = density > 1e-4 ? tinted[i]! / density : 0;
+      data[i * 2 + 1] = Math.round(127.5 + 127.5 * THREE.MathUtils.clamp(tint, -1, 1));
+    }
     this.dustVolume.needsUpdate = true;
   }
 
@@ -714,8 +754,6 @@ export class PostProcess {
     const composite = this.composite.uniforms;
     const sunColor = composite.uSunColor!.value as THREE.Color;
     sunColor.copy(this.sun.color).multiplyScalar(this.sun.intensity * s.albedo);
-    // Dust in shadow still glows faintly with light bounced off the belt.
-    (composite.uAmbientColor!.value as THREE.Color).copy(sunColor).multiplyScalar(0.06);
     renderer.setRenderTarget(null);
     this.compositeQuad.render(renderer);
   }

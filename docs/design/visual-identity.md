@@ -71,7 +71,21 @@ Placard wording follows Simplified Technical English.
 
 **Light.**
 
-- One hard sun, with fill only from hardware (floods, spotlights) and bounce.
+- One hard sun, with fill only from hardware (floods, spotlights) and bounce. Its strength is set so ships and rocks share one exposure: sunlit C-type rock reads about `#3F3E3B` and white hull stays just short of clipping (intensity 3.5 at the mid belt; it was 6, about 1.4 stops too bright).
+- Sunlight per stage. Physically it falls as 1/r², 17× from the inner belt to Saturn's rings. A camera at fixed exposure would see all of that; an adapted eye would hardly notice, since even 1.4 klx is far above indoor light. The game should split the difference: light scaled by (1/r²)^0.35, so each leg out reads a little dimmer and the stars and galaxy grow relatively stronger, while rocks stay readable. The sun's disc shrinks as 1/r.
+
+  | Stage          | AU   | Of Earth's light | Illuminance | Sun's disc | Fixed exposure | Suggested |
+  | -------------- | ---- | ---------------- | ----------- | ---------- | -------------- | --------- |
+  | 1 Inner belt   | 2.3  | 19%              | 24 klx      | 0.23°      | 4.8            | 3.9       |
+  | 2 Mid belt     | 2.7  | 14%              | 17 klx      | 0.20°      | 3.5            | 3.5       |
+  | 3 Outer belt   | 3.1  | 10%              | 13 klx      | 0.17°      | 2.7            | 3.2       |
+  | 4 Hildas       | 4.0  | 6.3%             | 7.8 klx     | 0.13°      | 1.6            | 2.7       |
+  | 5 Trojans      | 5.2  | 3.7%             | 4.6 klx     | 0.10°      | 0.94           | 2.2       |
+  | 6 Saturn rings | 9.55 | 1.1%             | 1.4 klx     | 0.06°      | 0.28           | 1.45      |
+
+  The last two columns are the sun's light intensity in `view.ts`. Scale the glare's halo and veil (`GLARE` in `render/post.ts`) by the same factor as the light.
+
+- Colour, subtly, and only where physics puts it (user, 2026-11-19). Dust glows the colour of what it's made of: rusty tan around nickel-iron and silicate rock, near-neutral grey around carbonaceous rubble, white with a cool cast around ice. The belt-wide haze is a touch redder than sunlight, like the zodiacal light. Dust grains are mostly larger than the wavelength of light, so the light passing through barely changes colour. In the sky, faint pink emission nebulae lie along the galaxy's plane, and stars keep a little of their colour.
 - Glare, not flares (user, 2026-11-19). The eye sees glare around the sun: a tight core, a halo a few degrees wide and a faint veil, fading as rocks cover the disc. Very bright light (the sun, hot plumes, the brightest stars) blooms slightly. Both follow the player's Bloom setting (Off, Subtle or Strong; Subtle by default) in `render/post.ts`. No lens flares, ghosts or streaks: those are camera effects (see [visual-references.md](../research/visual-references.md)).
 - The sky: the sun is a 0.2° disc, as seen from 2.7 AU. Behind it, the Milky Way crosses the sky as a band with dust lanes and a warm core, and the stars keep their real relative brightness and colours (`render/sky.ts`). The galaxy and stars are dimmer than a dark-adapted eye would see them, so they never compete with the sunlit field.
 - God rays are allowed (user, 2026-11-19). In the belt they come from a volumetric dust pass (`render/post.ts`) that is lit by the sun and cut by the rocks' real shadows.
@@ -81,14 +95,14 @@ Placard wording follows Simplified Technical English.
 
 This lands with the cockpit (build order step 3), since the HUD moves onto the visor and the MFDs then anyway.
 
-| Where                                   | Now                                                              | Change to                                                                                                                                                        |
-| --------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client/src/style.css`                  | `signal`, `ok`, `warn`, `cut`, `dock`, `prop`; Apple-only fonts  | The system's tokens (`ground` … `crew`). B612, B612 Mono and Sofia Sans Extra Condensed self-hosted through Fontsource, loaded before the first canvas MFD draw. |
-| `client/src/game/resources.ts`          | four `TUG_COLORS` (tug 2 is the old warning hex); iron `#d9925b` | No per-tug colours: your tug is `accent`, the other is `crew`. Iron becomes `#b39a74`.                                                                           |
-| `client/src/ui/Markers.svelte`          | hard-coded `#ffb070` and the dock colour at 55%                  | Tokens only (also flagged by the code audit).                                                                                                                    |
-| `client/src/render/view.ts`             | done for the belt: fill 0.12, sun `#fff3ea` at 6 with shadows    | Scale the sun by 1/r² per stage.                                                                                                                                 |
-| `client/src/render/ships.ts`, `glow.ts` | a visible orange beam                                            | Spot, plume and aiming dot; the beam only on the laser camera.                                                                                                   |
-| `client/src/render/mothership.ts`       | a glowing green dock shell                                       | Docking-target markings and floods; a ◇ marker in `nominal` on the HUD.                                                                                          |
+| Where                                   | Now                                                                 | Change to                                                                                                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client/src/style.css`                  | `signal`, `ok`, `warn`, `cut`, `dock`, `prop`; Apple-only fonts     | The system's tokens (`ground` … `crew`). B612, B612 Mono and Sofia Sans Extra Condensed self-hosted through Fontsource, loaded before the first canvas MFD draw. |
+| `client/src/game/resources.ts`          | four `TUG_COLORS` (tug 2 is the old warning hex); iron `#d9925b`    | No per-tug colours: your tug is `accent`, the other is `crew`. Iron becomes `#b39a74`.                                                                           |
+| `client/src/ui/Markers.svelte`          | hard-coded `#ffb070` and the dock colour at 55%                     | Tokens only (also flagged by the code audit).                                                                                                                    |
+| `client/src/render/view.ts`             | done for the mid belt: fill 0.12, sun `#fff3ea` at 3.5 with shadows | Per stage, from the table under **Light**.                                                                                                                       |
+| `client/src/render/ships.ts`, `glow.ts` | a visible orange beam                                               | Spot, plume and aiming dot; the beam only on the laser camera.                                                                                                   |
+| `client/src/render/mothership.ts`       | a glowing green dock shell                                          | Docking-target markings and floods; a ◇ marker in `nominal` on the HUD.                                                                                          |
 
 ## Not needed yet
 

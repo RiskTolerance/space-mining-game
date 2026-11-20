@@ -34,7 +34,12 @@ const LOOK_ABOVE = 7;
 
 /** The sun at the belt: one hard light. Shadows reach this far from the camera. */
 const SUN_COLOR = 0xfff3ea;
-const SUN_INTENSITY = 6;
+/**
+ * Exposed so ships and rocks share one exposure (visual-references.md):
+ * sunlit C-type rock (albedo about 0.05) reads about #3F3E3B and white hull
+ * stays just short of clipping.
+ */
+const SUN_INTENSITY = 3.5;
 const SHADOW_DISTANCE = 1800;
 
 /**
