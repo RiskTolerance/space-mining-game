@@ -8,7 +8,7 @@ Rust (axum + tokio) authoritative server, three.js + TypeScript client with a Sv
 - Game state lives only inside the game loop task (`server/src/game/`). Connections talk to it through `Command`s, never shared state or locks.
 - Only `protocol::encode`/`decode` and `client/src/net/codec.ts` know the wire format.
 - Coordinates: metres, right-handed, +Y up, -Z forward. `f64` on the server.
-- Develop and measure performance at the default 1080p render resolution (Esc → settings in game). Higher resolutions are a player option, not the target.
+- Develop and measure performance at the default graphics settings (Esc in game): 1080p, Subtle bloom, High lighting. The other settings are player options, not the target.
 - Use Bun, not npm/npx: `bun install`, `bun run <script>`, `bunx vp <command>`. `vp` is local (no global install), so call it through `bunx` or package scripts.
 - Lint/format/type-check settings belong in the root `vite.config.ts`, not in `client/vite.config.ts`.
 - UI is Svelte 5 in runes mode only (no legacy `export let`, `$:`, `on:`, slots or stores). Components in `client/src/ui/` read game state from the `Ui` object in `ui/state.svelte.ts`; they never import three.js, `net/` or the game loop. Protocol types they need are re-exported from `ui/state.svelte.ts`. The game writes new snapshots into `Ui` rather than mutating them.

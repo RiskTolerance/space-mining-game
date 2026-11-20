@@ -4,9 +4,32 @@ import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 
 /** Must match SUN_LIGHT_CASCADES in three's shader chunks. */
 const CASCADES = 2;
+/** How much work the light goes to: the dust's light shafts here, shadows in the view. */
+export type LightingQuality = "low" | "high";
 /** Ray-march steps per dust pixel, and the widest the dust target gets. */
-const STEPS = 32;
-const DUST_MAX_WIDTH = 640;
+const DUST_QUALITY: Record<LightingQuality, { steps: number; maxWidth: number }> = {
+  low: { steps: 16, maxWidth: 400 },
+  high: { steps: 32, maxWidth: 640 },
+};
+/**
+ * Bloom: a chain of half-size blurs added back up (Jimenez, "Next Generation
+ * Post Processing in Call of Duty: Advanced Warfare", 2014), starting at a
+ * quarter of the scene's size. No threshold: everything spreads a little,
+ * but only very bright things (the sun, hot plumes, the brightest stars)
+ * spread enough to see. The sun's wide glare is drawn separately.
+ */
+const BLOOM_LEVELS = 5;
+/**
+ * The sun's glare at its default reach: the core, the halo a few degrees
+ * across and the veil across much of the view, where a sunlit rock is 1.
+ */
+const GLARE: [number, number, number] = [40, 2.4, 0.09];
+/** The sun's angular radius from the belt: 0.1°. */
+const SUN_ANGULAR_RADIUS = THREE.MathUtils.degToRad(0.1);
+
+const _sun = new THREE.Vector3();
+const _ndc = new THREE.Vector3();
+const _glareScale = new THREE.Vector3();
 /**
  * MSAA samples for the scene: a dense (high-DPI) canvas already has small
  * pixels, so it gets fewer. 4× MSAA on the HDR target cost ~2 ms a frame at
@@ -94,7 +117,6 @@ const depthPars = /* glsl */ `
 `;
 
 const marchFragment = /* glsl */ `
-  #define STEPS ${STEPS}
   #define FAR_STEPS ${FAR_STEPS}
   #define CASCADES ${CASCADES}
   ${depthPars}
@@ -256,6 +278,73 @@ const blurFragment = /* glsl */ `
   }
 `;
 
+/**
+ * The composite's vertex shader also works out how much of the sun's disc
+ * is in view: a grid of depth taps across it (nothing drawn there means
+ * sky), dimmed by the dust in front. The full-screen triangle has three
+ * vertices, so this runs three times a frame, not once a pixel.
+ */
+const compositeVertex = /* glsl */ `
+  uniform sampler2D uDepth;
+  uniform sampler2D uDust;
+  uniform vec2 uSunUv;
+  uniform vec2 uSunSpread;
+  uniform float uSunInView;
+  varying vec2 vUv;
+  varying float vSunVisible;
+  void main() {
+    vUv = uv;
+    float sky = 25.0;
+    float through = 1.0;
+    // Off screen there's nothing to test against: assume it's clear.
+    if (all(greaterThanEqual(uSunUv, vec2(0.0))) && all(lessThanEqual(uSunUv, vec2(1.0)))) {
+      sky = 0.0;
+      for (int j = -2; j <= 2; j++) {
+        for (int i = -2; i <= 2; i++) {
+          vec2 at = uSunUv + vec2(float(i), float(j)) * 0.5 * uSunSpread;
+          sky += textureLod(uDepth, at, 0.0).r >= 1.0 ? 1.0 : 0.0;
+        }
+      }
+      through = textureLod(uDust, uSunUv, 0.0).b;
+    }
+    vSunVisible = uSunInView * through * sky / 25.0;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+// 13 taps (two overlapping box filters) per texel of the half-size target.
+const bloomDownFragment = /* glsl */ `
+  uniform sampler2D uSource;
+  uniform vec2 uTexel;
+  varying vec2 vUv;
+  vec3 tap(vec2 offset) {
+    return texture(uSource, vUv + uTexel * offset).rgb;
+  }
+  void main() {
+    vec3 sum = tap(vec2(0.0)) * 0.125;
+    sum += (tap(vec2(-2.0, 2.0)) + tap(vec2(2.0, 2.0)) + tap(vec2(-2.0, -2.0)) + tap(vec2(2.0, -2.0))) * 0.03125;
+    sum += (tap(vec2(0.0, 2.0)) + tap(vec2(-2.0, 0.0)) + tap(vec2(2.0, 0.0)) + tap(vec2(0.0, -2.0))) * 0.0625;
+    sum += (tap(vec2(-1.0, 1.0)) + tap(vec2(1.0, 1.0)) + tap(vec2(-1.0, -1.0)) + tap(vec2(1.0, -1.0))) * 0.125;
+    gl_FragColor = vec4(sum, 1.0);
+  }
+`;
+
+// A 3×3 tent from the next smaller level, added onto this one.
+const bloomUpFragment = /* glsl */ `
+  uniform sampler2D uSource;
+  uniform vec2 uTexel;
+  varying vec2 vUv;
+  vec3 tap(vec2 offset) {
+    return texture(uSource, vUv + uTexel * offset).rgb;
+  }
+  void main() {
+    vec3 sum = tap(vec2(0.0)) * 4.0;
+    sum += (tap(vec2(-1.0, 0.0)) + tap(vec2(1.0, 0.0)) + tap(vec2(0.0, -1.0)) + tap(vec2(0.0, 1.0))) * 2.0;
+    sum += tap(vec2(-1.0, -1.0)) + tap(vec2(1.0, -1.0)) + tap(vec2(-1.0, 1.0)) + tap(vec2(1.0, 1.0));
+    gl_FragColor = vec4(sum / 16.0, 1.0);
+  }
+`;
+
 const compositeFragment = /* glsl */ `
   ${depthPars}
   uniform sampler2D uScene;
@@ -263,7 +352,13 @@ const compositeFragment = /* glsl */ `
   uniform vec2 uDustSize;
   uniform vec3 uSunColor;
   uniform vec3 uAmbientColor;
+  uniform sampler2D uBloom;
+  uniform float uBloomStrength;
+  uniform vec3 uSunView;
+  uniform vec3 uGlareColor;
+  uniform vec3 uGlare;
   varying vec2 vUv;
+  varying float vSunVisible;
 
   void main() {
     vec3 scene = texture(uScene, vUv).rgb;
@@ -290,7 +385,22 @@ const compositeFragment = /* glsl */ `
     }
     vec4 dust = sum / weights;
 
-    gl_FragColor = vec4(scene * dust.b + uSunColor * dust.r + uAmbientColor * dust.g, 1.0);
+    vec3 lit = scene * dust.b + uSunColor * dust.r + uAmbientColor * dust.g;
+
+    // Glare: light scattered inside the eye around the sun. A tight core,
+    // a halo a few degrees wide and a faint veil much wider, all scaled by
+    // how much of the disc can be seen.
+    if (vSunVisible > 0.0) {
+      float theta = degrees(atan(length(cross(dirView, uSunView)), dot(dirView, uSunView)));
+      float t2 = theta * theta;
+      float glare = uGlare.x * exp(-t2 / 0.12) + uGlare.y / (1.0 + t2 / 1.4) + uGlare.z * pow(1.0 + t2 / 36.0, -1.2);
+      lit += vSunVisible * uGlareColor * glare;
+    }
+    // The bloom chain sums every level; each holds the whole image's light.
+    if (uBloomStrength > 0.0) {
+      lit = mix(lit, texture(uBloom, vUv).rgb / ${BLOOM_LEVELS.toFixed(1)}, uBloomStrength);
+    }
+    gl_FragColor = vec4(lit, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -300,7 +410,8 @@ const compositeFragment = /* glsl */ `
  * Renders the scene into an HDR target, then lights the belt's dust: a
  * ray march per (half-resolution) pixel that samples the sun's cascaded
  * shadow map, so rocks throw visible shafts through the haze and distant
- * rocks fade into it. The composite applies tone mapping.
+ * rocks fade into it. Optionally blooms the scene, then the composite
+ * applies tone mapping.
  */
 export class PostProcess {
   readonly settings: DustSettings;
@@ -317,6 +428,15 @@ export class PostProcess {
   private readonly blurQuad: FullScreenQuad;
   private readonly compositeQuad: FullScreenQuad;
   private readonly dustVolume: THREE.Data3DTexture;
+  private readonly bloomTargets: THREE.WebGLRenderTarget[];
+  private readonly bloomDown: THREE.ShaderMaterial;
+  private readonly bloomUp: THREE.ShaderMaterial;
+  private readonly bloomDownQuad: FullScreenQuad;
+  private readonly bloomUpQuad: FullScreenQuad;
+  private bloomStrength = 0;
+  private quality: LightingQuality = "high";
+  /** The last size given, in CSS pixels, to re-apply when the quality changes. */
+  private size = { width: 1, height: 1, pixelRatio: 1 };
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -367,6 +487,7 @@ export class PostProcess {
     this.march = new THREE.ShaderMaterial({
       vertexShader: quadVertex,
       fragmentShader: marchFragment,
+      defines: { STEPS: DUST_QUALITY[this.quality].steps },
       uniforms: {
         ...depth,
         uShadowMap: { value: null },
@@ -399,7 +520,7 @@ export class PostProcess {
       depthWrite: false,
     });
     this.composite = new THREE.ShaderMaterial({
-      vertexShader: quadVertex,
+      vertexShader: compositeVertex,
       fragmentShader: compositeFragment,
       uniforms: {
         ...depth,
@@ -408,6 +529,14 @@ export class PostProcess {
         uDustSize: dustSize,
         uSunColor: { value: new THREE.Color() },
         uAmbientColor: { value: new THREE.Color() },
+        uBloom: { value: null },
+        uBloomStrength: { value: 0 },
+        uSunUv: { value: new THREE.Vector2() },
+        uSunSpread: { value: new THREE.Vector2() },
+        uSunInView: { value: 0 },
+        uSunView: { value: new THREE.Vector3() },
+        uGlareColor: { value: new THREE.Color(0xfff3ea) },
+        uGlare: { value: new THREE.Vector3() },
       },
       depthTest: false,
       depthWrite: false,
@@ -415,6 +544,75 @@ export class PostProcess {
     this.marchQuad = new FullScreenQuad(this.march);
     this.blurQuad = new FullScreenQuad(this.blur);
     this.compositeQuad = new FullScreenQuad(this.composite);
+
+    this.bloomTargets = Array.from(
+      { length: BLOOM_LEVELS },
+      () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }),
+    );
+    const bloomUniforms = () => ({
+      uSource: { value: null },
+      uTexel: { value: new THREE.Vector2() },
+    });
+    this.bloomDown = new THREE.ShaderMaterial({
+      vertexShader: quadVertex,
+      fragmentShader: bloomDownFragment,
+      uniforms: bloomUniforms(),
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.bloomUp = new THREE.ShaderMaterial({
+      vertexShader: quadVertex,
+      fragmentShader: bloomUpFragment,
+      uniforms: bloomUniforms(),
+      blending: THREE.AdditiveBlending,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.bloomDownQuad = new FullScreenQuad(this.bloomDown);
+    this.bloomUpQuad = new FullScreenQuad(this.bloomUp);
+    this.composite.uniforms.uBloom!.value = this.bloomTargets[0]!.texture;
+  }
+
+  /**
+   * How much the bloom spreads light (0 turns it off and skips its passes),
+   * and how far the sun's glare reaches (1 is the default look).
+   */
+  setBloom(strength: number, glare: number): void {
+    this.bloomStrength = strength;
+    this.composite.uniforms.uBloomStrength!.value = strength;
+    (this.composite.uniforms.uGlare!.value as THREE.Vector3)
+      .set(...GLARE)
+      .multiply(_glareScale.set(1, glare, glare ** 2));
+  }
+
+  /**
+   * Where the sun is for its glare: on screen (uv), its disc's angular
+   * radius, and in view space.
+   */
+  private placeSun(camera: THREE.PerspectiveCamera): void {
+    const u = this.composite.uniforms;
+    const direction = _sun.copy(this.sun.position).normalize();
+    const view = (u.uSunView!.value as THREE.Vector3)
+      .copy(direction)
+      .transformDirection(camera.matrixWorldInverse);
+    const ndc = _ndc.copy(direction).multiplyScalar(1000).add(camera.position).project(camera);
+    (u.uSunUv!.value as THREE.Vector2).set(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5);
+    // Taps reach a little past the disc, so an edge crossing it fades the glare smoothly.
+    const spread =
+      Math.tan(SUN_ANGULAR_RADIUS * 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    (u.uSunSpread!.value as THREE.Vector2).set(spread / camera.aspect, spread).multiplyScalar(0.5);
+    // Fades as the sun leaves the screen, and gone once it's behind.
+    const outside = Math.max(Math.abs(ndc.x), Math.abs(ndc.y)) - 1;
+    u.uSunInView!.value = view.z < 0 ? 1 - THREE.MathUtils.smoothstep(outside, 0, 0.5) : 0;
+  }
+
+  /** Fewer ray-march steps on a smaller dust target for "low". */
+  setLighting(quality: LightingQuality): void {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    this.march.defines!.STEPS = DUST_QUALITY[quality].steps;
+    this.march.needsUpdate = true;
+    this.setSize(this.size.width, this.size.height, this.size.pixelRatio);
   }
 
   /**
@@ -458,6 +656,7 @@ export class PostProcess {
 
   /** Size in CSS pixels. */
   setSize(width: number, height: number, pixelRatio: number): void {
+    this.size = { width, height, pixelRatio };
     const w = Math.max(1, Math.round(width * pixelRatio));
     const h = Math.max(1, Math.round(height * pixelRatio));
     const samples = samplesFor(pixelRatio);
@@ -468,12 +667,15 @@ export class PostProcess {
     this.sceneTarget.setSize(w, h);
     // Half resolution at most, and narrow: the dust is soft, and the
     // depth-aware upsample keeps rock edges sharp.
-    const scale = Math.min(0.5, DUST_MAX_WIDTH / w);
+    const scale = Math.min(0.5, DUST_QUALITY[this.quality].maxWidth / w);
     const dw = Math.max(1, Math.round(w * scale));
     const dh = Math.max(1, Math.round(h * scale));
     this.dustTarget.setSize(dw, dh);
     this.blurTarget.setSize(dw, dh);
     (this.composite.uniforms.uDustSize!.value as THREE.Vector2).set(dw, dh); // shared with the blur
+    this.bloomTargets.forEach((target, i) => {
+      target.setSize(Math.max(1, w >> (i + 2)), Math.max(1, h >> (i + 2)));
+    });
   }
 
   /** `origin` is the world position drawn at the scene origin. */
@@ -506,7 +708,9 @@ export class PostProcess {
     this.marchQuad.render(renderer);
     renderer.setRenderTarget(this.blurTarget);
     this.blurQuad.render(renderer);
+    if (this.bloomStrength > 0) this.renderBloom();
 
+    this.placeSun(camera);
     const composite = this.composite.uniforms;
     const sunColor = composite.uSunColor!.value as THREE.Color;
     sunColor.copy(this.sun.color).multiplyScalar(this.sun.intensity * s.albedo);
@@ -514,5 +718,32 @@ export class PostProcess {
     (composite.uAmbientColor!.value as THREE.Color).copy(sunColor).multiplyScalar(0.06);
     renderer.setRenderTarget(null);
     this.compositeQuad.render(renderer);
+  }
+
+  /** Downsamples the scene level by level, then adds each level back onto the next larger. */
+  private renderBloom(): void {
+    const renderer = this.renderer;
+    const down = this.bloomDown.uniforms;
+    let source: THREE.WebGLRenderTarget = this.sceneTarget;
+    for (const target of this.bloomTargets) {
+      // The first step shrinks 4×, so its taps spread twice as far.
+      const reach = source === this.sceneTarget ? 2 : 1;
+      down.uSource!.value = source.texture;
+      (down.uTexel!.value as THREE.Vector2).set(reach / source.width, reach / source.height);
+      renderer.setRenderTarget(target);
+      this.bloomDownQuad.render(renderer);
+      source = target;
+    }
+    const up = this.bloomUp.uniforms;
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false; // the upsample adds onto what's there
+    for (let i = BLOOM_LEVELS - 2; i >= 0; i--) {
+      const smaller = this.bloomTargets[i + 1]!;
+      up.uSource!.value = smaller.texture;
+      (up.uTexel!.value as THREE.Vector2).set(1 / smaller.width, 1 / smaller.height);
+      renderer.setRenderTarget(this.bloomTargets[i]!);
+      this.bloomUpQuad.render(renderer);
+    }
+    renderer.autoClear = autoClear;
   }
 }

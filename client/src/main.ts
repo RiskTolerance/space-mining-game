@@ -18,7 +18,7 @@ import type { Vec3 } from "./net/protocol/Vec3";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
 import { buildMarkers } from "./ui/markers";
-import { renderPixels } from "./ui/settings";
+import { bloomLevel, renderPixels } from "./ui/settings";
 import { Ui } from "./ui/state.svelte";
 
 /** Wait this long before retrying when the crew is full. */
@@ -208,6 +208,9 @@ view.start((dt, now) => {
   if (keys.wasPressed("Backquote")) ui.showDebug = !ui.showDebug;
   if (keys.wasPressed("Escape")) ui.showSettings = !ui.showSettings;
   view.setMaxRenderPixels(renderPixels(ui.settings.resolution));
+  const bloom = bloomLevel(ui.settings.bloom);
+  view.setBloom(bloom.strength, bloom.glare);
+  view.setLighting(ui.settings.lighting);
   // Read every frame so a press can't linger until the next time it's allowed.
   const switchSeat = keys.wasPressed("Tab");
   const changeTug = keys.wasPressed("KeyT");

@@ -1,6 +1,5 @@
 import * as THREE from "three";
 
-import { glowSprite } from "./glow";
 import { mulberry32 } from "./noise";
 import type { LandmarkShape } from "../net/protocol/LandmarkShape";
 import { landmarkExtent, randomLandmarkShape, rockGeometry } from "./rock-geometry";
@@ -15,24 +14,83 @@ import type { RockTextures } from "./rock-textures";
  */
 export const SUN_DIRECTION = new THREE.Vector3(0.32, 0.4, 0.86).normalize();
 
+/** The sun's angular radius from the belt (2.7 AU): 0.1°. */
+const SUN_RADIUS = THREE.MathUtils.degToRad(0.1);
+const SUN_DISTANCE = 40_000;
 /**
- * The sun as seen from the belt: a small hot disc with a wide halo. Lives in
- * scene space and is re-centred on the camera each frame, like the stars.
+ * Peak radiance of the disc, where a sunlit white rock is about 1. The real
+ * ratio is nearer 10⁵; this stays inside half-float range, and the bloom
+ * spreads it into glare.
  */
-export function createSun(): THREE.Group {
-  const sun = new THREE.Group();
-  const distance = 40_000;
-  const core = glowSprite(0xfff6e8);
-  core.scale.setScalar(1400);
-  const halo = glowSprite(0xffd9a8, 0.35);
-  halo.scale.setScalar(9000);
-  for (const s of [core, halo]) {
-    s.position.copy(SUN_DIRECTION).multiplyScalar(distance);
-    s.renderOrder = -1;
-    (s.material as THREE.SpriteMaterial).fog = false;
-    sun.add(s);
+const SUN_RADIANCE = 20_000;
+/** The quad around the disc, in disc radii: room for the antialiased edge. */
+const SUN_QUAD = 1.6;
+
+const sunVertex = /* glsl */ `
+  uniform float uSize;
+  varying vec2 vUv;
+  void main() {
+    vUv = position.xy * 2.0;
+    // A billboard: offset the corners in view space.
+    vec4 centre = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    centre.xy += position.xy * 2.0 * uSize;
+    gl_Position = projectionMatrix * centre;
   }
-  return sun;
+`;
+
+const sunFragment = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uIntensity;
+  varying vec2 vUv;
+  void main() {
+    float r = length(vUv) * ${SUN_QUAD.toFixed(2)}; // 1 at the limb
+    float aa = fwidth(r);
+    float disc = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, r);
+    // Limb darkening: the edge of the disc is dimmer than its middle.
+    float mu = sqrt(max(1.0 - r * r, 0.0));
+    gl_FragColor = vec4(uColor * uIntensity * disc * (0.4 + 0.6 * mu), 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * The sun as seen from the belt: a tiny, fierce disc 0.2° across. Its glare
+ * is drawn by the post-process, which dims it as rocks cover the disc.
+ * Lives in scene space and follows the camera, like the sky.
+ */
+export class Sun {
+  readonly object = new THREE.Group();
+  private readonly disc: THREE.ShaderMaterial;
+
+  constructor(color: THREE.ColorRepresentation) {
+    this.disc = new THREE.ShaderMaterial({
+      vertexShader: sunVertex,
+      fragmentShader: sunFragment,
+      uniforms: {
+        uColor: { value: new THREE.Color(color) },
+        uIntensity: { value: SUN_RADIANCE },
+        uSize: { value: 1 },
+      },
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    });
+    const disc = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.disc);
+    disc.frustumCulled = false;
+    disc.position.copy(SUN_DIRECTION).multiplyScalar(SUN_DISTANCE);
+    this.object.add(disc);
+  }
+
+  /** Re-centres on the camera and keeps the disc at least a pixel or so across. */
+  update(camera: THREE.PerspectiveCamera, renderHeight: number): void {
+    this.object.position.copy(camera.position);
+    const pixel = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / renderHeight;
+    // Too small to draw, it's drawn bigger and dimmer, with the same total light.
+    const radius = Math.max(SUN_RADIUS, 1.2 * pixel);
+    this.disc.uniforms.uIntensity!.value = SUN_RADIANCE * (SUN_RADIUS / radius) ** 2;
+    this.disc.uniforms.uSize!.value = SUN_DISTANCE * Math.tan(radius) * SUN_QUAD;
+  }
 }
 
 /**

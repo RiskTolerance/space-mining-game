@@ -10,17 +10,17 @@ import type { ShipState } from "../net/protocol/ShipState";
 import type { Resource } from "../net/protocol/Resource";
 import type { Rules } from "../net/protocol/Rules";
 import { AsteroidRenderer } from "./asteroids";
-import { createDistantBelt, createEnvironment, createSun, Dust, SUN_DIRECTION } from "./backdrop";
+import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "./backdrop";
 import { FrameTimer, type FrameStats } from "./frame-timer";
 import { GravelRenderer } from "./gravel";
 import { LandmarkRenderer } from "./landmarks";
 import { loadModels } from "./models";
 import { MothershipRenderer } from "./mothership";
 import { Particles } from "./particles";
-import { PostProcess } from "./post";
+import { type LightingQuality, PostProcess } from "./post";
 import { createRockTextures } from "./rock-textures";
 import { ShipRenderer } from "./ships";
-import { createStarfield } from "./starfield";
+import { Sky } from "./sky";
 
 /** Chase-camera distance in normal flight, and when watching the departure. */
 const FLIGHT_DISTANCE = 48;
@@ -92,8 +92,10 @@ export class View {
   private readonly scene = new THREE.Scene();
   private readonly controls: OrbitControls;
   private readonly timer = new THREE.Timer();
-  private readonly starfield: THREE.Points;
-  private readonly sun: THREE.Group;
+  private readonly sky: Sky;
+  private readonly sun: Sun;
+  private readonly sunLight: SunLight;
+  private lighting: LightingQuality = "high";
   private readonly dust = new Dust();
   /** Holds everything placed in world coordinates; offset by -origin each frame. */
   private readonly world = new THREE.Group();
@@ -156,9 +158,10 @@ export class View {
     const rockTextures = createRockTextures(this.renderer);
     this.post = new PostProcess(this.renderer, sun, rockTextures.noise);
 
-    this.starfield = createStarfield();
-    this.sun = createSun();
-    this.scene.add(this.starfield, this.sun, this.dust.points);
+    this.sunLight = sun;
+    this.sky = new Sky(rockTextures.noise);
+    this.sun = new Sun(SUN_COLOR);
+    this.scene.add(this.sky.object, this.sun.object, this.dust.points);
 
     this.asteroids = new AsteroidRenderer(rockTextures, {
       onDepleted: ({ position, radius, resource }) => this.debrisBurst(position, radius, resource),
@@ -202,8 +205,10 @@ export class View {
         if (now - lastError > 1000) console.error("frame update failed", err);
         lastError = now;
       }
-      this.starfield.position.copy(this.camera.position); // infinitely far away
-      this.sun.position.copy(this.camera.position);
+      // Both infinitely far away: they follow the camera.
+      const renderHeight = this.renderer.domElement.height;
+      this.sky.update(this.camera, renderHeight);
+      this.sun.update(this.camera, renderHeight);
       this.dust.update(
         this.cameraWorld(new THREE.Vector3()),
         this.camera.position,
@@ -231,6 +236,26 @@ export class View {
     if (pixels === this.maxRenderPixels) return;
     this.maxRenderPixels = pixels;
     this.resize();
+  }
+
+  /**
+   * How strongly bright light blooms (0 turns bloom off), and how far the
+   * sun's glare reaches (1 is the default look).
+   */
+  setBloom(strength: number, glare: number): void {
+    this.post.setBloom(strength, glare);
+  }
+
+  /** Shadow resolution and the light shafts' detail. */
+  setLighting(quality: LightingQuality): void {
+    if (quality === this.lighting) return;
+    this.lighting = quality;
+    this.post.setLighting(quality);
+    const size = quality === "high" ? 2048 : 1024;
+    const shadow = this.sunLight.shadow;
+    shadow.mapSize.set(size, size);
+    shadow.map?.dispose();
+    shadow.map = null; // three makes a new one at the new size
   }
 
   /** The 3D view's size in device pixels, as rendered. */

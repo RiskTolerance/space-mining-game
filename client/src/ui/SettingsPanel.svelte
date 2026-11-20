@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { RESOLUTIONS, type Settings } from "./settings";
+  import SettingGroup from "./SettingGroup.svelte";
+  import { BLOOMS, LIGHTINGS, RESOLUTIONS, type Settings } from "./settings";
   import type { Size } from "./state.svelte";
 
   interface Props {
@@ -19,7 +20,7 @@
 
 <!-- The game keeps running underneath: it's co-op, so nothing pauses. -->
 <section
-  class="pointer-events-auto absolute top-1/2 left-1/2 w-[min(400px,calc(100vw-32px))] -translate-1/2 border border-t-2 border-line border-t-signal bg-space/85 px-5 pt-4 pb-4.5 backdrop-blur-md"
+  class="pointer-events-auto absolute top-1/2 left-1/2 max-h-[calc(100vh-32px)] w-[min(420px,calc(100vw-32px))] -translate-1/2 overflow-y-auto border border-t-2 border-line border-t-signal bg-space/85 px-5 pt-4 pb-4.5 backdrop-blur-md"
   aria-labelledby="settings-title"
 >
   <header class="mb-3 flex items-baseline justify-between gap-4">
@@ -31,31 +32,36 @@
     </button>
   </header>
 
-  <fieldset>
-    <legend class="mb-1.5 label text-dim">3D resolution</legend>
-    {#each RESOLUTIONS as option (option.value)}
-      <label
-        class="flex cursor-pointer items-baseline gap-2.5 border border-transparent px-2 py-1.5 hover:bg-white/5 has-checked:border-line has-checked:bg-white/6"
-      >
-        <input
-          type="radio"
-          name="resolution"
-          value={option.value}
-          checked={settings.resolution === option.value}
-          onchange={() => onchange({ resolution: option.value })}
-          class="translate-y-px accent-signal"
-        />
-        <span class="w-14 text-sm tracking-wide">{option.label}</span>
-        <span class="text-xs text-dim">
-          {option.note}{#if option.value === "native"}
-            · <span class="font-mono tabular-nums">{size(nativeSize)}</span>{/if}
-        </span>
-      </label>
-    {/each}
-  </fieldset>
+  <div class="flex flex-col gap-4">
+    <div>
+      <SettingGroup
+        legend="3D resolution"
+        name="resolution"
+        options={RESOLUTIONS}
+        value={settings.resolution}
+        onchange={(resolution) => onchange({ resolution })}
+        extra={(value) => (value === "native" ? size(nativeSize) : undefined)}
+      />
+      <p class="mt-2 text-xs leading-relaxed text-dim">
+        Rendering <span class="font-mono text-ink tabular-nums">{size(renderSize)}</span>. Higher
+        costs more GPU time; the HUD stays sharp either way.
+      </p>
+    </div>
 
-  <p class="mt-3 text-xs leading-relaxed text-dim">
-    Rendering <span class="font-mono text-ink tabular-nums">{size(renderSize)}</span>. Higher costs
-    more GPU time; the HUD stays sharp either way.
-  </p>
+    <SettingGroup
+      legend="Bloom"
+      name="bloom"
+      options={BLOOMS}
+      value={settings.bloom}
+      onchange={(bloom) => onchange({ bloom })}
+    />
+
+    <SettingGroup
+      legend="Lighting"
+      name="lighting"
+      options={LIGHTINGS}
+      value={settings.lighting}
+      onchange={(lighting) => onchange({ lighting })}
+    />
+  </div>
 </section>

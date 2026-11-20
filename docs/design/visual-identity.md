@@ -72,7 +72,8 @@ Placard wording follows Simplified Technical English.
 **Light.**
 
 - One hard sun, with fill only from hardware (floods, spotlights) and bounce.
-- No bloom or flares.
+- Glare, not flares (user, 2026-11-19). The eye sees glare around the sun: a tight core, a halo a few degrees wide and a faint veil, fading as rocks cover the disc. Very bright light (the sun, hot plumes, the brightest stars) blooms slightly. Both follow the player's Bloom setting (Off, Subtle or Strong; Subtle by default) in `render/post.ts`. No lens flares, ghosts or streaks: those are camera effects (see [visual-references.md](../research/visual-references.md)).
+- The sky: the sun is a 0.2° disc, as seen from 2.7 AU. Behind it, the Milky Way crosses the sky as a band with dust lanes and a warm core, and the stars keep their real relative brightness and colours (`render/sky.ts`). The galaxy and stars are dimmer than a dark-adapted eye would see them, so they never compete with the sunlit field.
 - God rays are allowed (user, 2026-11-19). In the belt they come from a volumetric dust pass (`render/post.ts`) that is lit by the sun and cut by the rocks' real shadows.
 - The cutting laser is invisible to the eye: show the spot, the plume and an aiming dot. Only the laser camera sees the beam.
 
