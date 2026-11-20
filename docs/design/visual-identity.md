@@ -69,7 +69,7 @@ Screen text is at least 0.4° of visual angle at the eye, doubled for a game scr
 
 Placard wording follows Simplified Technical English.
 
-**Light.**
+**Light.** How the belt's light, dust, rocks and sky are built, the constants that set each level's look, and the mistakes to avoid are in [belt-rendering.md](belt-rendering.md).
 
 - One hard sun, with fill only from hardware (floods, spotlights) and bounce. Its strength is set so ships and rocks share one exposure: sunlit C-type rock reads about `#3F3E3B` and white hull stays just short of clipping (intensity 3.5 at the mid belt; it was 6, about 1.4 stops too bright).
 - Sunlight per stage. Physically it falls as 1/r², 17× from the inner belt to Saturn's rings. A camera at fixed exposure would see all of that; an adapted eye would hardly notice, since even 1.4 klx is far above indoor light. The game should split the difference: light scaled by (1/r²)^0.35, so each leg out reads a little dimmer and the stars and galaxy grow relatively stronger, while rocks stay readable. The sun's disc shrinks as 1/r.
