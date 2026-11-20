@@ -42,7 +42,7 @@ const samplesFor = (pixelRatio: number) => (pixelRatio >= 1.75 ? 2 : 4);
 /** Centre of the belt's ring (world x, z); see createDistantBelt. */
 const BELT_CENTRE = new THREE.Vector2(1500, 0);
 /** Log-spaced steps through the haze past the ray march. */
-const FAR_STEPS = 10;
+const FAR_STEPS = 14;
 
 /** World-space box the rock dust is gathered into, and its voxel grid. */
 const DUST_MIN = new THREE.Vector3(250, -380, -1550);
@@ -62,9 +62,23 @@ export interface DustSource {
  * tan: silicates and nickel-iron, redder than sunlight).
  */
 const DUST_TINT: Record<Resource, number> = { ice: -1, iron: 1, platinum: 0.35 };
+/**
+ * Rubble piles are carbonaceous, near grey, but gather whatever drifts
+ * around them: their dust is this much their own and the rest their
+ * neighbourhood's (the rocks within a few hundred metres).
+ */
 const RUBBLE_TINT = 0.15;
+const RUBBLE_OWN = 0.3;
+const NEIGHBOURHOOD = 400;
+/**
+ * How rocks' dust adds up into a cloud: a lone small rock's (about 0.7)
+ * makes a faint wisp, a cluster's or a landmark's (2 and up) a thick
+ * cloud. 1 - e^(-shed / DUST_FULL), raised to DUST_CONTRAST.
+ */
+const DUST_FULL = 1.2;
+const DUST_CONTRAST = 1.4;
 /** The belt-wide haze is mixed fines, a little redder than sunlight, like the zodiacal light. */
-const HAZE_TINT = 0.15;
+const HAZE_TINT = 0.3;
 
 /** Tunables for the belt's dust. Distances in metres, extinction per metre. */
 export interface DustSettings {
@@ -82,11 +96,19 @@ export interface DustSettings {
   hazeFlare: number;
   /** Fraction of extinguished light scattered back toward the eye. */
   albedo: number;
-  /** Henyey-Greenstein asymmetry: 0 scatters evenly, toward 1 glows around the sun. */
+  /** Henyey-Greenstein asymmetry of the forward lobe: toward 1 glows around the sun. */
   anisotropy: number;
   /**
-   * Ray-march this far: clouds, shafts and shadows. Beyond it, only the haze,
-   * integrated in closed form and unshadowed.
+   * Share of the scattering in a backward lobe: rough grains brighten again
+   * looking away from the sun (the opposition effect; the zodiacal light's
+   * gegenschein), so the dust doesn't vanish down-sun.
+   */
+  backscatter: number;
+  /**
+   * Ray-march this far, with shadows: as far as the sun's shadows reach
+   * (SHADOW_DISTANCE in view.ts). Beyond it, a few smooth, unshadowed steps
+   * through the rest of the field's clouds and the haze. Longer steps here
+   * would turn shadow sampling into radial streaks.
    */
   maxDistance: number;
   /** The haze ends here, past the distant belt. */
@@ -98,9 +120,10 @@ export const DEFAULT_DUST: DustSettings = {
   haze: 1.5e-5,
   hazeHeight: 350,
   hazeFlare: 0.03,
-  albedo: 0.035,
-  anisotropy: 0.5,
-  maxDistance: 1500,
+  albedo: 0.05,
+  anisotropy: 0.45,
+  backscatter: 0.5,
+  maxDistance: 1800,
   farDistance: 45_000,
 };
 
@@ -147,22 +170,45 @@ const marchFragment = /* glsl */ `
   uniform float uHazeFlare;
   uniform vec2 uBeltCentre;
   uniform float uAnisotropy;
+  uniform float uBackscatter;
   uniform highp sampler3D uDustVolume;
   uniform vec3 uDustMin;
   uniform vec3 uDustSize;
   uniform float uTime;
   varying vec2 vUv;
 
-  // Light scattered in the shadows too: bounced off the belt, faint.
-  const float AMBIENT = 0.06;
+  // Light scattered into the shadows too: bounced off the belt and the
+  // sunlit dust around them.
+  const float AMBIENT = 0.12;
+  // How far behind a rock its shadow in the dust fades out, m.
+  const float SHAFT_LENGTH = 450.0;
   const float HAZE_TINT = ${HAZE_TINT.toFixed(2)};
+  // How far the warp on the rock clouds' lookups reaches, m; see dust().
+  const float WARP = 200.0;
+  const float WARP_SCALE = 2600.0;
 
   // 1 where the sun reaches p (scene space), 0 in a shadow.
+  //
+  // Shadows in the dust are wakes: a rock's shadow fades out over
+  // SHAFT_LENGTH behind it. In a vacuum they'd run sharp for kilometres, and
+  // every rock ahead (seen or not) would add a ray to one starburst round
+  // the sun; short wakes read as the shadows of the rocks casting them.
+  // Stepping toward the sun keeps the same shadow-map texel, so "is the
+  // blocker within d metres?" is the same lookup at a nearer depth.
   float sunVisibility(vec3 p, float viewDepth) {
     for (int i = 0; i < CASCADES; i++) {
       if (viewDepth < uCascade[i].y) {
         vec4 c = uShadowMatrix[i] * vec4(p, 1.0);
-        return texture(uShadowMap, c.xyz / c.w);
+        float lit = texture(uShadowMap, c.xyz / c.w);
+        if (lit < 1.0) {
+          float near = 0.0;
+          for (int k = 1; k <= 3; k++) {
+            vec4 q = uShadowMatrix[i] * vec4(p + uSunDirection * (SHAFT_LENGTH * float(k) / 3.0), 1.0);
+            near += texture(uShadowMap, q.xyz / q.w);
+          }
+          lit = 1.0 - (1.0 - lit) * near / 3.0;
+        }
+        return lit;
       }
     }
     return 1.0;
@@ -202,22 +248,37 @@ const marchFragment = /* glsl */ `
   // out at the edges of their box, over the haze. And the dust's colour
   // there (y), from -1 (icy) to 1 (rusty); see DUST_TINT.
   vec2 dust(vec3 world) {
+    float belt = haze(world);
     vec3 q = (world - uDustMin) / uDustSize;
     vec3 edge = min(q, 1.0 - q);
     float inside = smoothstep(0.0, 0.05, min(edge.x, min(edge.y, edge.z)));
-    vec2 local = texture(uDustVolume, clamp(q, 0.0, 1.0)).rg;
-    float broad = texture(uNoise, world / 640.0 + vec3(0.0, 0.0, uTime * 0.0015)).r;
-    float fine = texture(uNoise, world / 170.0 + vec3(uTime * 0.003, 0.0, 0.0)).r;
+    // Outside the field's box there are no rock clouds: skip their lookups.
+    if (inside <= 0.0) return vec2(belt, HAZE_TINT);
+    // The clouds' grid is coarse and their clumps' noise repeats every few
+    // hundred metres, so a line of sight along one of their axes would cross
+    // the same column of cells over and over and draw it as a streak, and
+    // every such streak points at that axis' vanishing point: a starburst. A
+    // slow, km-scale warp of the lookups bends the columns out of line.
+    vec3 warped = world + (texture(uNoise, world / WARP_SCALE + 0.53).gba - 0.5) * 2.0 * WARP;
+    vec2 local = texture(uDustVolume, clamp((warped - uDustMin) / uDustSize, 0.0, 1.0)).rg;
+    float localTint = (local.y * 2.0 - 1.0) / max(local.x, 1.0 / 255.0);
+    float broad = texture(uNoise, warped / 640.0 + vec3(0.0, 0.0, uTime * 0.0015)).r;
+    float fine = texture(uNoise, warped / 170.0 + vec3(uTime * 0.003, 0.0, 0.0)).r;
     float clumps = 0.2 + 1.1 * smoothstep(0.32, 0.78, broad * 0.6 + fine * 0.4);
     float clouds = uDensity * local.x * inside * clumps;
-    float belt = haze(world);
     float sigma = clouds + belt;
-    return vec2(sigma, (clouds * (local.y * 2.0 - 1.0) + belt * HAZE_TINT) / max(sigma, 1e-12));
+    return vec2(sigma, (clouds * localTint + belt * HAZE_TINT) / max(sigma, 1e-12));
   }
 
-  float phase(float cosTheta, float g) {
-    float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosTheta, 1.5);
-    return mix(1.0, hg, 0.7); // isotropic = 1
+  float henyeyGreenstein(float cosTheta, float g) {
+    return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosTheta, 1.5);
+  }
+
+  // Forward lobe (glow toward the sun), backward lobe (glow away from it),
+  // and an isotropic part. Isotropic scattering is 1.
+  float phase(float cosTheta) {
+    float lobes = mix(henyeyGreenstein(cosTheta, uAnisotropy), henyeyGreenstein(cosTheta, -0.35), uBackscatter);
+    return mix(1.0, lobes, 0.6);
   }
 
   void main() {
@@ -254,19 +315,20 @@ const marchFragment = /* glsl */ `
       transmittance *= stepTransmittance;
     }
 
-    // Past the march, only the haze. It's smooth and nothing out there casts
-    // a shadow, so a few unshadowed, log-spaced steps carry the glow on
-    // through the distant belt.
+    // Past the shadows' reach, a few unshadowed, log-spaced steps carry the
+    // glow on through the rest of the field's clouds and the distant belt's
+    // haze. No jitter: steps this long would turn it into visible noise.
     if (surface > dist) {
       float ratio = pow(surface / dist, 1.0 / float(FAR_STEPS));
       for (int i = 0; i < FAR_STEPS; i++) {
         float t1 = t0 * ratio;
         float dt = t1 - t0;
-        float stepTransmittance = exp(-haze(eye + dir * sqrt(t0 * t1) + uOrigin) * dt);
+        vec2 here = dust(eye + dir * sqrt(t0 * t1) + uOrigin);
+        float stepTransmittance = exp(-here.x * dt);
         float absorbed = transmittance * (1.0 - stepTransmittance);
         sunlit += absorbed;
         scattered += absorbed;
-        tinted += absorbed * HAZE_TINT;
+        tinted += absorbed * here.y;
         transmittance *= stepTransmittance;
         t0 = t1;
       }
@@ -275,7 +337,7 @@ const marchFragment = /* glsl */ `
     // The light scattered toward the eye (in units of the sun's colour), the
     // same times its tint (so blurring averages tints by brightness), the
     // light let through, and the distance for the depth-aware upsample.
-    float light = sunlit * phase(dot(dir, uSunDirection), uAnisotropy) + AMBIENT * scattered;
+    float light = sunlit * phase(dot(dir, uSunDirection)) + AMBIENT * scattered;
     float tint = tinted / max(scattered, 1e-6);
     gl_FragColor = vec4(light, light * tint, transmittance, surface);
   }
@@ -535,6 +597,7 @@ export class PostProcess {
         uHazeFlare: { value: settings.hazeFlare },
         uBeltCentre: { value: BELT_CENTRE },
         uAnisotropy: { value: settings.anisotropy },
+        uBackscatter: { value: settings.backscatter },
         uDustVolume: { value: this.dustVolume },
         uDustMin: { value: DUST_MIN },
         uDustSize: { value: DUST_MAX.clone().sub(DUST_MIN) },
@@ -657,12 +720,15 @@ export class PostProcess {
     const tinted = new Float32Array(field.length); // density × tint
     const lo = [0, 0, 0];
     const hi = [0, 0, 0];
-    for (const { position, radius, resource } of sources) {
-      const tint = resource ? DUST_TINT[resource] : RUBBLE_TINT;
+    const all = [...sources];
+    const rocks = all.filter((s) => s.resource);
+    for (const { position, radius, resource } of all) {
+      const tint = resource ? DUST_TINT[resource] : rubbleTint(position, rocks);
       // Bigger rocks shed more, up to a point: a landmark's cloud would
-      // otherwise swallow the field.
-      const sigma = 60 + Math.min(radius, 70) * 3;
-      const amount = 0.35 + Math.min(radius, 90) / 45;
+      // otherwise swallow the field. Where rocks crowd together their dust
+      // adds up (see DUST_FULL), so clouds follow how dense the field is.
+      const sigma = resource ? 70 + Math.min(radius, 40) * 3 : 60 + Math.min(radius, 70) * 3;
+      const amount = resource ? 0.3 + Math.min(radius, 40) / 40 : 0.35 + Math.min(radius, 90) / 45;
       for (let a = 0; a < 3; a++) {
         const min = DUST_MIN.getComponent(a);
         const c = cell.getComponent(a);
@@ -686,10 +752,14 @@ export class PostProcess {
     }
     const data = this.dustVolume.image.data as Uint8Array;
     for (let i = 0; i < field.length; i++) {
-      const density = field[i]!;
-      data[i * 2] = Math.round(255 * Math.min(1, density / 1.3));
-      const tint = density > 1e-4 ? tinted[i]! / density : 0;
-      data[i * 2 + 1] = Math.round(127.5 + 127.5 * THREE.MathUtils.clamp(tint, -1, 1));
+      // Saturates softly where rocks crowd, and falls away faster than the
+      // dust shed where they're sparse. Tint is stored times density, so
+      // filtering between voxels weighs each one's colour by how much dust
+      // it holds.
+      const density = (1 - Math.exp(-field[i]! / DUST_FULL)) ** DUST_CONTRAST;
+      const tint = field[i]! > 1e-4 ? tinted[i]! / field[i]! : 0;
+      data[i * 2] = Math.round(255 * density);
+      data[i * 2 + 1] = Math.round(127.5 + 127.5 * THREE.MathUtils.clamp(tint, -1, 1) * density);
     }
     this.dustVolume.needsUpdate = true;
   }
@@ -741,6 +811,7 @@ export class PostProcess {
     march.uHazeHeight!.value = s.hazeHeight;
     march.uHazeFlare!.value = s.hazeFlare;
     march.uAnisotropy!.value = s.anisotropy;
+    march.uBackscatter!.value = s.backscatter;
     march.uMaxDistance!.value = s.maxDistance;
     march.uFarDistance!.value = s.farDistance; // shared with the composite
     march.uTime!.value = time;
@@ -784,4 +855,20 @@ export class PostProcess {
     }
     renderer.autoClear = autoClear;
   }
+}
+
+/** A rubble pile's dust colour: partly its own, mostly that of the rocks around it, by mass and nearness. */
+function rubbleTint(position: ArrayLike<number>, rocks: DustSource[]): number {
+  let sum = 0;
+  let weights = 0;
+  for (const rock of rocks) {
+    const dx = rock.position[0]! - position[0]!;
+    const dy = rock.position[1]! - position[1]!;
+    const dz = rock.position[2]! - position[2]!;
+    const w = rock.radius ** 3 / (dx * dx + dy * dy + dz * dz + NEIGHBOURHOOD * NEIGHBOURHOOD);
+    sum += w * DUST_TINT[rock.resource!];
+    weights += w;
+  }
+  const around = weights > 0 ? sum / weights : RUBBLE_TINT;
+  return RUBBLE_OWN * RUBBLE_TINT + (1 - RUBBLE_OWN) * around;
 }

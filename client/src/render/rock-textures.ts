@@ -10,7 +10,10 @@ export interface RockTextures {
    * normal (xy), B: height, A: local cavity (0.5 is flush, higher is a pit).
    */
   detail: THREE.Texture;
-  /** Tiling 3D value noise (R), for patches, veins and dust clumps. */
+  /**
+   * Tiling 3D value noise, four independent fields. R: patches, veins, the
+   * Milky Way and dust clumps. GBA: the warp on the dust's lookups.
+   */
   noise: THREE.Data3DTexture;
 }
 
@@ -127,8 +130,35 @@ function bakeDetail(renderer: THREE.WebGLRenderer): THREE.Texture {
   return target.texture;
 }
 
-/** Value noise in a tiling cube: three octaves, normalised to the full 0..255 range. */
+/**
+ * Value noise in a tiling cube: four independent fields (RGBA), each three
+ * octaves normalised to the full 0..255 range.
+ */
 function noiseVolume(size: number, seed: number): THREE.Data3DTexture {
+  const data = new Uint8Array(size ** 3 * 4);
+  for (let channel = 0; channel < 4; channel++) {
+    const field = noiseField(size, seed + channel);
+    let min = Infinity;
+    let max = -Infinity;
+    for (const v of field) {
+      min = Math.min(min, v);
+      max = Math.max(max, v);
+    }
+    for (let i = 0; i < field.length; i++)
+      data[i * 4 + channel] = Math.round(((field[i]! - min) / (max - min)) * 255);
+  }
+
+  const texture = new THREE.Data3DTexture(data, size, size, size);
+  texture.format = THREE.RGBAFormat;
+  texture.type = THREE.UnsignedByteType;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function noiseField(size: number, seed: number): Float32Array {
   const random = mulberry32(seed);
   const field = new Float32Array(size ** 3);
   for (const [cells, amp] of [
@@ -162,26 +192,7 @@ function noiseVolume(size: number, seed: number): THREE.Data3DTexture {
       }
     }
   }
-
-  let min = Infinity;
-  let max = -Infinity;
-  for (const v of field) {
-    min = Math.min(min, v);
-    max = Math.max(max, v);
-  }
-  const data = new Uint8Array(field.length);
-  for (let i = 0; i < field.length; i++)
-    data[i] = Math.round(((field[i]! - min) / (max - min)) * 255);
-
-  const texture = new THREE.Data3DTexture(data, size, size, size);
-  texture.format = THREE.RedFormat;
-  texture.type = THREE.UnsignedByteType;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
-  texture.unpackAlignment = 1;
-  texture.needsUpdate = true;
-  return texture;
+  return field;
 }
 
 function fade(t: number): number {
