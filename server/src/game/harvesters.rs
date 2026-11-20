@@ -1,0 +1,1231 @@
+//! The Meridian's water line: harvester drones and the refinery.
+//!
+//! Tugs crack ice faces open with the cutter's Crazing mode. Each cracked
+//! face becomes a harvest site holding a few kilotonnes of broken ice, more
+//! for a cleaner crack. A fleet of drones scoops it into bags and ferries
+//! them to the refinery intake at the Meridian's waist, where the refinery
+//! melts and filters the ice into the tanks. Clean ice the tugs haul goes
+//! into the same tanks. Water here is always in kilotonnes (kt).
+//!
+//! The refinery's throughput is the real limit. The drones keep it fed while
+//! there are cracked faces close enough. Faces are finite, so the backlog
+//! runs dry, and then the line stops while the departure target (the burn
+//! window's) keeps rising. That is where the surplus peaks.
+//!
+//! Two kinds of time. During play, `step` runs in real seconds: the drones
+//! visibly fly at 0.25 m/s, and the refinery makes about 8 kg/s, honest but
+//! negligible next to a departure. Days pass only when the docked crew
+//! waits: `advance` runs the whole wait in one go, and `project` runs a
+//! clone forward for the wait screen. The swarm drifts apart only during
+//! waits, so trips grow with its spread, and afterwards the world moves the
+//! sites with their rocks (`relay`).
+//!
+//! Stage 1 has no water line: its water was carried from cislunar space.
+//!
+//! Design note: docs/design/systems/harvesters.md.
+#![allow(dead_code)] // First draft: not wired into the world yet.
+
+use glam::DVec3;
+
+use crate::protocol::EntityId;
+
+// Refinery.
+/// Base throughput, kt of water a day (about 8 kg/s): about 5 MW of melters
+/// at about 0.56 MJ/kg to warm ice from 150 K and melt it. Each refinery
+/// upgrade adds about as much again for a further 5 MW. It adds no drones:
+/// they are their own upgrade.
+pub const REFINERY_RATE: f64 = 0.7;
+/// Broken ice the intake bunker holds ahead of the melters, kt: about five
+/// hours of base throughput, so the refinery runs on briefly after the drones stop.
+const BUNKER_CAPACITY: f64 = 0.15;
+/// Water in the tanks on arrival at a stop with a water line, kt: the abort reserve.
+pub const ARRIVAL_RESERVE: f64 = 3.0;
+/// Stage 1's water, carried from cislunar space, kt: its requirement at the
+/// close of the window, so the line never binds there.
+pub const STAGE_1_WATER: f64 = 27.0;
+
+// Harvest sites.
+/// Ice the drones can take from a face cracked to exactly [`MIN_LOOSE`], kt
+/// (tuning). Crazing shatters a layer about 6.5 m deep across a patch about
+/// 35 m wide: about 8,000 m³ of porous ice at about 0.6 t/m³, or 4.8 kt. The
+/// drones take only what's loose.
+pub const SITE_WATER: f64 = 3.5;
+/// The loose share at which the cutter calls a face cracked. Less doesn't
+/// count; a cleaner crack yields more, up to a third more at 100%.
+pub const MIN_LOOSE: f64 = 0.75;
+/// Share of a face's ice lost to each volatile pocket that burst while
+/// crazing (tuning): the steam scatters it.
+pub const BURST_LOSS: f64 = 0.05;
+/// A site with less unclaimed ice than this is worked out, kt.
+const DEPLETED: f64 = 1e-9;
+
+// Drones. All tuning values.
+/// The stock fleet. Drone flight is its own upgrade, separate from the refinery's.
+const DRONE_COUNT: u32 = 8;
+/// Broken ice per bag, kt (15 t): about 30 m³ of loose ice at 0.5 t/m³, a
+/// quarter of a tug's hold.
+const DRONE_CAPACITY: f64 = 0.015;
+/// Average transit speed, m/s: proximity-operations pace, at which a bump
+/// with a rock harms neither the drone nor its loose bag.
+pub const DRONE_SPEED: f64 = 0.25;
+/// Scooping and bagging one load of ice the cutter has already broken.
+const LOAD_TIME: f64 = 30.0 * 60.0; // s
+/// Handing a bag to the intake and turning round.
+const UNLOAD_TIME: f64 = 15.0 * 60.0; // s
+
+// Time.
+const SECONDS_PER_DAY: f64 = 86_400.0;
+/// The board's rate is the refinery's output averaged over about this long.
+const RATE_WINDOW: f64 = SECONDS_PER_DAY; // s
+/// Longest stretch simulated in one go, so a wait plays out like many small steps.
+const MAX_SUBSTEP: f64 = 3_600.0; // s
+/// The longest stretch `step`, `advance` or `project` runs at once, days. A
+/// guard against bad input: the burn window keeps waits inside the window.
+pub const MAX_WAIT: f64 = 365.0;
+
+/// A tug's cutter cracked an ice face open (Crazing mode). The cutter
+/// reports it; the world hands it to [`Harvest::crack_face`]. The rocks
+/// module decides how many faces a rock can give.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceCracked {
+    pub rock: EntityId,
+    /// Where the face is, world space.
+    pub position: DVec3,
+    /// Share of the face loose when the cutter called it done: at least
+    /// [`MIN_LOOSE`] to count, up to 1.
+    pub loose: f64,
+    /// Volatile pockets that burst while crazing.
+    pub burst: u32,
+}
+
+/// Ice the drones can take from a face cracked to `loose` with `burst`
+/// pockets burst, kt: [`SITE_WATER`] at the minimum loose share, rising in
+/// proportion to a third more at 100%, less [`BURST_LOSS`] for each pocket.
+/// `None` below the minimum, or for a share that isn't a number.
+pub fn face_water(loose: f64, burst: u32) -> Option<f64> {
+    if loose.is_nan() || loose < MIN_LOOSE {
+        return None;
+    }
+    Some(SITE_WATER * loose.min(1.0) / MIN_LOOSE * (1.0 - BURST_LOSS).powf(f64::from(burst)))
+}
+
+/// What a stage's water line starts with. The campaign's upgrades change
+/// the refinery rate (melters), the drone count (drone flight) and the bag
+/// size, each on its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarvestConfig {
+    /// False at stage 1, whose water was carried from cislunar space.
+    pub water_line: bool,
+    /// kt of water a day.
+    pub refinery_rate: f64,
+    pub drones: u32,
+    /// kt per bag.
+    pub drone_capacity: f64,
+    /// Water in the tanks on arrival, kt.
+    pub starting_water: f64,
+}
+
+impl HarvestConfig {
+    /// The stock Meridian at campaign stage `stage` (1-based), before upgrades.
+    pub fn for_stage(stage: u32) -> Self {
+        let water_line = stage >= 2;
+        Self {
+            water_line,
+            refinery_rate: REFINERY_RATE,
+            drones: DRONE_COUNT,
+            drone_capacity: DRONE_CAPACITY,
+            starting_water: if water_line { ARRIVAL_RESERVE } else { STAGE_1_WATER },
+        }
+    }
+}
+
+/// A cracked face's index in [`Harvest::sites`], in the order they were cracked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SiteId(pub u32);
+
+/// A face cracked this stage. It stays on the list once worked out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Site {
+    pub id: SiteId,
+    pub rock: EntityId,
+    /// World space, as laid at [`Harvest::laid_spread`].
+    pub position: DVec3,
+    /// Ice the face gave when cracked, kt.
+    pub water: f64,
+    /// Not yet claimed by a drone, kt. Zero once worked out.
+    pub remaining: f64,
+    /// Handed to the refinery so far, kt. The rest of what was claimed is in bags.
+    pub delivered: f64,
+}
+
+impl Site {
+    pub fn worked_out(&self) -> bool {
+        self.remaining <= 0.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DronePhase {
+    /// At the Meridian with nothing to fetch.
+    Idle,
+    Outbound,
+    Loading,
+    Inbound,
+    /// Back with a full bag, waiting for room in the bunker.
+    Holding,
+    Unloading,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drone {
+    pub phase: DronePhase,
+    /// The site of the current trip. It may be worked out already.
+    pub site: Option<SiteId>,
+    /// Ice claimed at the site, or in the bag, kt.
+    pub load: f64,
+    /// Where the current trip goes, world space.
+    target: DVec3,
+    /// One-way flight time of the current trip, s.
+    leg: f64,
+    /// Seconds left in a timed phase.
+    timer: f64,
+}
+
+impl Drone {
+    const IDLE: Drone =
+        Drone { phase: DronePhase::Idle, site: None, load: 0.0, target: DVec3::ZERO, leg: 0.0, timer: 0.0 };
+
+    /// Moves on from a timed phase whose timer has run out.
+    fn finish_phase(&mut self) {
+        match self.phase {
+            DronePhase::Outbound => {
+                self.phase = DronePhase::Loading;
+                self.timer = LOAD_TIME;
+            }
+            DronePhase::Loading => {
+                self.phase = DronePhase::Inbound;
+                self.timer = self.leg;
+            }
+            DronePhase::Inbound => self.phase = DronePhase::Holding,
+            DronePhase::Unloading => *self = Drone::IDLE,
+            DronePhase::Idle | DronePhase::Holding => {}
+        }
+    }
+}
+
+/// What holds the line back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    /// No water line at this stage, or the drones are recalled.
+    Off,
+    /// The refinery runs flat out; the drones could bring more.
+    Refinery,
+    /// The nearest face is too far for the drones to keep the refinery fed.
+    Drones,
+    /// No cracked face left: the refinery works through what's in hand, then stops.
+    Faces,
+}
+
+/// Drones in each phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DroneCounts {
+    pub idle: u32,
+    pub outbound: u32,
+    pub loading: u32,
+    pub inbound: u32,
+    pub holding: u32,
+    pub unloading: u32,
+}
+
+/// The water line's part of the departure board.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaterBoard {
+    /// In the tanks, kt.
+    pub water: f64,
+    /// The refinery's output over about the last day, kt/day.
+    pub rate: f64,
+    /// What the refinery can do, kt/day.
+    pub refinery_rate: f64,
+    pub limit: Limit,
+    /// Cracked faces with ice left to claim.
+    pub faces: usize,
+    /// Ice still to refine, kt: on the faces, in bags and in the bunker.
+    pub backlog: f64,
+    /// Days of drone work until the backlog is refined, at today's spread.
+    pub backlog_days: f64,
+    pub drones: DroneCounts,
+}
+
+/// A wait run forward on a copy of the line, for the wait screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarvestProjection {
+    /// The tanks at each whole day from now (day 0 is now), and at the end of
+    /// the wait if that falls between days.
+    pub by_day: Vec<ProjectedDay>,
+    /// What each face still holding ice brings in, in the order cracked.
+    pub faces: Vec<FaceYield>,
+    /// Days from now when the last cracked face is worked out, to the hour:
+    /// `Some(0.0)` with none open now, `None` if they outlast the wait or
+    /// there's no water line. The tanks fill for one more trip after it.
+    pub dry: Option<f64>,
+}
+
+impl HarvestProjection {
+    /// In the tanks at the end of the wait, kt.
+    pub fn water(&self) -> f64 {
+        self.by_day.last().map_or(0.0, |d| d.water)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProjectedDay {
+    /// Days from now.
+    pub day: f64,
+    /// In the tanks, kt.
+    pub water: f64,
+    /// What holds the line back at that moment.
+    pub limit: Limit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceYield {
+    pub site: SiteId,
+    pub rock: EntityId,
+    /// Handed to the refinery during the wait, kt. The tanks lag the drones
+    /// by the bunker, at most 150 t.
+    pub delivered: f64,
+    /// Still unclaimed on the face at the end, kt.
+    pub left: f64,
+}
+
+/// The Meridian's water line for one stage: harvest sites, drones, the
+/// refinery and the tanks. Cheap to clone, so the wait screen can run a copy forward.
+#[derive(Debug, Clone)]
+pub struct Harvest {
+    config: HarvestConfig,
+    /// The drones are working: false at stage 1 and after the recall.
+    open: bool,
+    /// Where the drones deliver: the refinery intake by the bay, world space.
+    intake: DVec3,
+    /// In the tanks, kt.
+    water: f64,
+    /// Delivered ice waiting for the melters, kt.
+    bunker: f64,
+    /// Every face cracked this stage. A `SiteId` is its index.
+    sites: Vec<Site>,
+    drones: Vec<Drone>,
+    /// The board's smoothed output, kt/day.
+    rate: f64,
+    /// The swarm's spread now: its size relative to window open.
+    spread: f64,
+    /// The spread the sites' positions were laid at.
+    laid_spread: f64,
+}
+
+impl Harvest {
+    /// `intake` is where drones unload: the refinery, next to the bay. The
+    /// swarm starts at window open, spread 1.
+    pub fn new(config: HarvestConfig, intake: DVec3) -> Self {
+        debug_assert!(
+            !config.water_line || (config.refinery_rate > 0.0 && config.drones > 0 && config.drone_capacity > 0.0),
+            "a water line needs a working refinery and drones"
+        );
+        let drones = if config.water_line { config.drones as usize } else { 0 };
+        Self {
+            open: config.water_line,
+            intake,
+            water: config.starting_water,
+            bunker: 0.0,
+            sites: Vec::new(),
+            drones: vec![Drone::IDLE; drones],
+            rate: 0.0,
+            spread: 1.0,
+            laid_spread: 1.0,
+            config,
+        }
+    }
+
+    /// Opens a harvest site at a freshly cracked face, worth [`face_water`].
+    /// Refused at a stage without a water line, for a position that isn't
+    /// finite, or for a face below the minimum loose share.
+    pub fn crack_face(&mut self, event: FaceCracked) -> Option<SiteId> {
+        if !self.open || !event.position.is_finite() {
+            return None;
+        }
+        let water = face_water(event.loose, event.burst)?;
+        let id = SiteId(self.sites.len() as u32);
+        let remaining = if water < DEPLETED { 0.0 } else { water };
+        self.sites.push(Site { id, rock: event.rock, position: event.position, water, remaining, delivered: 0.0 });
+        Some(id)
+    }
+
+    /// Clean ice a tug hauled to the bay, kt. It goes straight into the
+    /// tanks, the line's one water record. Non-finite or negative amounts are ignored.
+    pub fn deposit(&mut self, kt: f64) {
+        if kt.is_finite() && kt > 0.0 {
+            self.water += kt;
+        }
+    }
+
+    /// Takes up to `kt` from the tanks (tug propellant, the departure burn)
+    /// and returns what it got.
+    pub fn draw(&mut self, kt: f64) -> f64 {
+        let taken = if kt > 0.0 { kt.min(self.water) } else { 0.0 };
+        self.water -= taken;
+        taken
+    }
+
+    /// Runs the line for `seconds` of real time, during play. The swarm
+    /// doesn't drift in play, so trips are priced at today's spread. Bad
+    /// values are ignored.
+    pub fn step(&mut self, seconds: f64) {
+        let spread = self.spread;
+        self.run(seconds, |_| spread);
+    }
+
+    /// Runs a wait of `days` in one go, in hour-long pieces, so it plays out
+    /// like many small steps. `spread_at(t)` is the swarm's spread `t` days
+    /// from now, for `t` from 0 to `days`: its size relative to window open
+    /// (1 at day 0, about 2.7 at the close), such as the burn window's
+    /// `swarm_spread(day + t)`. A trip is priced when the drone sets out, at
+    /// that hour's spread over [`Self::laid_spread`]. Bad values are ignored,
+    /// and a non-finite or non-positive spread keeps the last good one.
+    pub fn advance(&mut self, days: f64, spread_at: impl Fn(f64) -> f64) {
+        if !days.is_finite() || days <= 0.0 {
+            return;
+        }
+        let days = days.min(MAX_WAIT);
+        self.run(days * SECONDS_PER_DAY, |t| spread_at(t / SECONDS_PER_DAY));
+        self.set_spread(spread_at(days));
+    }
+
+    /// What a wait of `days` would bring in, run on a copy (`self` doesn't
+    /// change). `spread_at` is as in [`Self::advance`]. The world compares
+    /// the water series with the burn window's target to draw the surplus.
+    pub fn project(&self, days: f64, spread_at: impl Fn(f64) -> f64) -> HarvestProjection {
+        let days = if days.is_finite() { days.clamp(0.0, MAX_WAIT) } else { 0.0 };
+        let mut run = self.clone();
+        let sample = |run: &Harvest, day: f64| ProjectedDay { day, water: run.water, limit: run.limit() };
+        let mut by_day = vec![sample(&run, 0.0)];
+        let mut dry = (self.open && self.nearest_site().is_none()).then_some(0.0);
+        let mut note_dry = |run: &Harvest, day: f64| {
+            if dry.is_none() && run.open && run.nearest_site().is_none() {
+                dry = Some(day);
+            }
+        };
+
+        // Hour by hour, to time the faces running dry.
+        let hours = (days * 24.0).floor() as u32;
+        for hour in 1..=hours {
+            let from = f64::from(hour - 1) / 24.0;
+            run.advance(1.0 / 24.0, |t| spread_at(from + t));
+            note_dry(&run, f64::from(hour) / 24.0);
+            if hour % 24 == 0 {
+                by_day.push(sample(&run, f64::from(hour / 24)));
+            }
+        }
+        let from = f64::from(hours) / 24.0;
+        if days - from > 1e-9 {
+            run.advance(days - from, |t| spread_at(from + t));
+            note_dry(&run, days);
+        }
+        if by_day.last().is_some_and(|d| d.day < days - 1e-9) {
+            by_day.push(sample(&run, days));
+        }
+
+        let faces = self
+            .sites
+            .iter()
+            .zip(&run.sites)
+            .filter(|(before, _)| before.water - before.delivered > DEPLETED)
+            .map(|(before, after)| FaceYield {
+                site: before.id,
+                rock: before.rock,
+                delivered: after.delivered - before.delivered,
+                left: after.remaining,
+            })
+            .collect();
+        HarvestProjection { by_day, faces, dry }
+    }
+
+    /// The world re-laid the rocks after a wait, scaling every offset from
+    /// `centre` to the swarm's new `spread` (absolute, as in
+    /// [`Self::advance`]). Each site, and each drone's trip, moves with its
+    /// rock; relaying to the same spread twice does nothing. The intake stays
+    /// put: a world that moves the Meridian too calls [`Self::set_intake`].
+    /// Ignored for a centre that isn't finite or a spread that isn't positive.
+    pub fn relay(&mut self, centre: DVec3, spread: f64) {
+        if !centre.is_finite() || !spread.is_finite() || spread <= 0.0 {
+            return;
+        }
+        let ratio = spread / self.laid_spread;
+        let scale = |p: DVec3| centre + (p - centre) * ratio;
+        for site in &mut self.sites {
+            site.position = scale(site.position);
+        }
+        for drone in self.drones.iter_mut().filter(|d| d.site.is_some()) {
+            drone.target = scale(drone.target);
+        }
+        self.laid_spread = spread;
+        self.spread = spread;
+    }
+
+    /// Moves every site on `rock`, and the trips to them, by `by`: for a
+    /// re-lay that isn't a plain scaling. Ignored if `by` isn't finite.
+    pub fn move_rock(&mut self, rock: EntityId, by: DVec3) {
+        if !by.is_finite() {
+            return;
+        }
+        for site in self.sites.iter_mut().filter(|s| s.rock == rock) {
+            site.position += by;
+        }
+        for drone in &mut self.drones {
+            if let Some(id) = drone.site
+                && self.sites[id.0 as usize].rock == rock
+            {
+                drone.target += by;
+            }
+        }
+    }
+
+    /// Moves the refinery intake, if the Meridian moves. Ignored if not finite.
+    pub fn set_intake(&mut self, intake: DVec3) {
+        if intake.is_finite() {
+            self.intake = intake;
+        }
+    }
+
+    /// Ends the harvest at the departure burn. The drones finish the trip
+    /// they're on and the refinery works on through the burn's weeks, so
+    /// everything in hand reaches the tanks. Ice still on the faces is left behind.
+    pub fn recall(&mut self) {
+        self.water += self.in_hand();
+        self.bunker = 0.0;
+        for drone in &mut self.drones {
+            if let Some(id) = drone.site {
+                self.sites[id.0 as usize].delivered += drone.load;
+            }
+            *drone = Drone::IDLE;
+        }
+        self.open = false;
+    }
+
+    /// In the tanks, kt.
+    pub fn water(&self) -> f64 {
+        self.water
+    }
+
+    /// Ice claimed from the faces but not yet refined, kt: in the drones and
+    /// in the bunker. It reaches the tanks by the burn (see `recall`).
+    pub fn in_hand(&self) -> f64 {
+        self.bunker + self.drones.iter().map(|d| d.load).sum::<f64>()
+    }
+
+    /// Every face cracked this stage, worked out or not.
+    pub fn sites(&self) -> &[Site] {
+        &self.sites
+    }
+
+    pub fn drones(&self) -> &[Drone] {
+        &self.drones
+    }
+
+    /// Where `drone` is, world space: along a straight line between the
+    /// intake and its face, at the face while loading, otherwise at the intake.
+    pub fn drone_position(&self, drone: &Drone) -> DVec3 {
+        let along = || if drone.leg > 0.0 { 1.0 - drone.timer / drone.leg } else { 1.0 };
+        match drone.phase {
+            DronePhase::Outbound => self.intake.lerp(drone.target, along()),
+            DronePhase::Loading => drone.target,
+            DronePhase::Inbound => drone.target.lerp(self.intake, along()),
+            DronePhase::Idle | DronePhase::Holding | DronePhase::Unloading => self.intake,
+        }
+    }
+
+    /// The swarm's spread now, relative to window open.
+    pub fn spread(&self) -> f64 {
+        self.spread
+    }
+
+    /// The spread the sites' positions were laid at: 1 until the first relay.
+    pub fn laid_spread(&self) -> f64 {
+        self.laid_spread
+    }
+
+    pub fn config(&self) -> &HarvestConfig {
+        &self.config
+    }
+
+    pub fn board(&self) -> WaterBoard {
+        let in_hand = self.in_hand();
+        let open = self.sites.iter().filter(|s| !s.worked_out());
+        let on_faces: f64 = open.clone().map(|s| s.remaining).sum();
+        let backlog_days = if self.open {
+            // Each face at the pace of its own trip; what's in hand at the refinery's.
+            let faces: f64 = open.clone().map(|s| s.remaining / self.supply_rate(s)).sum();
+            in_hand / self.config.refinery_rate + faces
+        } else {
+            0.0
+        };
+
+        let mut drones = DroneCounts::default();
+        for drone in &self.drones {
+            *match drone.phase {
+                DronePhase::Idle => &mut drones.idle,
+                DronePhase::Outbound => &mut drones.outbound,
+                DronePhase::Loading => &mut drones.loading,
+                DronePhase::Inbound => &mut drones.inbound,
+                DronePhase::Holding => &mut drones.holding,
+                DronePhase::Unloading => &mut drones.unloading,
+            } += 1;
+        }
+
+        WaterBoard {
+            water: self.water,
+            rate: self.rate,
+            refinery_rate: self.config.refinery_rate,
+            limit: self.limit(),
+            faces: open.count(),
+            backlog: on_faces + in_hand,
+            backlog_days,
+            drones,
+        }
+    }
+
+    /// Runs the line for `seconds` in equal pieces of at most an hour.
+    /// `spread_at(t)` is the spread `t` seconds from now.
+    fn run(&mut self, seconds: f64, spread_at: impl Fn(f64) -> f64) {
+        if !seconds.is_finite() || seconds <= 0.0 || !self.open {
+            return;
+        }
+        let seconds = seconds.min(MAX_WAIT * SECONDS_PER_DAY);
+        let pieces = (seconds / MAX_SUBSTEP).ceil().max(1.0) as u32;
+        let t = seconds / f64::from(pieces);
+        for piece in 0..pieces {
+            self.set_spread(spread_at(f64::from(piece) * t));
+            for index in 0..self.drones.len() {
+                self.advance_drone(index, t);
+            }
+            self.refine(t);
+        }
+    }
+
+    fn set_spread(&mut self, spread: f64) {
+        if spread.is_finite() && spread > 0.0 {
+            self.spread = spread;
+        }
+    }
+
+    /// Runs one drone for `t` seconds, through as many phases as fit.
+    fn advance_drone(&mut self, index: usize, mut t: f64) {
+        loop {
+            match self.drones[index].phase {
+                DronePhase::Idle => {
+                    // Nearest face first: the shortest trip makes the most water.
+                    let Some(s) = self.nearest_site() else { return };
+                    let leg = self.leg(self.sites[s].position);
+                    let site = &mut self.sites[s];
+                    let load = site.remaining.min(self.config.drone_capacity);
+                    site.remaining -= load;
+                    if site.remaining < DEPLETED {
+                        site.remaining = 0.0;
+                    }
+                    self.drones[index] = Drone {
+                        phase: DronePhase::Outbound,
+                        site: Some(site.id),
+                        load,
+                        target: site.position,
+                        leg,
+                        timer: leg,
+                    };
+                }
+                DronePhase::Holding => {
+                    let drone = &mut self.drones[index];
+                    if self.bunker + drone.load > BUNKER_CAPACITY + 1e-12 {
+                        return;
+                    }
+                    self.bunker += drone.load;
+                    if let Some(id) = drone.site {
+                        self.sites[id.0 as usize].delivered += drone.load;
+                    }
+                    drone.load = 0.0;
+                    drone.phase = DronePhase::Unloading;
+                    drone.timer = UNLOAD_TIME;
+                }
+                DronePhase::Outbound | DronePhase::Loading | DronePhase::Inbound | DronePhase::Unloading => {
+                    let drone = &mut self.drones[index];
+                    let used = t.min(drone.timer);
+                    drone.timer -= used;
+                    t -= used;
+                    if drone.timer > 0.0 {
+                        return;
+                    }
+                    drone.finish_phase();
+                }
+            }
+        }
+    }
+
+    /// Melts what the bunker holds, up to the refinery's rate, into the tanks.
+    fn refine(&mut self, t: f64) {
+        let melted = self.bunker.min(self.config.refinery_rate / SECONDS_PER_DAY * t);
+        self.bunker -= melted;
+        self.water += melted;
+        let output = melted / t * SECONDS_PER_DAY;
+        self.rate += (output - self.rate) * -(-t / RATE_WINDOW).exp_m1();
+    }
+
+    fn limit(&self) -> Limit {
+        if !self.open {
+            return Limit::Off;
+        }
+        match self.nearest_site() {
+            None => Limit::Faces,
+            Some(s) if self.fleet_rate(&self.sites[s]) >= self.config.refinery_rate => Limit::Refinery,
+            Some(_) => Limit::Drones,
+        }
+    }
+
+    /// The site with ice left that is closest to the intake; the first cracked on a tie.
+    fn nearest_site(&self) -> Option<usize> {
+        let distance = |s: &Site| s.position.distance_squared(self.intake);
+        self.sites
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.worked_out())
+            .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
+            .map(|(i, _)| i)
+    }
+
+    /// One-way flight time from the intake to `position`, s. Every distance
+    /// in the swarm has grown with its spread since the sites were laid.
+    fn leg(&self, position: DVec3) -> f64 {
+        position.distance(self.intake) * self.spread / self.laid_spread / DRONE_SPEED
+    }
+
+    /// kt/day the whole fleet could bring in from `site`, refinery aside.
+    fn fleet_rate(&self, site: &Site) -> f64 {
+        let cycle = 2.0 * self.leg(site.position) + LOAD_TIME + UNLOAD_TIME;
+        self.drones.len() as f64 * self.config.drone_capacity / cycle * SECONDS_PER_DAY
+    }
+
+    /// kt/day the line makes while working `site`.
+    fn supply_rate(&self, site: &Site) -> f64 {
+        self.fleet_rate(site).min(self.config.refinery_rate)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One 30 Hz tick, s.
+    const TICK: f64 = 1.0 / 30.0;
+
+    fn stage(stage: u32) -> Harvest {
+        Harvest::new(HarvestConfig::for_stage(stage), DVec3::ZERO)
+    }
+
+    /// A face `distance` metres from the intake, cracked to the minimum.
+    fn face(rock: u32, distance: f64) -> FaceCracked {
+        FaceCracked { rock: EntityId(rock), position: DVec3::new(distance, 0.0, 0.0), loose: MIN_LOOSE, burst: 0 }
+    }
+
+    /// Waits `days` with the swarm held at `spread`.
+    fn wait(harvest: &mut Harvest, days: f64, spread: f64) {
+        harvest.advance(days, |_| spread);
+    }
+
+    /// Water made in `days` from two faces `distance` out, the swarm held at `spread`.
+    fn harvested(distance: f64, spread: f64, days: f64) -> f64 {
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, distance));
+        harvest.crack_face(face(2, distance));
+        wait(&mut harvest, days, spread);
+        harvest.water() - ARRIVAL_RESERVE
+    }
+
+    /// Stage 2's water target, from the burn window draft: R₀ = 19.6 kt on a
+    /// 180-day leg, so 20 kt on day 0 and 31 kt at the 60-day close.
+    fn target(day: f64) -> f64 {
+        let x = day / 180.0;
+        19.6 * (1.0 + 0.93 * x + 2.3 * x * x)
+    }
+
+    /// Stage 2's swarm, 2.7× wider at the 60-day close.
+    fn spread(day: f64) -> f64 {
+        1.0 + 1.7 * day / 60.0
+    }
+
+    /// Waits day by day to stage 2's close, re-laying the sites after each
+    /// wait as the world will, with `crack` called before each day's wait.
+    /// Returns the surplus over the target at each day, day 0 first.
+    fn surplus_by_day(harvest: &mut Harvest, mut crack: impl FnMut(&mut Harvest)) -> Vec<f64> {
+        let mut surplus = vec![harvest.water() - target(0.0)];
+        for day in 0..60 {
+            crack(harvest);
+            let day = f64::from(day);
+            harvest.advance(1.0, |t| spread(day + t));
+            harvest.relay(DVec3::ZERO, spread(day + 1.0));
+            surplus.push(harvest.water() - target(day + 1.0));
+        }
+        surplus
+    }
+
+    /// The day of the largest surplus, and the surplus.
+    fn peak(surplus: &[f64]) -> (usize, f64) {
+        surplus.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
+    }
+
+    #[test]
+    fn stage_1_has_no_water_line() {
+        let mut harvest = stage(1);
+        assert_eq!(harvest.crack_face(face(1, 300.0)), None, "no harvesters to crack faces for");
+        wait(&mut harvest, 10.0, 1.5);
+        harvest.step(60.0);
+        let board = harvest.board();
+        assert_eq!(board.water, STAGE_1_WATER, "the carried water just sits in the tanks");
+        assert_eq!((board.limit, board.backlog_days), (Limit::Off, 0.0));
+        assert!(harvest.drones().is_empty() && harvest.sites().is_empty());
+        assert_eq!(harvest.draw(0.002), 0.002, "tugs still refuel from it");
+        harvest.deposit(0.05);
+        assert!((harvest.water() - (STAGE_1_WATER + 0.048)).abs() < 1e-12, "and hauled ice still counts");
+
+        let projection = harvest.project(5.0, |_| 1.0);
+        assert_eq!(projection.dry, None);
+        assert!(projection.by_day.iter().all(|d| d.water == harvest.water() && d.limit == Limit::Off));
+        assert!(stage(2).crack_face(face(1, 300.0)).is_some(), "cracking faces starts at stage 2");
+    }
+
+    #[test]
+    fn play_runs_in_real_time() {
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, 100.0));
+        for _ in 0..(60.0 / TICK).round() as usize {
+            harvest.step(TICK);
+        }
+        let out = harvest.drone_position(&harvest.drones()[0]).length();
+        assert!((out - 15.0).abs() < 0.01, "a minute out at 0.25 m/s: {out} m");
+
+        // 100 m out, the first bags land after 400 + 1800 + 400 s. Then the
+        // refinery melts at its 0.7 kt/day, about 8 kg/s.
+        for _ in 0..((3600.0 - 60.0) / TICK).round() as usize {
+            harvest.step(TICK);
+        }
+        let per_second = REFINERY_RATE / SECONDS_PER_DAY * 1e6;
+        assert!((8.0..8.2).contains(&per_second), "{per_second} kg/s");
+        let made = (harvest.water() - ARRIVAL_RESERVE) * 1e6;
+        let expected = per_second * (3600.0 - 2600.0);
+        assert!((made - expected).abs() < 0.01 * expected, "{made} kg in the last 1000 s, not {expected}");
+        assert!(harvest.board().rate < 0.1 * REFINERY_RATE, "the board's daily rate has barely moved");
+    }
+
+    #[test]
+    fn the_refinery_caps_throughput() {
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, 300.0));
+        harvest.crack_face(face(2, 300.0));
+        wait(&mut harvest, 5.0, 1.0);
+        let made = harvest.water() - ARRIVAL_RESERVE;
+        assert!(made <= REFINERY_RATE * 5.0 + 1e-9, "never more than the refinery: {made}");
+        assert!(made > REFINERY_RATE * 5.0 * 0.98, "the first bags arrive within the hour: {made}");
+
+        let board = harvest.board();
+        assert_eq!(board.limit, Limit::Refinery);
+        assert!((board.rate - REFINERY_RATE).abs() < 0.01, "the board shows the refinery's rate: {}", board.rate);
+        assert!(board.drones.holding > 0, "spare drones wait with full bags");
+    }
+
+    #[test]
+    fn with_no_faces_left_the_line_stalls() {
+        let mut harvest = stage(2);
+        wait(&mut harvest, 2.0, 1.0);
+        assert_eq!(harvest.water(), ARRIVAL_RESERVE);
+        assert_eq!(harvest.board().limit, Limit::Faces);
+
+        harvest.crack_face(face(1, 300.0));
+        wait(&mut harvest, 4.0, 1.0);
+        assert_eq!(harvest.board().limit, Limit::Refinery);
+        wait(&mut harvest, 2.0, 1.0);
+        let board = harvest.board();
+        assert_eq!((board.limit, board.faces), (Limit::Faces, 0), "the one face is worked out");
+
+        let stalled = harvest.water();
+        wait(&mut harvest, 4.0, 1.0);
+        assert_eq!(harvest.water(), stalled, "nothing more comes in");
+        assert!(harvest.board().rate < 0.05, "and the board shows the line stopped");
+    }
+
+    #[test]
+    fn a_face_depletes_and_all_its_water_reaches_the_tanks() {
+        let mut harvest = stage(2);
+        harvest.crack_face(face(7, 800.0));
+        wait(&mut harvest, 3.0, 1.0);
+        let remaining = harvest.sites()[0].remaining;
+        assert!(0.0 < remaining && remaining < SITE_WATER, "the drones are drawing it down: {remaining}");
+
+        wait(&mut harvest, 10.0, 1.0);
+        let site = &harvest.sites()[0];
+        assert!(site.worked_out(), "the face is worked out but stays on the list");
+        assert!((site.delivered - SITE_WATER).abs() < 1e-9, "every bag was handed over: {}", site.delivered);
+        let made = harvest.water() - ARRIVAL_RESERVE;
+        assert!((made - SITE_WATER).abs() < 1e-9, "no ice lost or made: {made}");
+        assert!(harvest.drones().iter().all(|d| d.phase == DronePhase::Idle && d.load == 0.0));
+        assert_eq!(harvest.board().backlog, 0.0);
+    }
+
+    #[test]
+    fn distant_faces_leave_the_drones_short() {
+        let near = harvested(500.0, 1.0, 5.0);
+        let far = harvested(3000.0, 1.0, 5.0);
+        // 3 km out a round trip is 6.7 h plus 45 min at the ends: 8 bags of
+        // 15 t every 7.4 h is 0.39 kt/day, under the refinery's 0.7.
+        assert!((1.7..1.95).contains(&far), "far {far}");
+        assert!(far < near * 0.6, "near {near}, far {far}");
+
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, 3000.0));
+        assert_eq!(harvest.board().limit, Limit::Drones);
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, 500.0));
+        assert_eq!(harvest.board().limit, Limit::Refinery);
+    }
+
+    #[test]
+    fn a_spreading_swarm_lengthens_every_trip() {
+        let close = harvested(1500.0, 1.0, 5.0);
+        let spread = harvested(1500.0, 2.0, 5.0);
+        assert!(spread < close * 0.6, "close {close}, spread {spread}");
+        // Twice the spread doubles every distance.
+        let far = harvested(3000.0, 1.0, 5.0);
+        assert!((spread - far).abs() < 1e-6, "spread {spread}, twice as far {far}");
+    }
+
+    #[test]
+    fn drones_work_the_nearest_face_first() {
+        let mut harvest = stage(2);
+        let far = harvest.crack_face(face(1, 1200.0)).unwrap();
+        let near = harvest.crack_face(face(2, 400.0)).unwrap();
+        wait(&mut harvest, 1.0, 1.0);
+        let remaining = |id: SiteId| harvest.sites()[id.0 as usize].remaining;
+        assert_eq!(remaining(far), SITE_WATER, "untouched while a nearer face has ice");
+        assert!(remaining(near) < SITE_WATER);
+        assert!(harvest.drones().iter().all(|d| d.site != Some(far)));
+    }
+
+    #[test]
+    fn the_board_says_how_long_the_backlog_lasts() {
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, 300.0));
+        harvest.crack_face(face(2, 300.0));
+        let board = harvest.board();
+        assert_eq!(board.faces, 2);
+        assert!((board.backlog - 2.0 * SITE_WATER).abs() < 1e-12);
+        assert!((board.backlog_days - 10.0).abs() < 1e-9, "7 kt at the refinery's 0.7 kt/day");
+
+        wait(&mut harvest, 4.0, 1.0);
+        let made = harvest.water() - ARRIVAL_RESERVE;
+        let left = (2.0 * SITE_WATER - made) / REFINERY_RATE;
+        assert!((harvest.board().backlog_days - left).abs() < 1e-9, "it runs down by what was made");
+
+        // A far face goes at the drones' 0.39 kt/day, so the same ice lasts longer.
+        let mut far = stage(2);
+        far.crack_face(face(1, 3000.0));
+        let days = far.board().backlog_days;
+        assert!((8.9..9.1).contains(&days), "{days}");
+    }
+
+    #[test]
+    fn the_same_inputs_give_the_same_line() {
+        let play = || {
+            let mut harvest = stage(2);
+            for (rock, distance) in [(1, 900.0), (2, 400.0), (3, 1600.0)] {
+                harvest.crack_face(face(rock, distance));
+            }
+            for day in 0..20 {
+                if day == 7 {
+                    harvest.crack_face(face(4, 700.0));
+                }
+                let day = f64::from(day);
+                harvest.advance(1.0, |t| spread(day + t));
+                harvest.relay(DVec3::new(1450.0, 0.0, 0.0), spread(day + 1.0));
+                harvest.step(600.0);
+            }
+            harvest
+        };
+        let (a, b) = (play(), play());
+        assert_eq!(a.board(), b.board());
+        assert_eq!(a.drones(), b.drones());
+        assert_eq!(a.sites(), b.sites());
+    }
+
+    #[test]
+    fn a_wait_plays_out_like_many_small_steps() {
+        let fresh = || {
+            let mut harvest = stage(2);
+            harvest.crack_face(face(1, 1200.0));
+            harvest.crack_face(face(2, 2500.0));
+            harvest
+        };
+        let made = |harvest: &Harvest| harvest.water() - ARRIVAL_RESERVE;
+
+        // A six-day wait against six days of one-minute real-time steps.
+        let (mut wait, mut steps) = (fresh(), fresh());
+        wait.advance(6.0, |_| 1.0);
+        for _ in 0..6 * 24 * 60 {
+            steps.step(60.0);
+        }
+        let (a, b) = (made(&steps), made(&wait));
+        assert!((a - b).abs() < 0.03 * a, "minute steps {a}, one wait {b}");
+
+        // A six-day wait in a spreading swarm against 600 short waits.
+        let (mut wait, mut short) = (fresh(), fresh());
+        wait.advance(6.0, |t| spread(20.0 + t));
+        for piece in 0..600 {
+            let from = 20.0 + f64::from(piece) * 0.01;
+            short.advance(0.01, |t| spread(from + t));
+        }
+        let (a, b) = (made(&short), made(&wait));
+        assert!((a - b).abs() < 0.03 * a, "short waits {a}, one wait {b}");
+        assert!((wait.spread() - spread(26.0)).abs() < 1e-12, "the wait ends at its spread");
+    }
+
+    #[test]
+    fn projecting_a_wait_changes_nothing() {
+        let mut harvest = stage(2);
+        for (rock, distance) in [(1, 650.0), (2, 650.0), (3, 900.0)] {
+            harvest.crack_face(face(rock, distance));
+        }
+        wait(&mut harvest, 2.0, 1.0);
+        let before = harvest.clone();
+
+        let projection = harvest.project(20.0, |t| spread(2.0 + t));
+        assert_eq!(harvest.board(), before.board());
+        assert_eq!(harvest.sites(), before.sites());
+        assert_eq!(harvest.drones(), before.drones());
+        assert_eq!((harvest.spread(), harvest.laid_spread()), (before.spread(), before.laid_spread()));
+
+        // It is the same wait the crew would get.
+        let mut waited = harvest.clone();
+        waited.advance(20.0, |t| spread(2.0 + t));
+        assert!((projection.water() - waited.water()).abs() < 1e-9, "{} vs {}", projection.water(), waited.water());
+        assert_eq!(projection.by_day.len(), 21);
+        assert_eq!(projection.by_day[0].water, harvest.water());
+        assert!(projection.by_day.windows(2).all(|w| w[1].water >= w[0].water), "the tanks only fill");
+
+        // Face by face, it adds up to what reached the refinery.
+        assert_eq!(projection.faces.len(), 3);
+        let delivered: f64 = projection.faces.iter().map(|f| f.delivered).sum();
+        let reached = waited.water() - harvest.water() + waited.bunker - harvest.bunker;
+        assert!((delivered - reached).abs() < 1e-9, "{delivered} vs {reached}");
+
+        // 10.5 kt minus two days' work at 0.7 kt/day runs dry about 13 days on.
+        let dry = projection.dry.expect("the faces run dry inside the wait");
+        assert!((12.0..13.5).contains(&dry), "dry on day {dry}");
+        assert!(projection.faces.iter().all(|f| f.left == 0.0));
+        let last = projection.by_day.last().unwrap();
+        assert_eq!(last.limit, Limit::Faces);
+        assert_eq!(projection.by_day[5].limit, Limit::Refinery);
+
+        let part = harvest.project(2.5, |_| 1.0);
+        let days: Vec<f64> = part.by_day.iter().map(|d| d.day).collect();
+        assert_eq!(days, [0.0, 1.0, 2.0, 2.5], "a part day at the end");
+        assert_eq!(stage(2).project(3.0, |_| 1.0).dry, Some(0.0), "nothing cracked, nothing to wait for");
+    }
+
+    #[test]
+    fn crack_quality_sets_the_yield() {
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        assert_eq!(face_water(MIN_LOOSE, 0), Some(SITE_WATER));
+        assert!(close(face_water(1.0, 0).unwrap(), SITE_WATER * 4.0 / 3.0), "a third more at 100%");
+        assert!(close(face_water(0.875, 0).unwrap(), SITE_WATER * 7.0 / 6.0), "in proportion between");
+        assert!(close(face_water(1.0, 2).unwrap(), SITE_WATER * 4.0 / 3.0 * 0.95 * 0.95), "5% per burst pocket");
+        assert_eq!(face_water(1.4, 0), face_water(1.0, 0), "a share tops out at 1");
+        assert_eq!((face_water(0.74, 0), face_water(f64::NAN, 0)), (None, None));
+
+        let mut harvest = stage(2);
+        assert_eq!(harvest.crack_face(FaceCracked { loose: 0.7, ..face(1, 500.0) }), None, "not cracked yet");
+        let id = harvest.crack_face(FaceCracked { loose: 0.95, burst: 1, ..face(2, 500.0) }).unwrap();
+        let water = harvest.sites()[id.0 as usize].water;
+        assert!(close(water, SITE_WATER * 0.95 / 0.75 * 0.95), "{water}");
+        wait(&mut harvest, 10.0, 1.0);
+        let made = harvest.water() - ARRIVAL_RESERVE;
+        assert!((made - water).abs() < 1e-9, "the drones bring in all of it: {made}");
+    }
+
+    #[test]
+    fn refinery_and_drones_upgrade_separately() {
+        let line = |refinery_rate: f64, drones: u32| {
+            let config = HarvestConfig { refinery_rate, drones, ..HarvestConfig::for_stage(2) };
+            let mut harvest = Harvest::new(config, DVec3::ZERO);
+            for rock in 1..=3 {
+                harvest.crack_face(face(rock, 650.0));
+            }
+            let limit = harvest.board().limit;
+            wait(&mut harvest, 3.0, 1.0);
+            (limit, (harvest.water() - ARRIVAL_RESERVE) / 3.0)
+        };
+        let (limit, stock) = line(REFINERY_RATE, 8);
+        assert_eq!(limit, Limit::Refinery);
+        assert!((stock - REFINERY_RATE).abs() < 0.03, "{stock}");
+
+        // Melters alone: 8 drones bring 1.31 kt/day from 650 m, short of 1.4.
+        let (limit, melters) = line(2.0 * REFINERY_RATE, 8);
+        assert_eq!(limit, Limit::Drones);
+        assert!((1.25..1.33).contains(&melters), "{melters}");
+
+        // Drones alone change nothing while the refinery is the limit.
+        let (limit, drones) = line(REFINERY_RATE, 12);
+        assert_eq!(limit, Limit::Refinery);
+        assert!((drones - stock).abs() < 0.01, "{drones} vs {stock}");
+
+        let (limit, both) = line(2.0 * REFINERY_RATE, 12);
+        assert_eq!(limit, Limit::Refinery);
+        assert!((both - 2.0 * REFINERY_RATE).abs() < 0.04, "{both}");
+    }
+
+    #[test]
+    fn sites_move_with_their_rocks() {
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, 650.0));
+        harvest.crack_face(FaceCracked { position: DVec3::new(0.0, 0.0, -900.0), ..face(2, 0.0) });
+        harvest.advance(3.0, |t| 1.0 + 0.3 * t);
+        assert!((harvest.spread() - 1.9).abs() < 1e-12);
+
+        // Re-laid about the intake: the same trips, from new positions.
+        let unmoved = harvest.clone();
+        harvest.relay(DVec3::ZERO, 1.9);
+        assert!((harvest.sites()[0].position.x - 650.0 * 1.9).abs() < 1e-9);
+        assert_eq!(harvest.laid_spread(), 1.9);
+        let relaid = harvest.clone();
+        harvest.relay(DVec3::ZERO, 1.9);
+        assert_eq!(harvest.sites(), relaid.sites(), "relaying to the same spread again does nothing");
+        let trips: Vec<&Drone> = harvest.drones().iter().filter(|d| d.site == Some(SiteId(0))).collect();
+        assert!(!trips.is_empty());
+        assert!(trips.iter().all(|d| (d.target - harvest.sites()[0].position).length() < 1e-9), "trips follow");
+
+        let (mut a, mut b) = (harvest.clone(), unmoved);
+        wait(&mut a, 5.0, 1.9);
+        wait(&mut b, 5.0, 1.9);
+        assert!((a.water() - b.water()).abs() < 1e-6, "relaid {} vs not {}", a.water(), b.water());
+
+        // About the swarm's centre, offsets scale from there.
+        let centre = DVec3::new(1450.0, 0.0, 0.0);
+        let mut c = stage(2);
+        c.crack_face(face(1, 650.0));
+        c.relay(centre, 2.0);
+        assert!((c.sites()[0].position - DVec3::new(1450.0 - 1600.0, 0.0, 0.0)).length() < 1e-9);
+
+        // One rock moved on its own.
+        harvest.move_rock(EntityId(2), DVec3::new(10.0, 0.0, 0.0));
+        assert_eq!(harvest.sites()[1].position.x, 10.0);
+        assert_eq!(harvest.sites()[0].position, relaid.sites()[0].position, "other rocks stay");
+    }
+
+    #[test]
+    fn draws_deposits_and_bad_input_cannot_break_the_tanks() {
+        let mut harvest = stage(2);
+        assert_eq!(harvest.draw(0.5), 0.5);
+        assert_eq!(harvest.draw(100.0), ARRIVAL_RESERVE - 0.5, "only what's there");
+        assert_eq!(harvest.water(), 0.0);
+        assert_eq!((harvest.draw(f64::NAN), harvest.draw(-1.0)), (0.0, 0.0));
+        harvest.deposit(0.06);
+        for bad in [f64::NAN, -1.0, f64::INFINITY] {
+            harvest.deposit(bad);
+        }
+        assert_eq!(harvest.water(), 0.06, "a hold of clean ice, and nothing else");
+
+        assert_eq!(harvest.crack_face(FaceCracked { position: DVec3::NAN, ..face(1, 0.0) }), None);
+        assert_eq!(harvest.crack_face(FaceCracked { loose: f64::NAN, ..face(1, 500.0) }), None);
+        harvest.crack_face(face(2, 500.0));
+        for seconds in [f64::NAN, -1.0, f64::INFINITY, 0.0] {
+            harvest.step(seconds);
+        }
+        for (days, spread) in [(f64::NAN, 1.0), (-1.0, 1.0), (f64::INFINITY, 1.0), (0.1, f64::NAN), (0.1, 0.0)] {
+            harvest.advance(days, |_| spread);
+        }
+        harvest.relay(DVec3::NAN, 2.0);
+        harvest.relay(DVec3::ZERO, -1.0);
+        harvest.move_rock(EntityId(2), DVec3::INFINITY);
+        harvest.set_intake(DVec3::NAN);
+        assert_eq!((harvest.spread(), harvest.laid_spread()), (1.0, 1.0));
+        assert_eq!(harvest.sites()[0].position, face(2, 500.0).position);
+        assert_eq!(harvest.project(f64::NAN, |_| f64::NAN).by_day.len(), 1);
+
+        wait(&mut harvest, 1.0, 1.0);
+        let board = harvest.board();
+        assert!([board.water, board.rate, board.backlog, board.backlog_days].into_iter().all(f64::is_finite));
+        assert!(board.water > 0.06, "the line still works");
+    }
+
+    #[test]
+    fn the_recall_brings_every_bag_home() {
+        let mut harvest = stage(2);
+        harvest.crack_face(face(1, 600.0));
+        wait(&mut harvest, 1.0, 1.0);
+        let in_hand = harvest.in_hand();
+        assert!(in_hand > 0.0);
+        assert!((harvest.board().backlog - harvest.sites()[0].remaining - in_hand).abs() < 1e-12);
+
+        let before = harvest.water();
+        harvest.recall();
+        assert!((harvest.water() - before - in_hand).abs() < 1e-12);
+        let site = &harvest.sites()[0];
+        assert!((site.water - site.remaining - site.delivered).abs() < 1e-12, "every claimed bag is counted");
+        assert!(harvest.drones().iter().all(|d| *d == Drone::IDLE));
+
+        let recalled = harvest.water();
+        wait(&mut harvest, 5.0, 1.0);
+        assert_eq!(harvest.water(), recalled, "the faces are left behind");
+        assert_eq!(harvest.board().limit, Limit::Off);
+        assert_eq!(harvest.crack_face(face(2, 300.0)), None);
+    }
+
+    /// The design note's worked example. Nine faces cracked 650 m out keep
+    /// the stock refinery fed until the swarm has spread them out of reach,
+    /// and the 31.5 kt in them lasts 45 days at 0.7 kt/day. Then the target
+    /// keeps rising with nothing coming in, so the surplus peaks.
+    #[test]
+    fn nine_faces_650_m_out_peak_stage_2_near_day_45() {
+        let mut harvest = stage(2);
+        for rock in 0..9 {
+            let angle = f64::from(rock) * 40f64.to_radians();
+            let position = 650.0 * DVec3::new(angle.cos(), 0.0, angle.sin());
+            harvest.crack_face(FaceCracked { position, ..face(rock, 0.0) });
+        }
+        let projection = harvest.project(60.0, spread);
+        let surplus = surplus_by_day(&mut harvest, |_| {});
+
+        let (day, best) = peak(&surplus);
+        assert!((40..=50).contains(&day), "peak on day {day}");
+        assert!((6.5..8.5).contains(&best), "peak surplus {best} kt");
+        assert!(surplus[day + 1..].windows(2).all(|w| w[1] < w[0]), "and falls after it");
+        assert!(surplus[60] > 0.0 && surplus[60] < best - 3.0, "at the close: {}", surplus[60]);
+
+        // The wait screen's projection from day 0 shows the same curve.
+        let projected: Vec<f64> = projection.by_day.iter().map(|d| d.water - target(d.day)).collect();
+        assert_eq!(peak(&projected).0, day);
+        assert!((peak(&projected).1 - best).abs() < 0.01);
+        let dry = projection.dry.expect("the faces run dry");
+        assert!((day as f64 - 1.0..day as f64 + 0.5).contains(&dry), "dry on day {dry}");
+        assert!(projection.faces.iter().all(|f| (f.delivered - SITE_WATER).abs() < 1e-9));
+    }
+
+    /// The contrast: a crew that always has a face waiting 1 km out, whatever
+    /// the spread, never sees a peak. Finite faces are what make one.
+    #[test]
+    fn with_a_face_always_waiting_the_surplus_grows_to_the_close() {
+        let mut harvest = stage(2);
+        let mut rock = 0;
+        let surplus = surplus_by_day(&mut harvest, |harvest| {
+            // Keep a day's work in hand, as a crew cracking between waits would.
+            if harvest.board().backlog < REFINERY_RATE {
+                rock += 1;
+                harvest.crack_face(face(rock, 1000.0));
+            }
+        });
+        assert!(surplus[50..].windows(2).all(|w| w[1] > w[0]), "still growing at the close");
+        assert!(surplus[60] > surplus[45] + 1.0, "day 45 {}, close {}", surplus[45], surplus[60]);
+        assert!((11..=14).contains(&rock), "about one face every five days: {rock}");
+    }
+}

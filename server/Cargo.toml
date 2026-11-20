@@ -4,6 +4,24 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# First drafts of systems not yet wired into the world (see server/src/game/mod.rs).
+drafts = [
+  "draft-burn-window",
+  "draft-rocks",
+  "draft-cutter",
+  "draft-harvesters",
+  "draft-maintenance",
+  "draft-campaign",
+]
+# The burn window runs the campaign's stage plan and counts its `Lines`.
+draft-burn-window = ["draft-campaign"]
+draft-rocks = []
+draft-cutter = []
+draft-harvesters = []
+draft-maintenance = []
+draft-campaign = []
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8.9", features = ["ws"] }

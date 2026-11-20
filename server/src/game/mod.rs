@@ -9,6 +9,24 @@
 mod field;
 mod world;
 
+// First drafts of the systems still to come, one module each, written but not
+// yet wired into the world. Each builds only with its own feature, so a draft
+// in progress never breaks the default build: `cargo test -p server --features
+// draft-cutter`, or `--features drafts` for all of them. Design notes are in
+// docs/design/systems/.
+#[cfg(feature = "draft-burn-window")]
+mod burn_window;
+#[cfg(feature = "draft-campaign")]
+mod campaign;
+#[cfg(feature = "draft-cutter")]
+mod cutter;
+#[cfg(feature = "draft-harvesters")]
+mod harvesters;
+#[cfg(feature = "draft-maintenance")]
+mod maintenance;
+#[cfg(feature = "draft-rocks")]
+mod rocks;
+
 use std::collections::HashMap;
 use std::time::Duration;
 

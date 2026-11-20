@@ -73,7 +73,7 @@ The notes also confirm several things to keep: the 60 t hold, the 16 m tug, the 
 
 ## Setting: our solar system (decided 2026-11-19)
 
-The Meridian is an interplanetary colony transport, Scenario A in the mothership note. It sails from Earth, makes a series of belt stops, and ends at **Titan** (decided 2026-11-19: see "Destination" in [the core-loop design](../design/core-loop.md)). It carries about 900 people. The mothership note assumed a 2–4 year trip, but the planned stops make it about 7–8 years, which is accepted (decided 2026-11-19). Here is what the decision settles, drawn from the notes.
+The Meridian is an interplanetary colony transport, Scenario A in the mothership note. It sails from Earth, makes a series of belt stops, and ends at **Titan** (decided 2026-11-19: see "Destination" in [the core-loop design](../design/core-loop.md)). It carries about 900 people. The mothership note assumed a 2–4 year trip, but the planned stops make it about 6.6 years with fixed arrival dates, which is accepted (decided 2026-11-19). Here is what the decision settles, drawn from the notes.
 
 **The belts move outward, and their composition changes with them.** Real asteroids sort by distance from the Sun, so each later level can be a real region with its own resource mix rather than a reskin:
 

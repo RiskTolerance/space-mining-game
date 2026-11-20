@@ -12,16 +12,17 @@ The research synthesis is [docs/research/README.md](../research/README.md). **De
 
 - **Setting:** our solar system. The EEV Meridian is a colony transport going from Earth, through a series of belt stops, to **Titan**. There is no FTL, so the user's "jump" is a **departure burn** onto the transfer to the next stop.
 - **Crew:** up to four players in **two tugs**. Each tug has **two forward seats: pilot and cutter**. The pilot flies most of the time. The second player mans the cutter or does maintenance. The pilot can switch to the cutter seat, and a solo tug works with automation covering the empty seat.
-- **Voyage:** about 7–8 years to Titan, with all five belt stops.
+- **Voyage:** about 6.6 years to Titan, with all five belt stops. Arrival dates are fixed (§8).
+- **Time:** no compressed clock. Everything you see runs in real time; days pass only when the docked crew chooses to wait, with a projection of what the drones will bring in (§1).
 - **View: first-person only.** There will be no third-person or chase camera. Every player sees the game from their seat in the cockpit (§3). Today's build still has the chase camera until the cockpit replaces it (§9, step 3).
 - **Cockpit:** a clickable control surface. Aim at switches and screens and click them, with a focus mode for detailed work (§3).
 - **Look:** aerospace that wears in, stylised sci-fi screens, a safety orange accent, and an international agency as the builder. See [visual-identity.md](visual-identity.md).
-- **Leaving:** a whole-crew vote, once every minimum is met. The window closing overrides any holdout (§1).
+- **Leaving:** a whole-crew vote at the docked board, once every line's floor is met. The window closing overrides any holdout (§1).
 - **Rock motion:** freed blocks drift and tumble, pushed by the laser. Parent rocks keep their spin but don't drift, because each has a separate mass for motion, close to its real mass (§4).
 - **Propellant:** tracked from the start, and generous. Tugs burn hydrogen and oxygen made from mined water, refuelled at the bay (§3).
 - **Water:** tugs crack ice faces open, and the Meridian's harvesters process them into the kilotonnes of water a departure needs. Tugs cut and catch metal and ore by the tonne (§2).
 - **Mining:** the laser **pushes** on what it hits, and each material has an **optimal distance**. Star Citizen's mining is the named inspiration.
-- **Two pillars:** **the tug** (maintaining, mining, piloting) set against **a time gate**. Each stage has a deadline to leave and a minimum resource requirement for the departure. Anything beyond the minimum buys upgrades, and later stages are close to impossible without them.
+- **Two pillars:** **the tug** (maintaining, mining, piloting) set against **a time gate**. Each stage has a deadline to leave, and every line on the departure board has a floor (needed to make the trip) and a target (to arrive on time and intact). Anything beyond the targets buys upgrades, and later stages are close to impossible without them.
 
 ## Destination: Titan (decided)
 
@@ -43,14 +44,14 @@ CAMPAIGN   stage 1 ──burn──▶ stage 2 ──burn──▶ … ──bur
               │                 ▲
               │   upgrades, ────┘  briefing names the next stage's problem
               ▼
-STAGE      window opens ─▶ tugs work the swarm ─▶ departure board ─▶ Leave / window closes
-(25–40 min)                 │
-                            ├─ crack ice faces for the harvesters ─▶ water line (kilotonnes)
-                            └─ cut and catch blocks ─▶ hold ─▶ bay ─▶ metal / ore lines (tonnes)
-                               (faults from all of it ─▶ engineer's minigames)
+STAGE      arrive ─▶ sorties (real time) ─▶ all docked ─▶ board: WAIT n days / LEAVE ─▶ … ─▶ burn
+                      │                                    │
+                      ├─ crack ice faces ──────────────────┴─▶ drones work them during waits ─▶ water line (kt)
+                      └─ cut and catch blocks ─▶ hold ─▶ bay ─▶ metal / ore lines (tonnes)
+                         (faults from all of it ─▶ engineer's minigames)
 
 SORTIE     scan in transit ─▶ approach at material standoff ─▶ cut ─▶ catch ─▶ haul ─▶ unload
-(~1.5 min per block, 2–3 blocks per hold)
+(~0.5–2 min per block by material, 2–3 blocks per hold)
 ```
 
 ## 1. The time gate: the burn window
@@ -62,40 +63,66 @@ SORTIE     scan in transit ─▶ approach at material standoff ─▶ cut ─�
 
 Real missions have hit the same limit. Cassini's fallback window would have meant 8.8 years in flight, and Psyche's missed launch moved its arrival from 2026 to 2029.
 
-**What players see:** a **departure board**:
+**Time (decided 2026-11-19): no compressed clock.** An earlier draft ran an expedition clock at 2–3 in-world days per real minute. That can't work in first person, where crewmates move at normal speed beside you. So:
+
+- **Everything you see runs in real time.** A 40-minute sortie is 40 minutes, and the harvester drones fly at their real 0.25 m/s.
+- **Days pass only when the crew waits.** While every crewed tug is docked, the crew can choose to wait a block of days. The view cuts to a time-lapse and the days pass at once. Waiting is how the water line fills: the drones work the faces the tugs cracked, and the refinery fills the tanks.
+- **The legs between stops** stay months long, shown as a time-lapse between stages.
+
+**The wait screen** sits on the departure board while docked. It runs the harvesters forward for any number of days and shows, before anyone commits:
+
+- the water the drones will bring in, face by face, and when the cracked faces run dry;
+- the water target on that day, and the surplus after the wait;
+- how much wider the swarm will be;
+- the days left in the window.
+
+It offers presets ("until LEAVE lights", "until the faces are worked out") or a number of days. A wait can't run past the window's close.
 
 ```
-WINDOW TO THE THEMIS SWARM CLOSES IN 31 d  (14 min)
-Water to leave today   21.4 kt  (+0.11 kt/day)
-Water in tanks         17.2 kt  ▲
-Nickel-iron   640 / 900 t     PGM ore   150 / 240 t
-[ LEAVE ] (lights when every line is met)
+WINDOW TO THE THEMIS SWARM CLOSES IN 31 d
+                floor      target     held
+Water           17.9 kt    21.4 kt    17.2 kt   target +0.11 kt per day waited
+Nickel-iron     600 t      900 t      640 t
+PGM ore         160 t      240 t      150 t
+Faces: 3 cracked · 9.1 kt · 13 d of drone work
+[ WAIT 13 d → water 26.3 kt against 22.9 kt ]     [ LEAVE ] (lights when every floor is met)
 ```
 
-- The **expedition clock** runs about 2–3 in-world days per real minute; flight stays real-time.
-- The requirement follows one formula on every leg: **R(x) ≈ R₀(1 + 0.93x + 2.3x²)**, where x = days late ÷ the leg's flight time.
-- The swarm drifts apart at about 1 mm/s, thinning about 6× over 30 days. That is a stated bend: a real break-up separated at 0.33 m/s.
-- The current Recall phase becomes the T-minus to the burn.
+The numbers are illustrative.
 
-**The push-your-luck decision.** Staying longer always adds metal and ore. Water surplus grows only while the harvest rate beats the rising requirement, and the thinning swarm slows the harvest. For a good crew the best moment to leave falls around 70–85% of the window.
+**A floor and a target on every line (decided 2026-11-19).**
 
-**Leaving is a whole-crew vote (decided).**
+- **The floor** is what the trip can't be made without. LEAVE lights once every floor is met.
+- **The target** gets the Meridian there on time and intact. Water's target is the on-time requirement. The metal and ore targets are the old minimums.
+- **Leaving between floor and target has a price** (§7). Short of water, the Meridian takes the long way round or borrows from its shield. Short of a metal or ore target, the system it feeds runs degraded until a later stop makes up the gap.
+- **Missing a floor when the window closes ends the expedition.** The mission projection (§7) warns early, and the crew can abort.
 
-- The **Leave** button lights once every line on the board is met. Any crew member can then vote to leave.
-- The burn needs every connected player's vote, and a vote can be withdrawn at any time. A solo player decides alone.
-- Holding out for more surplus is legitimate. A holdout can only delay, though: when the window closes, the Meridian leaves regardless, and a missed minimum triggers the failure options (§7).
-- Once the vote is unanimous, the T-minus starts. Tugs have to dock before the burn, and any still out are reeled in, as the current recall timer does.
+**The water target** follows one formula on every leg: **R(x) ≈ R₀(1 + 0.93x + 2.3x²)**, where x = days late ÷ the leg's flight time. Days late are the days the crew has waited.
+
+**The swarm thins only while the crew waits.** Rocks really do drift apart while nobody is watching, so the next sortie finds the field wider and the drones' trips longer. Each swarm drifts at its own speed, set so that it is about 2.7× wider at its window's close (decided 2026-11-19). A wait then costs about the same share of reach at every stage, and the briefing gives each swarm an age. The Meridian drifts with the debris around it, so every distance, including to the Meridian, grows evenly.
+
+**The push-your-luck decision (decided 2026-11-19): finite faces.** Waiting pays while the drones have cracked faces to work. Once those are worked out, the harvest stops and the rising target eats the surplus. So the surplus peaks when the backlog runs dry, and the wait screen shows where. Cracking more faces moves the peak later. But each ice rock gives only so many faces, and thinning carries the rest farther out after every wait. In a stage 2 model, nine faces cracked 650 m out peak at day 45 (75% of the window) at +7.3 kt.
+
+Metal and ore don't compete with the clock. The field's finite workable tonnage limits them, along with heat, propellant and the crew's patience.
+
+**Waiting and leaving are whole-crew votes (decided).**
+
+- Both happen at the departure board while every crewed tug is docked. Each needs every connected player's vote, and a vote can be withdrawn until it's unanimous. A solo player decides alone.
+- Holding out for more surplus is legitimate. A holdout can only delay, though: when the window closes, the Meridian leaves regardless.
+- The Meridian burns with everyone aboard, so the old recall and T-minus go away. Uncrewed tugs out in the field are reeled in before a wait or the burn.
 - The board shows who has voted, so the push-your-luck call is something the crew talks through.
 
-| Stage        | Next leg                                    | Water to leave, day 0 → close | Window | Real time |
-| ------------ | ------------------------------------------- | ----------------------------- | ------ | --------- |
-| 1 Inner belt | 2.3→2.7 AU                                  | 19 → 27 kt                    | 45 d   | 25 min    |
-| 2 Mid belt   | 2.7→3.1 AU                                  | 20 → 31 kt                    | 60 d   | 30 min    |
-| 3 Outer belt | 3.1→4.0 AU                                  | 26 → 40 kt                    | 90 d   | 35 min    |
-| 4 Hildas     | 4.0→5.2 AU                                  | 29 → 44 kt                    | 110 d  | 40 min    |
-| 5 Trojans    | 5.2 AU→Saturn (3 yr), then capture at Titan | 40 → 46 kt                    | 120 d  | 40 min    |
+**Stage 1** (decided 2026-11-19) has no drones and no faces to crack. Its water was carried from cislunar space, so the water row shows as already met and the crew doesn't wait there. Waiting arrives with the drones at stage 2.
 
-Stage 5 figures are calculated in the time-gate note, §"Stage 5". A 3-year leg to Saturn, then capture at Titan, needs about 11.5 km/s with ideal instant burns (30 kt). The Meridian's low-thrust drive can't take advantage of the close pass by Saturn, so capture costs more: about 15 km/s (**40 kt**) with a few Titan flybys to help, or 18.6 km/s (51 kt) without. **The game uses 40 kt** and treats the arrival as one number; it doesn't model the capture. The leg is long, so lateness costs only about +15% at 120 days (R(x) still fits). Stage 5 is hard because of the size of the minimum, not its rise. One real option: **spend the shield on arrival.** Titan's atmosphere replaces the water jacket, so the capture burn can use about 22 kt of jacket water. That cuts the minimum at the Trojans to about 15 kt, at the cost of that water in the colony's starting kit.
+| Stage        | Next leg                                    | Water target, day 0 → close | Window |
+| ------------ | ------------------------------------------- | --------------------------- | ------ |
+| 1 Inner belt | 2.3→2.7 AU                                  | 19 → 27 kt                  | 45 d   |
+| 2 Mid belt   | 2.7→3.1 AU                                  | 20 → 31 kt                  | 60 d   |
+| 3 Outer belt | 3.1→4.0 AU                                  | 26 → 40 kt                  | 90 d   |
+| 4 Hildas     | 4.0→5.2 AU                                  | 29 → 44 kt                  | 110 d  |
+| 5 Trojans    | 5.2 AU→Saturn (3 yr), then capture at Titan | 40 → 46 kt                  | 120 d  |
+
+Stage 5 figures are calculated in the time-gate note, §"Stage 5". A 3-year leg to Saturn, then capture at Titan, needs about 11.5 km/s with ideal instant burns (30 kt). The Meridian's low-thrust drive can't take advantage of the close pass by Saturn, so capture costs more: about 15 km/s (**40 kt**) with a few Titan flybys to help, or 18.6 km/s (51 kt) without. **The game uses 40 kt** and treats the arrival as one number; it doesn't model the capture. The leg is long, so lateness costs only about +15% at 120 days (R(x) still fits). Stage 5 is hard because of the size of the target, not its rise. One real option: **spend the shield on arrival.** Titan's atmosphere replaces the water jacket, so the capture burn can use about 22 kt of jacket water. That cuts the water target at the Trojans to about 15 kt, at the cost of that water in the colony's starting kit.
 
 ## 2. Two lines of work
 
@@ -103,16 +130,20 @@ Stage 5 figures are calculated in the time-gate note, §"Stage 5". A 3-year leg 
 
 **The answer (decided): tugs prepare and the Meridian processes.** Bulk water comes from the Meridian's harvesters, drones that scoop and bag broken ice at the rate the refinery allows. They can only work ice that a tug has already **cracked open**. Ice cracks under a temperature difference of only 4–6 K, so a cutter can shatter a whole face cheaply. That gives the crew two lines of work that pull against each other:
 
-| Line                                   | Tug's job                                                                                                                             | Scale                                     | Limited by                                                                       |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------- |
-| **Water** (departure minimum)          | Prospect an ice rock, then **crack a face** (the Crazing mode, §4). It becomes a harvest site worth a few kilotonnes (a tuning value) | Kilotonnes, real                          | Refinery throughput (about 0.7 kt/day at the start); a backlog of prepared faces |
-| **Clean cuts** (minimums and upgrades) | Cut and catch blocks of nickel-iron, PGM ore and clean ice; haul them to the bay                                                      | Tonnes; today's 1,200 / 900 / 240 t lines | Tug time, heat, the cutter's skill                                               |
+| Line                                       | Tug's job                                                                                                                             | Scale                                     | Limited by                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------- |
+| **Water** (departure floor and target)     | Prospect an ice rock, then **crack a face** (the Crazing mode, §4). It becomes a harvest site worth a few kilotonnes (a tuning value) | Kilotonnes, real                          | Refinery throughput (about 0.7 kt/day at the start); a backlog of prepared faces |
+| **Clean cuts** (floors, targets, upgrades) | Cut and catch blocks of nickel-iron, PGM ore and clean ice; haul them to the bay                                                      | Tonnes; today's 1,200 / 900 / 240 t lines | Tug time, heat, the cutter's skill                                               |
 
-- **The water line is about keeping the refinery fed.** If the refinery runs out of cracked faces, the line stalls while the requirement keeps rising.
-- **The clean-cut lines** cover the metal and ore minimums. Everything past them is upgrade material.
-- **Every stage poses the same question:** is the refinery fed enough to go back to cutting metal?
+- **The water line is about keeping the refinery fed.** If the drones run out of cracked faces during a wait, the line stalls while the target keeps rising. That is where the surplus peaks (§1).
+- **The clean-cut lines** cover the metal and ore floors and targets. Everything past the targets is upgrade material.
+- **Every stage poses the same question:** have we cracked enough faces, close enough, to wait on, and is it time to go back to cutting metal?
 
-**Stage 1 is the tutorial.** The first leg's water was carried from cislunar space, so stage 1 has only clean-cut lines. Cracking faces starts at stage 2. The current Level 1 content (mid belt) becomes stage 2.
+**Faces are finite (decided 2026-11-19).** An ice rock gives one face per patch about 35 m across: one or two on a small rock, up to six or eight on a big one. A cracked face can't yield clean blocks, but the rock's other sides still can. A face's ice follows how thoroughly the cutter crazed it (§4).
+
+**Clean ice the tugs haul** counts toward the water line (decided 2026-11-19). A hold of it is about 0.06 kt, so it's a top-up, not a strategy.
+
+**Stage 1 is the tutorial.** The first leg's water was carried from cislunar space, so stage 1's water row shows as already met and there is no waiting (decided 2026-11-19). Cracking faces starts at stage 2. The current Level 1 content (mid belt) becomes stage 2.
 
 ## 3. The tug: two seats, three jobs
 
@@ -127,7 +158,7 @@ Stage 5 figures are calculated in the time-gate note, §"Stage 5". A 3-year leg 
 
 | Seat                             | Continuous work                                                                                                                          | Spikes                                                                           |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| **Pilot**                        | Navigation, approaches inside speed limits, holding standoff and angle while cutting, keeping out of the plume, catching blocks, docking | Debris dodging, a stuck jet, recalls                                             |
+| **Pilot**                        | Navigation, approaches inside speed limits, holding standoff and angle while cutting, keeping out of the plume, catching blocks, docking | Debris dodging, a stuck jet, docking                                             |
 | **Cutter**, usually the engineer | Scanning in transit, planning cuts, running the beam, managing heat and power                                                            | The maintenance minigames (Clean Optics, Breaker Board, Pressure Hunt and so on) |
 
 **Each seat changes the other's job:**
@@ -137,7 +168,7 @@ Stage 5 figures are calculated in the time-gate note, §"Stage 5". A 3-year leg 
 - **Push.** Every cut shoves the freed block away from the tug, and an off-centre cut also sets it spinning. That chase belongs to the pilot.
 - **Heat and power.** The engineer's heat and power budget limits how long the pilot can stay at the rock and when they can boost.
 
-**Solo.** The autopilot holds standoff with a wider tolerance, and an auto-cutter runs mid-band at about 60% speed. Players switch seats at natural pauses: plan, cut, catch. Nothing ever needs two pairs of hands at once.
+**Solo.** The autopilot holds standoff with a wider tolerance. An auto-cutter runs mid-band at about 60% speed, and an auto-crazer cracks ice faces at about the same pace (decided 2026-11-19). Players switch seats at natural pauses: plan, cut, catch. Nothing ever needs two pairs of hands at once.
 
 ### Propellant (decided: tracked from the start, and generous)
 
@@ -151,10 +182,10 @@ The tug burns hydrogen and oxygen made by splitting mined water aboard the Merid
   - Boost burns faster per second but not per unit of Δv. Its cost is the higher speed it lets you reach.
   - Assists that brake for you, such as velocity hold, spend propellant visibly too.
 - **Generous tanks.** The tug carries 18 t: about 2,250 m/s of Δv empty and 830 m/s with a full hold, at hydrogen-oxygen's real exhaust speed. Under the flight computer's speed limit a haul costs about 1 t each way, so a tank lasts many hauls. Running dry takes sustained boosting or long flying with the assist off.
-- **Refuelled at the bay, from the water line.** Tug propellant comes out of the same water as the departure minimum: about 2 t per haul, well under 1% of a stage's water across both tugs. It's small, but it's true, and it shows on the departure board.
+- **Refuelled at the bay, from the water line.** Tug propellant comes out of the same water as the departure's water line: about 2 t per haul, well under 1% of a stage's water across both tugs. It's small, but it's true, and it shows on the departure board.
 - **Running dry means a tow.** A small cold-gas reserve keeps attitude control and a slow crawl home. The other tug or the Meridian's arm can tow the rest of the way.
 - **HUD:** propellant in tonnes, Δv remaining at the current mass, and a "bingo" mark (just enough to get home). All are true numbers.
-- **Upgrades:** tankage, engine efficiency, and the existing thrust upgrade.
+- **Upgrades:** tug tankage and engine (decided 2026-11-19).
 
 ### Cockpit (decided: a clickable control surface)
 
@@ -209,49 +240,76 @@ All names, UI and numbers are our own.
 **Two physics fixes the game needs** (rock motion decided: freed blocks drift and tumble; parent rocks keep their spin but don't drift):
 
 - **Rock mass for motion.** At today's workable tonnage, the laser's push is exaggerated 300–2,000×: it would shove a 10 t game rock 35 cm/s per minute. Give each rock a separate **dynamic mass** close to its real mass, so parent rocks don't visibly move. Keep workable tonnage as the yield. The push then lands where it's real, on freed 1–60 t blocks, which is what makes Despin and Catch work.
-- **Fast spinners are cut like a lathe.** Holding position 60 m out from a rock that spins every 90 s takes about 0.29 m/s², more than a tug's thrusters can give. The cutter works one pass per rotation instead, and spin-matching applies only to slow rocks.
+- **Fast spinners are cut like a lathe.** Holding position 60 m out from a rock that spins every 90 s takes about 0.29 m/s². While the beam fires, the tug can hold station only on its fine-pointing thrust, about 0.15 m/s², because harder jet firing shakes the beam off the spot (decided 2026-11-19). On faster rocks the cutter works one pass per rotation instead; spin-matching applies only to slow rocks. About one rock in six is a lathe rock. Flying is unaffected.
 
-**Pacing:** about 1.5 minutes per block: 5–10 s planning, 40–70 s cutting, 10–20 s catching. Two or three 20–30 t blocks fill a hold.
+**Pacing:** cut times follow the physics (decided 2026-11-19): ice and ore come off in seconds, nickel-iron in about a minute and a half. Absorptance matters as much: dark ore takes 0.9 of the beam, metal 0.35. A stock cut takes about 17 s for 25 t of ice, 22 s for 20 t of veined PGM ore and 87 s for 25 t of nickel-iron, plus 5–10 s planning and 10–20 s catching. Caught blocks go straight into the hold (decided), and two or three 20–30 t blocks fill it.
+
+**Grade counts (decided 2026-11-19).** The board counts contained tonnes, mass × grade, so a rich veined block is worth its slower cut. Targets are restated so a typical grade gives the old numbers.
+
+**Crack quality counts too (decided).** A face counts as cracked at 75% loose. Its yield follows the loose share when the cutter calls it done, up to about a third more at 100%, for more beam time and heat.
 
 ## 5. Maintenance in the loop
 
 Cutting produces the engineer's work, so faults follow the crew's choices:
 
-| Cause                                                       | Physical basis                                                                                          | Minigame      |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------- |
-| Cutting close                                               | Fouling ∝ 1/distance²                                                                                   | Clean Optics  |
-| Long duty                                                   | About 1.2 W of waste heat per W of beam. A 2 t water heat sink lasts 46 min at 150 kW and 7 min at 1 MW | Heat Budget   |
-| Pushing power on a hot loop or dirty optics                 | Current spikes                                                                                          | Breaker Board |
-| Spatter, steam bursts, and flying through teammates' debris | Fragments at tens of m/s                                                                                | Pressure Hunt |
-| Fine station-keeping                                        | Overheated small thrusters, as on Starliner                                                             | Stuck Jet     |
+| Cause                                                       | Physical basis                                                                                                                                                                  | Minigame      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Cutting close                                               | Fouling ∝ 1/distance²                                                                                                                                                           | Clean Optics  |
+| Long duty                                                   | About 1.2 W of waste heat per W of beam. On the cut-rate bend, heat is metal's problem: a stock sink holds under two nickel-iron blocks, and ice and ore never fill it at stock | Heat Budget   |
+| Pushing power on a hot loop or dirty optics                 | Current spikes                                                                                                                                                                  | Breaker Board |
+| Spatter, steam bursts, and flying through teammates' debris | Fragments at tens of m/s                                                                                                                                                        | Pressure Hunt |
+| Fine station-keeping                                        | Overheated small thrusters, as on Starliner                                                                                                                                     | Stuck Jet     |
 
-**Fault rates.** With a dedicated engineer, the fault director can run more often and minigames can go deeper than in the maintenance note's solo-pilot pacing. A solo tug falls back to that pacing.
+**Fault rates.** With a dedicated engineer, the fault director can run more often and minigames can go deeper than in the maintenance note's solo-pilot pacing. A solo tug falls back to that pacing, and the computer points to the likely culprit when a fault stays open about a minute.
+
+**Decided 2026-11-19:**
+
+- **Anyone aboard** can work any panel.
+- **Telemetry:** each tug sees its own pages; seeing the other tug's takes a deliberate patch-in. Most talk happens over voice chat outside the game, or an in-game text chat (to be designed).
+- **Bay repairs** take a short turnaround alongside (about 30–60 s) for restocking and minor fixes. A burnt-out part spends nickel-iron or a finite spare. Anything heavier is done during a wait.
+- **Stage 1 scripts its faults** (dirty optics, then a tripped breaker, then a slow leak). Random faults start at stage 2.
+- **Gauges tell the truth** for now. Sensors that lie come later, as a hazard tier (radiation-hit electronics at the Trojans).
+- **Tug power:** a compact reactor feeds the bus. Power isn't a budget; heat is.
 
 ## 6. Progression
 
-**The departure minimum** has four lines:
+**The departure board** has up to five lines, each with a floor and a target (§1):
 
 - **water** for the next leg (rising daily);
 - **nickel-iron** for repairs (radiators, bumpers, hull);
 - **PGM ore** for refinery catalysts (about 12 kg of metal from 240 t of ore);
 - **from stage 3, carbon** (for metal refining), and **from stage 4, nitrogen** (air and the garden).
 
-**Surplus buys three things:**
+**Two tiers of progression (decided 2026-11-19): research costs time, the shop costs resources.**
 
-- **Water is time.** A faster next leg arrives earlier at a denser swarm with a longer window. Surplus water can also thicken the radiation shield.
+- **Research** is know-how: processes, techniques and control software. It costs no material, only days. It advances on every in-world day, the legs between stops and the crew's waits alike, one project at a time from a queue the crew sets. Arrival dates are fixed, so days spent waiting come out of the next leg, but a day waited at a stop is worth two days of research (decided 2026-11-19): at a stop the lab works on fresh samples and live trials with the whole crew to hand. Waiting is then sometimes worth it for research, and the wait screen shows what a wait would finish. The calendar gives about 1,025 days before the Trojans' shop, and waiting to every close adds at most 260 more, against 1,800 for all six projects, so research never all fits and order matters. The long way round adds days; hurrying takes them away. A finished project takes effect from the next stage, once the crew has installed it and trained on it during the leg.
+- **The shop** is hardware, bought with surplus metal, ore, water and finite spares between stages. Research gates it, the way the fabrication tiers always did.
+
+**Surplus still buys three things:**
+
+- **Water is time.** A faster next leg arrives earlier at a denser swarm with a longer window, at the cost of research days. Surplus water can also thicken the radiation shield.
 - **Metal and ore are parts.**
-- **New materials unlock fabrication tiers.**
+- **Carbon feeds the fabrication tiers' hardware**, once research has unlocked them.
 
 Things the belt can't supply, such as laser crystals, electronics and superconductors, come from a finite **spares** stock, so some upgrades also spend spares.
 
-| Tug upgrades                                                                                                            | Meridian upgrades                                                           |
-| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Cutter power, from 150 kW toward 1 MW. Needs heat upgrades to use                                                       | Refinery throughput: more water per day                                     |
-| 2 µm head for clean ice kerfs; 3 µm head for maximum push (fictional at MW scale); pulsed mode                          | Volatiles still: unlocks carbon and nitrogen                                |
-| Optics package: shutters, cover slides, self-cleaning                                                                   | Fabrication tiers: machining, then carbonyl parts, then glass and fibre     |
-| Heat sink and radiators: longer duty                                                                                    | Drive efficiency: less water per leg. Drive thrust: the window closes later |
-| Catch cone and net, a sealed volatile hold                                                                              | Tankage, shielding, spares and tug bay                                      |
-| Thrust, tankage and engine efficiency, sensors and floodlights, laser-spark assay range, cab shielding, solo automation |                                                                             |
+| Research (time)                | Unlocks or does                                                       |
+| ------------------------------ | --------------------------------------------------------------------- |
+| Machining (fabrication tier 1) | Cutter 400 kW, 2 µm head, heat sink, refinery, drones, tankage, still |
+| Carbonyl chemistry (tier 2)    | 1 MW cutter, sealed hold, cab shielding, refinery +10 MW              |
+| Glass and fibre (tier 3)       | 3 µm head                                                             |
+| Pulsed mode                    | Pulse-shaped laser driver: a wider charge window, harder pushes       |
+| Adaptive focus                 | Wavefront control: metal's focal band 4× wider                        |
+| Drive tuning                   | Water per leg ×0.83, windows ×0.9                                     |
+
+| Shop: tug                                                                         | Shop: Meridian                                                                        |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Cutter power, from 150 kW toward 1 MW. Needs heat upgrades to use                 | Refinery throughput: more water per day. Drone flight: more drones, bought separately |
+| 2 µm head for clean ice kerfs; 3 µm head for maximum push (fictional at MW scale) | Volatiles still: makes carbon and nitrogen spendable (not needed to meet the lines)   |
+| Optics package: shutters, cover slides, self-cleaning                             | Drive thrust: the window closes later                                                 |
+| Heat sink and radiators: longer duty                                              | Thicker jacket                                                                        |
+| Catch cone and net, a sealed volatile hold, floodlights and lidar, cab shielding  |                                                                                       |
+| Tug tankage and engine                                                            |                                                                                       |
 
 **Why later stages need upgrades:**
 
@@ -262,16 +320,28 @@ Things the belt can't supply, such as laser crystals, electronics and supercondu
 - **Longer legs need more water:** refinery and drive upgrades.
 - **Radiation:** cab shielding.
 
-Each briefing **names the next stage's problem**, so players spend with a goal. Aim for 14–18 upgrades, of which a crew can afford about two-thirds, and give each one an honest trade-off (more power, more heat).
+Each briefing **names the next stage's problem**, so players spend with a goal. Aim for a crew to afford about two-thirds of the shop and finish about two-thirds of the research before stage 5, and give each item an honest trade-off (more power, more heat). The shop has 17 items, inside the original 14–18 aim; a crew on the research curve affords 11 (65%) before stage 5, with nickel-iron the binding line. Research has 6 projects, 1,800 days in all. Queued in briefing order, a crew that never waits knows 4 by the Trojans' shop and one that waits most of each window knows 5. All 6 are done only by Titan.
 
 ## 7. Failure
 
-**Proposed:** missing the minimum never ends the run by itself. The crew chooses one of two penalties, and the summary shows the debt carried forward:
+**Decided 2026-11-19: a floor and a target on every line** (§1). A line's floor is a prerequisite for the trip, not something the crew can owe. What leaving below a target costs:
 
-- **The long way round:** a cheaper, slower transfer that arrives about 70 days late per 60 days of slip, at a thinner swarm.
-- **A shield loan:** water drawn from the radiation shield, repaid as extra minimum at the next stop.
+- **Water.** The crew picks one:
+  - **The long way round:** a cheaper, slower transfer that arrives late, at full physics. Every day late comes off the next window, and the swarm there starts as spread as it really would be.
+  - **A shield loan:** water drawn from the radiation jacket around the habitat (180 kt, floor 150 kt), refilled at the next stop. One loan takes at most 10 kt (decided 2026-11-19), so water's floor, R₀ less one loan, bites at every stop: 9.6 kt at the mid belt up to 30.5 kt at the Trojans.
+- **Metal and ore.** The Meridian flies the leg with the system that line feeds running degraded, until a stop makes up the gap:
+  - nickel-iron: damage left unrepaired, such as a radiator panel down;
+  - PGM ore: catalyst runs low, so the refinery is slower;
+  - carbon: slower refining and fabrication;
+  - nitrogen: air and garden on rations.
 
-**Two misses in a row**, or a debt the crew can't service, end the expedition.
+  At Titan, whatever is still short shows in the colony's starting kit.
+
+- **A floor missed at the window's close ends the expedition.** The Meridian diverts to a rescue rendezvous. Nothing else ends it; the old "two misses in a row" rule is gone.
+
+**Forgiveness comes from upgrades, not softened physics.** Refinery, drones, drive efficiency and the rest are how a crew digs out of a bad stop.
+
+**The mission projection.** A campaign screen projects the stops still ahead from the ledger, any lateness, open gaps and owned upgrades. A crew can see a run it can't recover, and **abort** early by unanimous vote.
 
 **Inside a stage:**
 
@@ -281,21 +351,21 @@ Each briefing **names the next stage's problem**, so players spend with a goal. 
 
 ## 8. Campaign shape
 
-| Stage              | Content                                                                                                       | Length |
-| ------------------ | ------------------------------------------------------------------------------------------------------------- | ------ |
-| 1 Inner belt       | Tutorial: clean cuts only                                                                                     | 25 min |
-| 2 Mid belt         | Today's Level 1; ice faces start                                                                              | 30 min |
-| 3 Outer belt       | Carbonaceous rubble, carbon                                                                                   | 35 min |
-| 4 Hildas           | Dark, volatile, nitrogen                                                                                      | 40 min |
-| 5 Jupiter Trojans  | Darkest and most volatile-rich; fills the tanks for the long fall to Saturn                                   | 40 min |
-| (6 Saturn's rings) | Optional. Bright ice everywhere, but it costs about 13 km/s extra and passes through Saturn's inner radiation | 40 min |
-| Arrival at Titan   | Epilogue: the ledger becomes the colony's starting kit                                                        | —      |
+| Stage              | Content                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| 1 Inner belt       | Tutorial: clean cuts only, scripted faults                                                                    |
+| 2 Mid belt         | Today's Level 1; ice faces, drones and waiting start                                                          |
+| 3 Outer belt       | Carbonaceous rubble, carbon                                                                                   |
+| 4 Hildas           | Dark, volatile, nitrogen                                                                                      |
+| 5 Jupiter Trojans  | Darkest and most volatile-rich; fills the tanks for the long fall to Saturn                                   |
+| (6 Saturn's rings) | Optional. Bright ice everywhere, but it costs about 13 km/s extra and passes through Saturn's inner radiation |
+| Arrival at Titan   | Epilogue: the ledger becomes the colony's starting kit                                                        |
 
-That makes about three hours per campaign, saved between stages.
+**Play length.** With no compressed clock, a stop lasts as long as its sorties take. The old targets of 25–40 minutes per stage now guide how much work each stage asks for, not a timer. The campaign is saved between stages.
 
-**Voyage length.** The legs are 300 + 180 + 180 + 300 + 365 days. Add about 415 days of stops and a 2–3-year leg from the Trojans to Saturn, and the voyage comes to about **7–8 years**. The mothership note assumed 2–4. That's still plausible: stored food for about 900 people over 7.5 years is about 4.5 kt, and a garden matters more over a voyage that long.
+**Voyage length (decided 2026-11-19): about 6.6 years.** The legs are 300 + 180 + 180 + 300 + 365 days, then 3 years from the Trojans to Saturn. Arrival dates are fixed, so days spent waiting at a stop shorten the next leg rather than delaying arrival. Only the long way round adds days. The mothership note assumed 2–4 years. 6.6 is still plausible: stored food for about 900 people over 6.6 years is about 4 kt, and a garden matters more over a voyage that long.
 
-**Decided: accept 7–8 years and keep all five stops**, including the inner-belt tutorial. What follows from that:
+What follows from that:
 
 - **Food.** The Meridian carries stored food plus a substantial garden. The mothership note found a full farm only pays off over about a decade, so stored food stays the backbone.
 - **Children.** Some are born on the way, which is a story thread.
@@ -317,10 +387,10 @@ In rough build order:
    - external camera feeds and the helmet HUD, moved forward from stage 4, since without a chase view they're needed from the start;
    - then stage 4: screens, the reticle raycast, focus mode, the UI action channel and `ClientMsg::Interact`.
 4. **Burn window:**
-   - expedition clock and R(x) on the server;
-   - departure board in `Ui`;
-   - `ClientMsg::VoteLeave`;
-   - the Recall phase becomes the T-minus to the burn.
+   - R(x), floors and targets, and the wait on the server;
+   - departure board and wait screen in `Ui`;
+   - `ClientMsg::VoteWait` and `ClientMsg::VoteLeave`;
+   - the Recall phase goes: the Meridian burns with everyone aboard.
 5. **Rocks:**
    - a dynamic mass alongside workable tonnage;
    - face maps (cracks, grains) generated from the seed on both sides, so they never cross the wire;
@@ -340,10 +410,11 @@ The game is grounded, but not a simulation. These are the bends this design depe
 | Fiction                                                                                      | Reality                                                                                                 | In the game                                                                                                                                                                                                                                                                                                               |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **The Meridian's drive.** A water-fed fusion torch, exhaust speed about 100 km/s, tens of GW | Nothing like it exists. The best real option is nuclear-electric at about 30–50 km/s and GW-class power | The expedition's premise: "the first ship that can hop between belts in months". Burns are shown as time-lapse                                                                                                                                                                                                            |
-| **Dense debris swarms** drifting at about 1 mm/s                                             | The belt averages about 10⁵ km between 10 m bodies. A real break-up drifted apart at 0.33 m/s           | Each stop is a young, partly bound swarm, and the briefing says it's thinning                                                                                                                                                                                                                                             |
-| **Expedition clock**                                                                         | Days pass while flight stays real-time                                                                  | 2–3 days per real minute, shown on the departure board                                                                                                                                                                                                                                                                    |
-| **Mining speed**                                                                             | A 1 MW cutter takes about 0.5–1 h per hold; a 150 kW one takes far longer                               | One mining time scale, 600× (decided 2026-11-19), for everything the beam does: cut, push, waste heat and fouling. A stock block comes off in about a minute. Never shown as a rate                                                                                                                                       |
-| **Heat sink and radiators**                                                                  | A 2 t water sink holds about 0.5 GJ; a stock block's real heat is about 5 GJ                            | Sized on the mining time scale: a stock tug cuts about four blocks, then cools for about 2½ min. A 1 MW head needs heat upgrades                                                                                                                                                                                          |
+| **Dense debris swarms** drifting at mm/s                                                     | The belt averages about 10⁵ km between 10 m bodies. A real break-up drifted apart at 0.33 m/s           | Each stop is a young, partly bound swarm. Each drifts at its own speed, so it's about 2.7× wider at its window's close; the briefing gives its age                                                                                                                                                                        |
+| **Cut rate**                                                                                 | A 1 MW cutter takes about 0.5–1 h per hold; a 150 kW one takes far longer                               | The cutter works about 600× faster than physics allows (the cut-rate bend, decided 2026-11-19), for everything the beam does: cut, push, waste heat and fouling. A stock block comes off in 17–87 s by material, in the physical ratios. Never shown as a rate                                                            |
+| **Parents ignore the push**                                                                  | On the cut-rate bend, the beam would push the smallest parent rocks a few cm/s per block                | Parent rocks never move under the beam; only freed blocks do                                                                                                                                                                                                                                                              |
+| **Heat sink and radiators**                                                                  | A 2 t water sink holds about 0.5 GJ; a stock nickel-iron block's real heat is about 9.6 GJ              | Sized on the cut-rate bend, and heat is metal's problem (decided 2026-11-19): a stock tug cuts under two nickel-iron blocks, then cools for about 2½ min; ice and ore never fill it at stock. A 1 MW head needs the heat upgrades for metal                                                                               |
+| **Tug reactor**                                                                              | Flown space reactors are kW-class; MW-class concepts weigh tens of tonnes with their radiators          | A compact reactor feeds a 27 t tug's 0.3–2 MW bus. Power is never a budget                                                                                                                                                                                                                                                |
 | **2–3 µm laser heads at MW scale**                                                           | The record for thulium fibre lasers is about 1.9 kW                                                     | Upgrade heads; the stock 1 µm head is real                                                                                                                                                                                                                                                                                |
 | **Tug handling**                                                                             | 0.34 g main drive; flips take 12–45 s; real approach speeds are cm/s to m/s                             | About 2× thrust; no automatic turns, for first-person comfort (user, 2026-11-19): jets on every face brake, reverse and strafe, the laser turret aims itself within 100° of the nose (so it can't fire through the hull), and the nose only follows the pilot's aim while thrusting forward; approach limits 30–100× real |
 | **Workable tonnage**                                                                         | A 14–64 m rock weighs 10³–10⁵ t                                                                         | Yield is "workable tonnage". A separate, near-real mass handles motion                                                                                                                                                                                                                                                    |
