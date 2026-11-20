@@ -1,8 +1,7 @@
 <script lang="ts">
   import { formatClock, formatTonnes, RESOURCE_INFO, RESOURCES } from "../game/resources";
-  import type { MissionPhase } from "../net/protocol/MissionPhase";
-  import type { MissionState } from "../net/protocol/MissionState";
   import Panel from "./Panel.svelte";
+  import type { MissionPhase, MissionState } from "./state.svelte";
 
   let { mission }: { mission: MissionState } = $props();
 
@@ -63,4 +62,11 @@
       </div>
     </div>
   {/each}
+
+  <div class="mt-3 flex justify-between border-t border-line pt-2 label text-faint">
+    <span>Tug propellant issued</span>
+    <span class="font-mono normal-case tabular-nums"
+      >{formatTonnes(mission.propellantIssued)} t</span
+    >
+  </div>
 </Panel>

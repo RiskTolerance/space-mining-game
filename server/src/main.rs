@@ -2,6 +2,7 @@ mod game;
 mod net;
 mod protocol;
 
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,10 +11,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use anyhow::Context;
 use axum::Router;
 use axum::routing::get;
+use axum::serve::ListenerExt;
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 use crate::game::{GameHandle, WorldConfig};
@@ -23,6 +26,10 @@ use crate::protocol::PlayerId;
 pub struct AppState {
     game: GameHandle,
     next_player_id: Arc<AtomicU32>,
+    /// One permit per open WebSocket, so a flood of sockets can't pile up.
+    sockets: Arc<Semaphore>,
+    /// Extra page origins allowed to open the WebSocket (`ALLOWED_ORIGINS`).
+    allowed_origins: Arc<[String]>,
 }
 
 impl AppState {
@@ -40,6 +47,10 @@ struct Config {
     seed: u64,
     /// `QUOTA_SCALE`, default 1. Multiplies the resources the mothership needs.
     quota_scale: f64,
+    /// `ALLOWED_ORIGINS`, comma-separated, default none. Origins (like
+    /// `https://play.example`) of pages hosted elsewhere that may connect.
+    /// The server's own host and loopback origins are always allowed.
+    allowed_origins: Vec<String>,
 }
 
 impl Config {
@@ -48,9 +59,7 @@ impl Config {
         let static_dir = std::env::var("STATIC_DIR").unwrap_or_else(|_| "client/dist".into());
         let seed = match std::env::var("FIELD_SEED") {
             Ok(seed) => seed.parse().with_context(|| format!("invalid FIELD_SEED {seed:?}"))?,
-            Err(_) => std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
+            Err(_) => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         };
         let quota_scale = match std::env::var("QUOTA_SCALE") {
             Ok(scale) => scale
@@ -60,7 +69,11 @@ impl Config {
                 .with_context(|| format!("invalid QUOTA_SCALE {scale:?}; want a number above 0"))?,
             Err(_) => 1.0,
         };
+        let allowed_origins = std::env::var("ALLOWED_ORIGINS")
+            .map(|list| list.split(',').map(str::trim).filter(|o| !o.is_empty()).map(str::to_owned).collect())
+            .unwrap_or_default();
         Ok(Self {
+            allowed_origins,
             addr: addr.parse().with_context(|| format!("invalid BIND_ADDR {addr:?}"))?,
             static_dir: static_dir.into(),
             seed,
@@ -72,14 +85,17 @@ impl Config {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| "server=debug,tower_http=info".into()),
-        )
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "server=debug,tower_http=info".into()))
         .init();
 
     let config = Config::from_env()?;
-    let game = game::spawn(WorldConfig { seed: config.seed, quota_scale: config.quota_scale });
-    let state = AppState { game, next_player_id: Arc::new(AtomicU32::new(1)) };
+    let (game, game_task) = game::spawn(WorldConfig { seed: config.seed, quota_scale: config.quota_scale });
+    let state = AppState {
+        game,
+        next_player_id: Arc::new(AtomicU32::new(1)),
+        sockets: Arc::new(Semaphore::new(net::MAX_SOCKETS)),
+        allowed_origins: config.allowed_origins.into(),
+    };
 
     let app = Router::new()
         .route("/ws", get(net::upgrade))
@@ -88,16 +104,23 @@ async fn main() -> anyhow::Result<()> {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let listener = TcpListener::bind(config.addr)
-        .await
-        .with_context(|| format!("binding {}", config.addr))?;
-    info!(
-        "listening on http://{} (serving client from {})",
-        listener.local_addr()?,
-        config.static_dir.display()
-    );
+    let listener = TcpListener::bind(config.addr).await.with_context(|| format!("binding {}", config.addr))?;
+    info!("listening on http://{} (serving client from {})", listener.local_addr()?, config.static_dir.display());
 
-    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+    // Snapshots are smaller than a TCP segment; without TCP_NODELAY one can
+    // wait on the client's delayed ACK of the last, adding jitter.
+    let listener = listener.tap_io(|tcp| {
+        if let Err(err) = tcp.set_nodelay(true) {
+            warn!(%err, "couldn't set TCP_NODELAY");
+        }
+    });
+    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    tokio::select! {
+        result = server.into_future() => result?,
+        // The loop never returns on its own, so this means it panicked. Exit
+        // rather than keep accepting players into a world that's gone.
+        result = game_task => anyhow::bail!("game loop stopped: {result:?}"),
+    }
     Ok(())
 }
 

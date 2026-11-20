@@ -13,14 +13,16 @@
   --color-space: #010207;
   --color-ink: #d6e7f0;
   --color-dim: #7d93a2;
-  --color-faint: #4b5d69;
+  --color-faint: #71848f;
   --color-line: rgb(150 205 230 / 0.22);
   --color-panel: rgb(5 10 16 / 0.62);
   --color-signal: #4fd1ff;
   --color-ok: #6fe3a6;
   --color-warn: #ffb347;
   --color-cut: #ffd2a0;
+  --color-laser: #ffb070;
   --color-dock: #5cffc8;
+  --color-prop: #e6dda4;
 
   --animate-blink: blink 1.1s steps(2, jump-none) infinite;
 

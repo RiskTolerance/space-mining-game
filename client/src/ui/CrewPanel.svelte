@@ -1,11 +1,8 @@
 <script lang="ts">
   import { crewLabel, holder, SEAT_NAMES, SEATS, tugName } from "../game/crew";
   import { formatTonnes, totalTonnes, tugColor } from "../game/resources";
-  import type { PlayerId } from "../net/protocol/PlayerId";
-  import type { PlayerState } from "../net/protocol/PlayerState";
-  import type { Rules } from "../net/protocol/Rules";
-  import type { ShipState } from "../net/protocol/ShipState";
   import Panel from "./Panel.svelte";
+  import type { PlayerId, PlayerState, Rules, ShipState } from "./state.svelte";
 
   interface Props {
     ships: readonly ShipState[];

@@ -18,4 +18,8 @@ required: Tonnes,
 /**
  * What the crew has unloaded so far.
  */
-delivered: Tonnes, };
+delivered: Tonnes, 
+/**
+ * Tonnes of propellant the mothership has pumped into tugs this level.
+ */
+propellantIssued: number, };

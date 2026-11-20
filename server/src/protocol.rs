@@ -10,6 +10,9 @@
 //!
 //! Coordinates: metres, right-handed, +Y up, -Z forward (three.js convention).
 //! Masses: tonnes.
+//!
+//! Bump [`PROTOCOL_VERSION`] whenever a message changes shape. A client built
+//! from a different version refuses to play rather than misreading the wire.
 
 use std::ops::{Index, IndexMut};
 
@@ -17,6 +20,11 @@ use axum::extract::ws::Message;
 use glam::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
+/// test` also writes it to the client as `PROTOCOL_VERSION` (see the
+/// `export_bindings_protocol_version` test), so the two can be compared.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -47,11 +55,21 @@ pub enum ClientMsg {
     Input {
         /// World-space direction with length ≤ 1.
         thrust: Vec3,
+        /// World-space unit vector along the pilot's line of sight, or zero.
+        /// While `thrust` leads forward along it, the tug turns its nose onto
+        /// it. Thrust any other way (strafing, reversing, braking) comes from
+        /// jets and doesn't turn the tug.
+        aim: Vec3,
         /// Burn harder: multiplies thrust.
         boost: bool,
         /// Asteroid to run the mining laser on. Ignored unless it's in range.
         mine: Option<EntityId>,
     },
+    /// Turns the tug's flight computer on or off; only the pilot's counts.
+    /// On: `thrust` sets a velocity to reach and hold, and letting go brakes
+    /// to a stop. Off: `thrust` is raw thrust. It comes back on whenever the
+    /// pilot seat changes hands. `ShipState::assist` shows what's in force.
+    Assist { on: bool },
     /// Move to a seat: the other seat in your own tug (swapping with whoever
     /// sits there), or a free seat in the other tug while both tugs are at
     /// the mothership. Refused otherwise.
@@ -63,15 +81,29 @@ pub enum ClientMsg {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum ServerMsg {
-    /// Always the first message on an accepted connection.
-    Welcome { player_id: PlayerId, tick_rate: u32, rules: Rules },
+    /// Always the first message on an accepted connection. `protocol_version`
+    /// is this server's [`PROTOCOL_VERSION`].
+    Welcome {
+        protocol_version: u32,
+        player_id: PlayerId,
+        tick_rate: u32,
+        rules: Rules,
+    },
     /// Every crew slot is taken. The server closes the connection after this.
-    Full { max_players: u32 },
-    Pong { client_time: f64 },
+    Full {
+        max_players: u32,
+    },
+    Pong {
+        client_time: f64,
+    },
     /// Every asteroid in the field. Sent after `Welcome`, when the level
     /// resets, and to resync a client that missed snapshots (and with them
     /// asteroid changes). Replaces whatever the client had.
-    Field { asteroids: Vec<AsteroidState> },
+    Field {
+        asteroids: Vec<AsteroidState>,
+        /// The level's rubble-pile landmarks. They never change mid-level.
+        landmarks: Vec<LandmarkState>,
+    },
     /// World state as of `tick`. Sent every tick.
     Snapshot {
         tick: u32,
@@ -94,8 +126,13 @@ pub struct Rules {
     pub max_players: u32,
     /// Tonnes a ship's hold carries, all resources together.
     pub cargo_capacity: f64,
+    /// Tonnes of propellant in a tug's full tanks.
+    pub propellant_capacity: f64,
     /// Furthest the mining laser reaches, measured to the asteroid's surface.
     pub mining_range: f64,
+    /// How far off the nose the laser turret swings (radians), measured to
+    /// the rock's nearest edge. Behind that, the tug has to turn first.
+    pub laser_arc: f64,
     /// Centre of the mothership's delivery zone, in the mothership's local frame.
     pub dock_offset: Vec3,
     /// Radius of the delivery zone. Cargo unloads automatically inside it.
@@ -112,6 +149,7 @@ pub struct EntityState {
     pub velocity: Vec3,
     pub orientation: Quat,
     /// Main drive output: 0 = off, 1 = full thrust, more while boosting.
+    /// Only thrust along the nose counts; jets make no plume.
     pub throttle: f64,
 }
 
@@ -140,7 +178,7 @@ pub struct PlayerState {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum Seat {
-    /// Flies the tug: thrust and boost.
+    /// Flies the tug: thrust, boost and the flight computer.
     Pilot,
     /// Runs the mining laser.
     Cutter,
@@ -169,6 +207,19 @@ pub struct ShipState {
     pub pilot: Option<PlayerId>,
     pub cutter: Option<PlayerId>,
     pub cargo: Tonnes,
+    /// Tonnes left in the tanks.
+    pub propellant: f64,
+    /// Velocity change the tanks can still buy at the tug's current mass, m/s.
+    pub delta_v: f64,
+    /// Estimated tonnes to fly back to the delivery zone from here and stop,
+    /// with today's load. 0 inside the zone.
+    pub propellant_home: f64,
+    /// Flight computer on (set by whoever flies).
+    pub assist: bool,
+    /// The flight computer's speed limit right now, m/s: what full thrust can
+    /// stop in a couple of seconds, so a heavier tug is slower. `None` with
+    /// the assist off.
+    pub speed_limit: Option<f64>,
     /// Everything this tug has unloaded into the mothership this level.
     pub delivered: Tonnes,
     /// The asteroid being mined this tick, if the laser is actually cutting.
@@ -189,6 +240,70 @@ pub struct AsteroidState {
     pub radius: f64,
     /// Tonnes left to mine.
     pub remaining: f64,
+}
+
+/// A rubble-pile landmark: hundreds of metres across, not mined, but solid.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LandmarkState {
+    pub position: Vec3,
+    /// Size, m: one unit of `shape`.
+    pub radius: f64,
+    /// Takes the landmark's local frame (+Y is its spin axis) into the world.
+    pub orientation: Quat,
+    pub shape: LandmarkShape,
+    /// Picks the surface detail to draw (lumps, boulders, small craters),
+    /// which stays within a couple of percent of the shape's surface.
+    pub seed: u32,
+}
+
+/// A landmark's shape in its own frame, in units of its radius. Its surface
+/// along a unit direction is the body, unioned with the lobes, sliced by the
+/// cuts, then dented by the craters: see `Shape::surface` in
+/// server/src/game/field.rs, which ships collide with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LandmarkShape {
+    /// The body: a top with equatorial radius 1 along Z and `stretch` along
+    /// X, polar radius `squash`, and an outline that's a superellipse of
+    /// exponent `profile` (2 is a spheroid, lower a sharper waist).
+    pub squash: f64,
+    pub stretch: f64,
+    pub profile: f64,
+    pub lobes: Vec<LandmarkLobe>,
+    pub cuts: Vec<LandmarkCut>,
+    pub craters: Vec<LandmarkCrater>,
+}
+
+/// An axis-aligned ellipsoid unioned with a landmark's body.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LandmarkLobe {
+    pub centre: Vec3,
+    pub radii: Vec3,
+}
+
+/// A flat face: nothing lies further than `offset` along the unit `normal`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LandmarkCut {
+    pub normal: Vec3,
+    pub offset: f64,
+}
+
+/// A bowl around the unit direction `centre`, `size` radians across (its
+/// angular radius) and `depth` deep, with a rim a quarter as high.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LandmarkCrater {
+    pub centre: Vec3,
+    pub size: f64,
+    pub depth: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -257,6 +372,8 @@ pub struct MissionState {
     pub required: Tonnes,
     /// What the crew has unloaded so far.
     pub delivered: Tonnes,
+    /// Tonnes of propellant the mothership has pumped into tugs this level.
+    pub propellant_issued: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -279,8 +396,18 @@ pub fn encode(msg: &ServerMsg) -> Message {
     Message::Text(json.into())
 }
 
-pub fn decode(text: &str) -> Result<ClientMsg, serde_json::Error> {
-    serde_json::from_str(text)
+/// Reads a client frame. `None` for frames that carry no message (pings,
+/// pongs, close and, for now, binary), which the connection handles itself.
+pub fn decode(frame: &Message) -> Option<Result<ClientMsg, serde_json::Error>> {
+    match frame {
+        Message::Text(text) => Some(serde_json::from_str(text)),
+        _ => None,
+    }
+}
+
+/// The frame that ends a connection, e.g. after turning a player away.
+pub fn close() -> Message {
+    Message::Close(None)
 }
 
 impl From<DVec3> for Vec3 {
@@ -305,6 +432,10 @@ impl From<DQuat> for Quat {
 mod tests {
     use super::*;
 
+    fn decode_text(text: &str) -> Result<ClientMsg, serde_json::Error> {
+        decode(&Message::Text(text.into())).expect("a text frame carries a message")
+    }
+
     fn encoded(msg: &ServerMsg) -> String {
         match encode(msg) {
             Message::Text(text) => text.as_str().to_owned(),
@@ -314,29 +445,57 @@ mod tests {
 
     #[test]
     fn decodes_client_messages() {
+        assert_eq!(decode_text(r#"{"type":"ping","clientTime":12.5}"#).unwrap(), ClientMsg::Ping { client_time: 12.5 });
         assert_eq!(
-            decode(r#"{"type":"ping","clientTime":12.5}"#).unwrap(),
-            ClientMsg::Ping { client_time: 12.5 }
+            decode_text(r#"{"type":"input","thrust":[0,0,-1],"aim":[0,0,-1],"boost":true,"mine":42}"#).unwrap(),
+            ClientMsg::Input {
+                thrust: Vec3([0.0, 0.0, -1.0]),
+                aim: Vec3([0.0, 0.0, -1.0]),
+                boost: true,
+                mine: Some(EntityId(42))
+            }
         );
         assert_eq!(
-            decode(r#"{"type":"input","thrust":[0,0,-1],"boost":true,"mine":42}"#).unwrap(),
-            ClientMsg::Input { thrust: Vec3([0.0, 0.0, -1.0]), boost: true, mine: Some(EntityId(42)) }
+            decode_text(r#"{"type":"input","thrust":[0,0,0],"aim":[0,0,0],"boost":false,"mine":null}"#).unwrap(),
+            ClientMsg::Input { thrust: Vec3([0.0, 0.0, 0.0]), aim: Vec3([0.0, 0.0, 0.0]), boost: false, mine: None }
         );
+        assert_eq!(decode_text(r#"{"type":"assist","on":false}"#).unwrap(), ClientMsg::Assist { on: false });
         assert_eq!(
-            decode(r#"{"type":"input","thrust":[0,0,0],"boost":false,"mine":null}"#).unwrap(),
-            ClientMsg::Input { thrust: Vec3([0.0, 0.0, 0.0]), boost: false, mine: None }
-        );
-        assert_eq!(
-            decode(r#"{"type":"takeSeat","ship":3,"seat":"cutter"}"#).unwrap(),
+            decode_text(r#"{"type":"takeSeat","ship":3,"seat":"cutter"}"#).unwrap(),
             ClientMsg::TakeSeat { ship: EntityId(3), seat: Seat::Cutter }
         );
-        assert!(decode(r#"{"type":"nope"}"#).is_err());
+        assert!(decode_text(r#"{"type":"nope"}"#).is_err());
+        assert!(decode(&Message::Ping(Default::default())).is_none(), "control frames carry no message");
     }
 
     #[test]
     fn encodes_server_messages() {
         let full = ServerMsg::Full { max_players: 4 };
         assert_eq!(encoded(&full), r#"{"type":"full","maxPlayers":4}"#);
+
+        let welcome = ServerMsg::Welcome {
+            protocol_version: 7,
+            player_id: PlayerId(2),
+            tick_rate: 30,
+            rules: Rules {
+                max_players: 4,
+                cargo_capacity: 60.0,
+                propellant_capacity: 18.0,
+                mining_range: 80.0,
+                laser_arc: 1.5,
+                dock_offset: Vec3([0.0, 0.0, 10.0]),
+                dock_range: 40.0,
+            },
+        };
+        assert_eq!(
+            encoded(&welcome),
+            concat!(
+                r#"{"type":"welcome","protocolVersion":7,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#""cargoCapacity":60.0,"propellantCapacity":18.0,"miningRange":80.0,"laserArc":1.5,"#,
+                r#""dockOffset":[0.0,0.0,10.0],"#,
+                r#""dockRange":40.0}}"#
+            )
+        );
 
         let field = ServerMsg::Field {
             asteroids: vec![AsteroidState {
@@ -346,10 +505,31 @@ mod tests {
                 radius: 8.0,
                 remaining: 30.0,
             }],
+            landmarks: vec![LandmarkState {
+                position: Vec3([4.0, 5.0, 6.0]),
+                radius: 200.0,
+                orientation: Quat([0.0, 0.0, 0.0, 1.0]),
+                shape: LandmarkShape {
+                    squash: 0.9,
+                    stretch: 1.1,
+                    profile: 1.6,
+                    lobes: vec![LandmarkLobe { centre: Vec3([1.0, 0.0, 0.0]), radii: Vec3([0.5, 0.5, 0.5]) }],
+                    cuts: vec![LandmarkCut { normal: Vec3([0.0, 1.0, 0.0]), offset: 0.8 }],
+                    craters: vec![LandmarkCrater { centre: Vec3([0.0, 0.0, 1.0]), size: 0.3, depth: 0.05 }],
+                },
+                seed: 11,
+            }],
         };
         assert_eq!(
             encoded(&field),
-            r#"{"type":"field","asteroids":[{"id":9,"resource":"platinum","position":[1.0,2.0,3.0],"radius":8.0,"remaining":30.0}]}"#
+            concat!(
+                r#"{"type":"field","asteroids":[{"id":9,"resource":"platinum","position":[1.0,2.0,3.0],"#,
+                r#""radius":8.0,"remaining":30.0}],"landmarks":[{"position":[4.0,5.0,6.0],"radius":200.0,"#,
+                r#""orientation":[0.0,0.0,0.0,1.0],"shape":{"squash":0.9,"stretch":1.1,"profile":1.6,"#,
+                r#""lobes":[{"centre":[1.0,0.0,0.0],"radii":[0.5,0.5,0.5]}],"#,
+                r#""cuts":[{"normal":[0.0,1.0,0.0],"offset":0.8}],"#,
+                r#""craters":[{"centre":[0.0,0.0,1.0],"size":0.3,"depth":0.05}]},"seed":11}]}"#
+            )
         );
 
         let snapshot = ServerMsg::Snapshot {
@@ -371,6 +551,7 @@ mod tests {
                 timer: Some(60.0),
                 required: Tonnes { ice: 1.0, iron: 2.0, platinum: 3.0 },
                 delivered: Tonnes::default(),
+                propellant_issued: 0.0,
             },
         };
         assert_eq!(
@@ -379,9 +560,29 @@ mod tests {
                 r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"mothership","#,
                 r#""position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"throttle":0.0}],"#,
                 r#""players":[],"ships":[],"asteroids":[],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
-                r#""required":{"ice":1.0,"iron":2.0,"platinum":3.0},"delivered":{"ice":0.0,"iron":0.0,"platinum":0.0}}}"#
+                r#""required":{"ice":1.0,"iron":2.0,"platinum":3.0},"delivered":{"ice":0.0,"iron":0.0,"platinum":0.0},"#,
+                r#""propellantIssued":0.0}}"#
             )
         );
+    }
+
+    /// Writes `PROTOCOL_VERSION` beside the ts-rs bindings so the client can
+    /// compare it with the server's. Named like ts-rs's own export tests so
+    /// `bun run gen:protocol` runs it too.
+    #[test]
+    fn export_bindings_protocol_version() {
+        let dir = std::env::var("TS_RS_EXPORT_DIR").unwrap_or_else(|_| "./bindings".into());
+        let path = std::path::Path::new(&dir).join("ProtocolVersion.ts");
+        let contents = format!(
+            "// Generated from PROTOCOL_VERSION in server/src/protocol.rs by `cargo test`. Do not edit this file manually.\n\n\
+             /** The wire protocol this client was built for. The server sends its own in `welcome`. */\n\
+             export const PROTOCOL_VERSION = {PROTOCOL_VERSION};\n"
+        );
+        // Leave the file alone when it's current, so the dev server doesn't reload for nothing.
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str()) {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(&path, contents).unwrap();
+        }
     }
 
     #[test]

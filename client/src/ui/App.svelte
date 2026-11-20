@@ -5,6 +5,7 @@
   import HelpPanel from "./HelpPanel.svelte";
   import Markers from "./Markers.svelte";
   import MissionPanel from "./MissionPanel.svelte";
+  import SettingsPanel from "./SettingsPanel.svelte";
   import ShipPanel from "./ShipPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
@@ -46,5 +47,14 @@
   <HelpPanel />
   {#if ui.showDebug}
     <DebugPanel {hud} />
+  {/if}
+  {#if ui.showSettings}
+    <SettingsPanel
+      settings={ui.settings}
+      renderSize={hud.renderSize}
+      nativeSize={hud.nativeSize}
+      onchange={(change) => ui.updateSettings(change)}
+      onclose={() => (ui.showSettings = false)}
+    />
   {/if}
 </div>

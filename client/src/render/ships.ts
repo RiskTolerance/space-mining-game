@@ -25,7 +25,15 @@ const BEAM_RADIUS = 0.35; // m
 const SPARK_RATE = 70;
 
 export interface RockLookup {
-  (id: EntityId): { position: THREE.Vector3; radius: number; resource: Resource } | undefined;
+  (id: EntityId):
+    | {
+        position: THREE.Vector3;
+        radius: number;
+        resource: Resource;
+        /** Where a line from `from` toward the centre meets the rock's surface. */
+        surface?(from: THREE.Vector3): THREE.Vector3 | undefined;
+      }
+    | undefined;
 }
 
 interface ShipVisual {
@@ -76,11 +84,6 @@ export class ShipRenderer {
     for (const visual of this.visuals.values()) this.setBody(visual);
   }
 
-  /** The ship's root, for markers and the camera. */
-  root(id: EntityId): THREE.Object3D | undefined {
-    return this.visuals.get(id)?.root;
-  }
-
   sync(
     ships: readonly EntityFrame[],
     states: ReadonlyMap<EntityId, ShipState>,
@@ -117,6 +120,11 @@ export class ShipRenderer {
     for (const [id, visual] of this.visuals) {
       if (!seen.has(id)) {
         this.group.remove(visual.root, visual.beam, visual.impactGlow);
+        // Geometries and the glow texture are shared; the materials are this ship's own.
+        visual.plumeMaterial.dispose();
+        visual.beamMaterial.dispose();
+        visual.nozzleGlow.material.dispose();
+        visual.impactGlow.material.dispose();
         this.visuals.delete(id);
       }
     }
@@ -203,7 +211,8 @@ export class ShipRenderer {
       .add(visual.root.position);
     const toShip = start.clone().sub(rock.position);
     const normal = toShip.clone().normalize();
-    const end = rock.position.clone().addScaledVector(normal, rock.radius * 0.9);
+    const end =
+      rock.surface?.(start) ?? rock.position.clone().addScaledVector(normal, rock.radius * 0.9);
     const length = start.distanceTo(end);
 
     visual.beam.position.copy(start);

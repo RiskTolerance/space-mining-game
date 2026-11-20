@@ -10,9 +10,18 @@ export type Rules = { maxPlayers: number,
  */
 cargoCapacity: number, 
 /**
+ * Tonnes of propellant in a tug's full tanks.
+ */
+propellantCapacity: number, 
+/**
  * Furthest the mining laser reaches, measured to the asteroid's surface.
  */
 miningRange: number, 
+/**
+ * How far off the nose the laser turret swings (radians), measured to
+ * the rock's nearest edge. Behind that, the tug has to turn first.
+ */
+laserArc: number, 
 /**
  * Centre of the mothership's delivery zone, in the mothership's local frame.
  */

@@ -4,7 +4,16 @@ Scope: how to give each player a first-person view from inside their Prospector 
 
 > **Update, later on 2026-11-19.** While this note was being written, bloom and the `EffectComposer` were removed from `view.ts`. It now calls `renderer.render(scene, camera)` directly, with ACES tone mapping. The two-pass cockpit gets simpler: set `renderer.autoClear = false`, then each frame `renderer.clear()`, render the world, `renderer.clearDepth()`, and render the cockpit scene with its own camera. This replaces the `RenderPass` setup in §3. The bloom-specific advice no longer applies: the bloom threshold for screens, the `RenderPass` ordering gotcha, and bypassing the composer for WebXR. The rest of the plan stands.
 
+> **Update, end of 2026-11-19.** `view.ts` no longer renders straight to the screen. `PostProcess` (`render/post.ts`) renders the world into a 4× MSAA HalfFloat target with a depth texture, ray-marches the belt dust against that depth and the sun's shadow map, then composites and tone-maps to the screen. Draw the cockpit into the same target after the dust march and before the composite, so the march never sees cockpit depth. The composite then needs a mask (stencil, or a flag in alpha) so it doesn't lay the haze over the cockpit too. Use `clearDepth()` between the world and cockpit passes, as above.
+
 > **Crew update.** Tugs now carry two crew, a pilot and an engineer (see "Crew" in [README.md](README.md)). The multi-crew case in §6 is now the main case: each client renders the interior of the tug it's aboard, and the crewmate appears as an avatar in ship coordinates. The engineer needs a second station with clickable panels. A walkable cabin now has real co-op value, though seated stations should still come first. Advice that assumes one pilot no longer applies, notably "leaving the seat means nobody is flying it" and "walking adds no co-op value in Level 1".
+
+> **Decision, 2026-11-19: first-person only.** The game has no third-person or chase camera, so the cockpit view replaces the chase camera instead of sitting alongside it. Two parts of this note no longer apply: the V toggle and chase-view switching in §1, and showing panels in a chase view. Two parts gain priority:
+>
+> - **Situational awareness** (see Risks) is now critical. It needs a wider canopy, the laser camera and hull camera feeds, and the helmet HUD from the first cockpit stage. The camera feeds and HUD move forward from stage 4.
+> - **Stage 2 (client-side attitude prediction and smoothing)** is required, not optional.
+>
+> When a tug is stowed, the player stays in their seat, and the screens show the Meridian's external feeds. That includes watching the departure, which today uses a pulled-back cinematic camera.
 
 ## TL;DR
 
@@ -192,6 +201,7 @@ Decide now, to keep the door open:
 
 - **Cockpit pass**: target 30k triangles or fewer and 40 draw calls or fewer, with merged static meshes, an atlas and baked lighting. That's small next to the asteroid field. **MFDs**: about 0.5 MB of texture upload per screen at 10 Hz, which is negligible. **Camera feed**: one low-res world render every 3–4 frames.
 - **Fill rate is the real laptop cost.** DPR 2, with a 4× MSAA HalfFloat target and bloom, on a 2560×1600 MacBook screen is already heavy. The two-pass approach shades world pixels the cockpit then covers.
+  - Done: the 3D view renders at most 1920 × 1080 pixels by default, whatever the screen (`DEFAULT_RENDER_PIXELS` in `render/view.ts`), so perf is measured against one target. Players can pick 720p, 1440p or Native in settings (Esc). At 1080p with 4× MSAA the chase view costs about 5 ms a frame on an M3 Pro. About 2.7 ms of that doesn't depend on resolution (draw calls and shadow maps). Native on a 16" MacBook Pro or a 4K monitor costs about 7.5 ms.
 - Mitigations:
   - **dynamic resolution**: step the pixel ratio 2 → 1.5 → 1.25 when frame time is over 17 ms;
   - **stencil the windows**: draw the window shapes to stencil first, then have the world pass test them. The composer target needs `stencilBuffer: true`. Only about 30% of the screen is window, so this can more than pay for the cockpit;

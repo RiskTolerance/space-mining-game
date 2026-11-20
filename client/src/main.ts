@@ -12,17 +12,19 @@ import { boostHeld, Keyboard, miningHeld, movementAxes } from "./input/keyboard"
 import { Connection } from "./net/connection";
 import type { EntityId } from "./net/protocol/EntityId";
 import type { PlayerId } from "./net/protocol/PlayerId";
+import { PROTOCOL_VERSION } from "./net/protocol/ProtocolVersion";
 import type { Rules } from "./net/protocol/Rules";
 import type { Vec3 } from "./net/protocol/Vec3";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
 import { buildMarkers } from "./ui/markers";
+import { renderPixels } from "./ui/settings";
 import { Ui } from "./ui/state.svelte";
 
-/** Don't send input faster than the server ticks. */
-const INPUT_INTERVAL_MS = 1000 / 30;
 /** Wait this long before retrying when the crew is full. */
 const FULL_RETRY_MS = 5000;
+/** Wait this long before retrying a server built for a different protocol. */
+const MISMATCH_RETRY_MS = 5000;
 /** HUD numbers refresh this often so they're readable; markers track every frame. */
 const HUD_REFRESH_MS = 100;
 
@@ -47,14 +49,28 @@ const field = new AsteroidField();
 
 let playerId: PlayerId | null = null;
 let rules: Rules | null = null;
+/** Don't send input faster than the server ticks; `welcome` says how fast that is. */
+let inputIntervalMs = 1000 / 30;
 let full = false;
+/** Set while the server speaks a different protocol version; we don't play then. */
+let mismatch: { server: number; client: number } | null = null;
+/**
+ * Whether this connection got as far as `welcome` or `full`. One that closes
+ * without either found no server, so what the last one said no longer holds.
+ */
+let answered = false;
+/** The last world state drawn; reused when no newer snapshot has arrived. */
+let lastFrame: Frame | null = null;
+/** Our tug, remembered while disconnected so the view stays put. */
+let lastOwnShip: EntityId | null = null;
 
 interface SentInput {
   thrust: Vec3;
+  aim: Vec3;
   boost: boolean;
   mine: EntityId | null;
 }
-const NO_INPUT: SentInput = { thrust: [0, 0, 0], boost: false, mine: null };
+const NO_INPUT: SentInput = { thrust: [0, 0, 0], aim: [0, 0, 0], boost: false, mine: null };
 let lastInput = NO_INPUT;
 let lastInputAt = -Infinity;
 
@@ -71,23 +87,37 @@ let lastControlKey = "";
 
 const connection = new Connection(serverUrl(), {
   onMessage(msg) {
+    if (mismatch && msg.type !== "welcome") return;
     switch (msg.type) {
       case "welcome":
+        answered = true;
+        if (msg.protocolVersion !== PROTOCOL_VERSION) {
+          // Misreading the other side's messages would fail in confusing ways.
+          mismatch = { server: msg.protocolVersion, client: PROTOCOL_VERSION };
+          playerId = null;
+          connection.reconnectLater(MISMATCH_RETRY_MS);
+          break;
+        }
+        mismatch = null;
         playerId = msg.playerId;
         rules = msg.rules;
+        inputIntervalMs = 1000 / msg.tickRate;
         full = false;
         view.setRules(msg.rules);
         snapshots.reset(msg.tickRate);
         field.clear();
         lastInput = NO_INPUT; // fresh seat on the server
         lastControlKey = "";
+        lastFrame = null; // the old world, read with the new player id, would mislead
+        lastOwnShip = null;
         break;
       case "full":
+        answered = true;
         full = true;
         connection.holdOff(FULL_RETRY_MS);
         break;
       case "field":
-        field.replace(msg.asteroids);
+        field.replace(msg.asteroids, msg.landmarks);
         break;
       case "snapshot":
         field.update(msg.asteroids);
@@ -96,10 +126,32 @@ const connection = new Connection(serverUrl(), {
     }
   },
   onStatus(status) {
+    if (status === "connecting") answered = false;
     if (status !== "open") playerId = null;
+    if (status === "closed" && !answered) {
+      full = false;
+      mismatch = null;
+    }
   },
 });
 connection.connect();
+
+/**
+ * Lets go of every control at once and tells the server straight away. Used
+ * when the tab loses focus or is hidden: the frame loop that normally sends
+ * input stops in a hidden tab, which would leave the tug burning.
+ */
+function releaseControls(): void {
+  keys.releaseAll();
+  if (connection.send({ type: "input", ...NO_INPUT })) {
+    lastInput = NO_INPUT;
+    lastInputAt = performance.now();
+  }
+}
+window.addEventListener("blur", releaseControls);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) releaseControls();
+});
 
 // Dev-only handle for poking at state from the console.
 if (import.meta.env.DEV) {
@@ -114,21 +166,26 @@ if (import.meta.env.DEV) {
  */
 function sendInput(now: number, target: Target | null, control: Control): void {
   const reseated = control.key !== lastControlKey;
-  if (!reseated && now - lastInputAt < INPUT_INTERVAL_MS) return;
+  if (!reseated && now - lastInputAt < inputIntervalMs) return;
   const fly = control.flying && control.pilot;
   const cut = control.flying && control.cutter;
+  const thrust = fly
+    ? movementAxes(keys, new Vector3()).applyQuaternion(view.camera.quaternion)
+    : null;
   const input: SentInput = {
-    thrust: fly
-      ? movementAxes(keys, new Vector3()).applyQuaternion(view.camera.quaternion).toArray()
-      : NO_INPUT.thrust,
+    thrust: thrust ? thrust.toArray() : NO_INPUT.thrust,
+    // The nose follows the aim only while thrusting, so leave it out otherwise:
+    // looking around shouldn't send anything.
+    aim: thrust && thrust.lengthSq() > 0 ? view.aim(new Vector3()).toArray() : NO_INPUT.aim,
     boost: fly && boostHeld(keys),
-    mine: cut && miningHeld(keys) && target?.inRange ? target.asteroid.id : null,
+    mine: cut && miningHeld(keys) && target?.inRange && target.inArc ? target.asteroid.id : null,
   };
   const same =
     !reseated &&
     input.boost === lastInput.boost &&
     input.mine === lastInput.mine &&
-    input.thrust.every((v, i) => Math.abs(v - lastInput.thrust[i]!) < 1e-3);
+    near(input.thrust, lastInput.thrust) &&
+    near(input.aim, lastInput.aim);
   if (same) return;
   if (connection.send({ type: "input", ...input })) {
     lastInput = input;
@@ -137,23 +194,32 @@ function sendInput(now: number, target: Target | null, control: Control): void {
   }
 }
 
+function near(a: Vec3, b: Vec3): boolean {
+  return a.every((v, i) => Math.abs(v - b[i]!) < 1e-3);
+}
+
 let target: Target | null = null;
-let lastFrame: Frame | null = null;
 let lastHudAt = -Infinity;
 const shipPosition = new Vector3();
 const aim = new Vector3();
+const nose = new Vector3();
 
 view.start((dt, now) => {
   if (keys.wasPressed("Backquote")) ui.showDebug = !ui.showDebug;
+  if (keys.wasPressed("Escape")) ui.showSettings = !ui.showSettings;
+  view.setMaxRenderPixels(renderPixels(ui.settings.resolution));
   // Read every frame so a press can't linger until the next time it's allowed.
   const switchSeat = keys.wasPressed("Tab");
   const changeTug = keys.wasPressed("KeyT");
+  const toggleAssist = keys.wasPressed("KeyX");
 
   const frame = snapshots.sample(now) ?? lastFrame;
   lastFrame = frame;
   const players = frame?.players ?? [];
   const ships = frame?.ships ?? [];
   const me = players.find((p) => p.id === playerId) ?? null;
+  if (me) lastOwnShip = me.ship;
+  const ownShipId = me?.ship ?? lastOwnShip;
   const myShip = me ? (ships.find((s) => s.id === me.ship) ?? null) : null;
   const ownShip = me ? frame?.entities.find((e) => e.id === me.ship) : undefined;
   const mothership = frame?.entities.find((e) => e.kind === "mothership");
@@ -164,6 +230,10 @@ view.start((dt, now) => {
   const load = myShip ? totalTonnes(myShip.cargo) : 0;
   const hauling = rules !== null && load >= rules.cargoCapacity - 1e-6;
 
+  if (toggleAssist && canPilot && myShip) {
+    // The tug holds the setting, so this works from whatever is in force now.
+    connection.send({ type: "assist", on: !myShip.assist });
+  }
   if (me && switchSeat) {
     connection.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
   }
@@ -177,7 +247,7 @@ view.start((dt, now) => {
   view.sync(
     {
       frame,
-      ownShip: me?.ship ?? null,
+      ownShip: ownShipId,
       field,
       dockEmphasis: hauling || mission?.phase === "recall" ? 1 : load > 0 ? 0.5 : 0,
       cinematic: mission?.phase === "departing" || mission?.phase === "complete",
@@ -189,14 +259,19 @@ view.start((dt, now) => {
   target = null;
   if (flying && ownShip && myShip && rules) {
     shipPosition.copy(ownShip.position);
+    const laser = {
+      range: rules.miningRange,
+      arc: rules.laserArc,
+      nose: nose.set(0, 0, -1).applyQuaternion(ownShip.orientation),
+    };
     if (canCut) {
       // Hold on to the rock only while the laser is cutting it; otherwise follow
       // the line of sight, or a neighbouring rock would steal the next cut.
       const cutting = miningHeld(keys) ? myShip.mining : null;
-      target = pickTarget(field, shipPosition, view.aim(aim), rules.miningRange, cutting);
+      target = pickTarget(field, shipPosition, view.aim(aim), laser, cutting);
     } else if (myShip.mining !== null) {
       // A pilot with a cutter aboard sees the rock being cut, and nothing else.
-      const cut = pickTarget(field, shipPosition, view.aim(aim), rules.miningRange, myShip.mining);
+      const cut = pickTarget(field, shipPosition, view.aim(aim), laser, myShip.mining);
       target = cut?.asteroid.id === myShip.mining ? cut : null;
     }
   }
@@ -221,14 +296,11 @@ view.start((dt, now) => {
 
   ui.markers = buildMarkers(view, {
     target,
-    cutting:
-      myShip?.mining !== null &&
-      myShip?.mining !== undefined &&
-      myShip.mining === target?.asteroid.id,
+    cutting: target !== null && myShip?.mining === target.asteroid.id,
     dock: flying ? dock : null,
     dockUrgent: hauling || mission?.phase === "recall",
     tugs: ships
-      .filter((s) => s.id !== me?.ship && !s.docked)
+      .filter((s) => s.id !== ownShipId && !s.docked)
       .flatMap((s) => {
         const entity = frame?.entities.find((e) => e.id === s.id);
         return entity ? [{ tug: s.tug, position: entity.position }] : [];
@@ -240,6 +312,7 @@ view.start((dt, now) => {
   ui.hud = {
     status: connection.status,
     full,
+    mismatch,
     rules,
     playerId,
     players,
@@ -248,6 +321,8 @@ view.start((dt, now) => {
     speed: ownShip?.velocity.length() ?? 0,
     target,
     dockDistance: dock?.distance ?? null,
+    renderSize: view.renderSize,
+    nativeSize: view.nativeSize,
     debug: {
       rttMs: connection.rttMs,
       tick: snapshots.latestTick,

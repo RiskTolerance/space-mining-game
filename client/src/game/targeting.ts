@@ -13,20 +13,33 @@ export interface Target {
   /** Metres from the ship to the rock's surface. */
   distance: number;
   inRange: boolean;
+  /** The laser turret can swing onto it from where the nose points. */
+  inArc: boolean;
+}
+
+/** What the laser can reach from the tug, from the server's `Rules`. */
+export interface LaserReach {
+  /** Metres to the rock's surface. */
+  range: number;
+  /** Radians off the nose, to the rock's nearest edge. */
+  arc: number;
+  /** Unit vector along the tug's nose. */
+  nose: Vector3;
 }
 
 /**
- * Picks the rock the player means: the one nearest the line of sight that the
- * laser can reach, or failing that, the one they're looking at further out
+ * Picks the rock the player means: the one nearest the line of sight within
+ * the laser's range, or failing that, the one they're looking at further out
  * (so the HUD can show what it is and how far). Keeps `current` (the rock
- * being cut) while it's still reachable, so the target doesn't flick around
- * mid-cut as the camera moves.
+ * being cut) while the laser can still reach it, so the target doesn't flick
+ * around mid-cut as the camera moves. A rock in range but outside the
+ * turret's arc is still picked, so the HUD can say to turn toward it.
  */
 export function pickTarget(
   field: AsteroidField,
   ship: Vector3,
   aim: Vector3,
-  miningRange: number,
+  laser: LaserReach,
   current: EntityId | null,
 ): Target | null {
   const pos = new Vector3();
@@ -38,13 +51,17 @@ export function pickTarget(
     pos.fromArray(a.position);
     const centreDistance = pos.distanceTo(ship);
     const distance = Math.max(centreDistance - a.radius, 0);
-    const inRange = distance <= miningRange;
+    const inRange = distance <= laser.range;
     if (!inRange && distance > SCAN_RANGE) continue;
 
-    if (a.id === current && inRange) return { asteroid: a, distance, inRange };
+    dir.subVectors(pos, ship).normalize();
+    // Same test as the server: the angle off the nose to the rock's nearest edge.
+    const inArc =
+      centreDistance <= a.radius ||
+      angleBetween(dir, laser.nose) - Math.asin(a.radius / centreDistance) <= laser.arc;
+    if (a.id === current && inRange && inArc) return { asteroid: a, distance, inRange, inArc };
 
     // Angle from the line of sight to the rock's nearest edge.
-    dir.subVectors(pos, ship).normalize();
     const angle = Math.max(
       Math.acos(Math.min(Math.max(dir.dot(aim), -1), 1)) - Math.atan2(a.radius, centreDistance),
       0,
@@ -54,8 +71,12 @@ export function pickTarget(
     const score = (inRange ? 0 : 10) + angle + distance / 20_000;
     if (score < bestScore) {
       bestScore = score;
-      best = { asteroid: a, distance, inRange };
+      best = { asteroid: a, distance, inRange, inArc };
     }
   }
   return best;
+}
+
+function angleBetween(a: Vector3, b: Vector3): number {
+  return Math.acos(Math.min(Math.max(a.dot(b), -1), 1));
 }

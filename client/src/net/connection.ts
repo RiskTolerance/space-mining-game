@@ -78,6 +78,12 @@ export class Connection {
     this.retryMs = Math.max(this.retryMs, ms);
   }
 
+  /** Hangs up now and tries again in `ms` or more. */
+  reconnectLater(ms: number): void {
+    this.holdOff(ms);
+    this.socket?.close();
+  }
+
   /** Returns false (and drops the message) if not connected. */
   send(msg: ClientMsg): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;

@@ -6,6 +6,15 @@
       "runtimeExecutable": "bun",
       "runtimeArgs": ["run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "built-3100",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "(cd client && bunx vp build --watch) & BIND_ADDR=127.0.0.1:3100 STATIC_DIR=client/dist FIELD_SEED=7 cargo run -p server"
+      ],
+      "port": 3100
     }
   ]
 }

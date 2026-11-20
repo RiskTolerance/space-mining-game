@@ -8,10 +8,7 @@
     totalTonnes,
     tugColor,
   } from "../game/resources";
-  import type { MissionState } from "../net/protocol/MissionState";
-  import type { PlayerId } from "../net/protocol/PlayerId";
-  import type { PlayerState } from "../net/protocol/PlayerState";
-  import type { ShipState } from "../net/protocol/ShipState";
+  import type { MissionState, PlayerId, PlayerState, ShipState } from "./state.svelte";
 
   interface Props {
     mission: MissionState;
@@ -65,7 +62,8 @@
         <span class="font-mono text-[11px]">
           {#each RESOURCES as r, i (r)}
             {#if i > 0}<span class="text-faint"> · </span>{/if}<span
-              style:color={RESOURCE_INFO[r].color}>{formatTonnes(row.delivered[r])}</span
+              class="text-(--res)"
+              style:--res={RESOURCE_INFO[r].color}>{formatTonnes(row.delivered[r])}</span
             >
           {/each}
         </span>

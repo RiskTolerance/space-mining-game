@@ -1,1 +1,5 @@
 vp staged
+# protocol.rs and the TypeScript generated from it go in the same commit.
+if git diff --cached --name-only | grep -qx 'server/src/protocol.rs'; then
+  sh scripts/check-protocol.sh
+fi

@@ -12,10 +12,17 @@ export type ClientMsg = { "type": "ping", clientTime: number, } | { "type": "inp
  */
 thrust: Vec3, 
 /**
+ * World-space unit vector along the pilot's line of sight, or zero.
+ * While `thrust` leads forward along it, the tug turns its nose onto
+ * it. Thrust any other way (strafing, reversing, braking) comes from
+ * jets and doesn't turn the tug.
+ */
+aim: Vec3, 
+/**
  * Burn harder: multiplies thrust.
  */
 boost: boolean, 
 /**
  * Asteroid to run the mining laser on. Ignored unless it's in range.
  */
-mine: EntityId | null, } | { "type": "takeSeat", ship: EntityId, seat: Seat, };
+mine: EntityId | null, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, };

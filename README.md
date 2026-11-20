@@ -14,7 +14,7 @@ Near-future hard sci-fi: no aliens, no energy weapons, ships built like flying s
 | Nickel-iron | Rusty rocks, through the middle       | Structural metal for repairs      |
 | Platinum    | Dark rocks with bright veins, deepest | Drive and electronics parts; rare |
 
-The pilot flies the tug to a rock and the cutter holds **Space** to cut it with the mining laser (it has to be within 80 m). Alone in a tug, you do both. Fill the tug's 60 t hold, and fly back into the delivery zone off the Meridian's starboard cargo bay, where cargo unloads automatically. A full hold makes the tug sluggish. When every quota is met the crew is recalled: fly into the bay (or wait for the 90 s timer to reel you in), the Meridian lights its drive and burns out of the belt, and after a summary the next belt is generated.
+The pilot flies the tug to a rock and the cutter holds **Space** to cut it with the mining laser (it has to be within 80 m). Alone in a tug, you do both. Fill the tug's 60 t hold, and fly back into the delivery zone off the Meridian's starboard cargo bay, where cargo unloads and the tanks refill automatically. Nothing in space slows you down, so the tug's flight computer does: it holds the velocity you steer for and brakes to a stop when you let go. It also caps your speed at what full thrust can stop in under two seconds. Every burn, braking included, spends propellant. The tug's whole mass (hull, propellant and cargo) sets how hard it accelerates, so a full hold makes it sluggish and slower. Press **X** to switch the computer off for raw thrust where momentum carries. Run the tanks dry and cold-gas thrusters will only crawl you home. When every quota is met the crew is recalled: fly into the bay (or wait for the 90 s timer to reel you in), the Meridian lights its drive and burns out of the belt, and after a summary the next belt is generated.
 
 ## Getting started
 
@@ -27,16 +27,17 @@ bun run dev
 
 Then open http://localhost:5173. Open more tabs for more crew (up to four; a fifth is told the crew is full and retries every few seconds). Players fill Tug 1 (pilot, then cutter) before Tug 2; an empty tug waits in the Meridian's cargo bay.
 
-| Input         |                                                                  |
-| ------------- | ---------------------------------------------------------------- |
-| **W A S D**   | Thrust relative to the camera (the tug turns its drive to match) |
-| **Q / E**     | Thrust down / up                                                 |
-| **Shift**     | Burn harder (3× thrust)                                          |
-| **Space**     | Mine the targeted rock (the one nearest your line of sight)      |
-| **Tab**       | Switch seats in your tug (swaps with whoever sits there)         |
-| **T**         | Change tug: take a free seat in the other one, at the Meridian   |
-| Drag / scroll | Orbit / zoom the camera                                          |
-| `` ` ``       | Debug overlay                                                    |
+| Input         |                                                                 |
+| ------------- | --------------------------------------------------------------- |
+| **W A S D**   | Fly relative to the camera (the tug turns its drive to match)   |
+| **Q / E**     | Thrust down / up                                                |
+| **Shift**     | Burn harder (3× thrust and speed limit, 3× propellant a second) |
+| **X**         | Flight assist on/off (off: raw thrust, no braking, no limit)    |
+| **Space**     | Mine the targeted rock (the one nearest your line of sight)     |
+| **Tab**       | Switch seats in your tug (swaps with whoever sits there)        |
+| **T**         | Change tug: take a free seat in the other one, at the Meridian  |
+| Drag / scroll | Orbit / zoom the camera                                         |
+| `` ` ``       | Debug overlay                                                   |
 
 `bun run dev` runs the Rust server on `:3000` and the Vite+ dev server on `:5173`. The dev server proxies `/ws` to the Rust server, so the client always connects same-origin. The client reconnects automatically while the server is compiling or restarting.
 
@@ -45,7 +46,7 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 |                        |                                                                                    |
 | ---------------------- | ---------------------------------------------------------------------------------- |
 | `bun run dev`          | Server + client with hot reload (client only; restart the server for Rust changes) |
-| `bun run check`        | Rust tests and clippy, then `vp check` (format, lint, type check)                  |
+| `bun run check`        | Rust format check, tests and clippy, then `vp check` (format, lint, type check)    |
 | `bunx vp check --fix`  | Auto-fix formatting and fixable lint issues                                        |
 | `bun run gen:protocol` | Regenerate the TypeScript protocol types from Rust                                 |
 | `bun run build`        | Release server binary + client bundle in `client/dist`                             |
@@ -57,7 +58,8 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 - **[Vite+](https://viteplus.dev)** is the frontend toolchain behind the `vp` CLI: the Vite dev server and build, Oxfmt formatting, Oxlint linting and type checking. Workspace-wide settings live in the root `vite.config.ts`; the client's dev/build config is `client/vite.config.ts`. `vite` resolves to Vite+'s bundled core through the catalog and override in the root `package.json`.
 - **[Svelte 5](https://svelte.dev)** (runes, no SvelteKit) renders the UI and **[Tailwind CSS v4](https://tailwindcss.com)** styles it. Both are Vite plugins in `client/vite.config.ts`. Design tokens (colours, fonts, animations) live in the `@theme` block of `client/src/style.css` and become utilities like `text-ink` or `bg-panel`.
 - `vp check` covers `.svelte` files too: Oxfmt formats them and sorts Tailwind classes (`fmt.svelte` and `fmt.sortTailwindcss` in the root `vite.config.ts`), and Oxlint lints their scripts. TypeScript inside `.svelte` files is checked by **svelte-check**, which `bun run check` runs after `vp check`.
-- A **pre-commit hook** (`.vite-hooks/pre-commit`, installed by `bun install`) runs `vp check --fix` on staged files.
+- A **pre-commit hook** (`.vite-hooks/pre-commit`, installed by `bun install`) runs `vp check --fix` on staged files. When `server/src/protocol.rs` is staged, it also regenerates the protocol types and fails if they weren't staged with it (`scripts/check-protocol.sh`).
+- Rust is formatted by `cargo fmt` at 120 columns (`rustfmt.toml`); `bun run check` fails on unformatted Rust.
 - The `vp` CLI is installed locally. Run it with `bunx vp …`; the global Vite+ installer isn't needed.
 
 ## Layout
@@ -96,13 +98,13 @@ View ◄─ SnapshotBuffer ◄── Snapshot ◄── ws ── net.rs writer 
 - **The game loop owns everything.** It runs in one task at 30 Hz. Connections send it `Command`s over a channel and never touch state directly, so there are no locks and every change lands on a tick boundary.
 - **Snapshots are full state, every tick,** except for asteroids. Each snapshot is serialized once and fanned out to all clients. A slow client misses snapshots rather than holding up the tick.
 - **The asteroid field is sent once, then as changes.** Rocks don't move, so a client gets the whole field (`Field`) when it joins and when a level starts, and each snapshot lists only the rocks mined that tick. A client that misses a snapshot is flagged and sent the whole field again, so it can't drift out of step.
-- **The client renders the past.** It estimates the server clock from snapshot arrival times and draws about 100 ms behind it, interpolating between the two surrounding snapshots. There's no client-side prediction yet, so your own ship has one round trip of input lag.
+- **The client renders the past.** It estimates the server clock from snapshot arrival times and draws about 100 ms behind it, interpolating between the two surrounding snapshots. There's no client-side prediction yet, so your own ship answers your input after a round trip plus that 100 ms delay; locally, the delay is most of it.
 - **The UI only reads.** The game loop stays imperative. Each frame `main.ts` writes plain snapshots into one reactive `Ui` object (`ui/state.svelte.ts`): HUD data about ten times a second, marker positions every frame. Svelte components render from that and nothing else, so they never import three.js or the network code, and the game never touches the DOM.
 - **Floating origin.** The view draws everything relative to your ship, so world coordinates can get very large without losing float precision on the GPU. The server uses `f64` throughout.
 
 ## Protocol
 
-`server/src/protocol.rs` defines every message. [ts-rs](https://github.com/Aleph-Alpha/ts-rs) generates matching TypeScript into `client/src/net/protocol/` whenever `cargo test` runs. After changing the protocol, run `bun run gen:protocol` and commit the generated files. A protocol change that breaks the client then fails `bun run check`. The generated files are excluded from formatting and linting.
+`server/src/protocol.rs` defines every message. [ts-rs](https://github.com/Aleph-Alpha/ts-rs) generates matching TypeScript into `client/src/net/protocol/` whenever `cargo test` runs. After changing the protocol, run `bun run gen:protocol` and commit the generated files. A protocol change that breaks the client then fails `bun run check`. Bump `PROTOCOL_VERSION` in `protocol.rs` whenever a message changes shape: the server sends it in `welcome`, and a client generated from a different version shows a version-mismatch banner instead of misreading the wire. The generated files are excluded from formatting and linting.
 
 Messages are JSON tagged unions (`{"type": "snapshot", ...}`) so they're easy to read in devtools. All encoding goes through `protocol::encode`/`decode` and `client/src/net/codec.ts`, so moving to a binary format only touches those two files.
 
@@ -110,13 +112,14 @@ Messages are JSON tagged unions (`{"type": "snapshot", ...}`) so they're easy to
 
 Server environment variables:
 
-| Variable      | Default                        |                                                                   |
-| ------------- | ------------------------------ | ----------------------------------------------------------------- |
-| `BIND_ADDR`   | `127.0.0.1:3000`               | Listen address                                                    |
-| `STATIC_DIR`  | `client/dist`                  | Built client to serve at `/`                                      |
-| `RUST_LOG`    | `server=debug,tower_http=info` | Log filter                                                        |
-| `FIELD_SEED`  | the clock                      | Seed for the first asteroid belt (each new level adds one)        |
-| `QUOTA_SCALE` | `1`                            | Multiplies the Meridian's quotas. Try `0.05` for a quick solo run |
+| Variable          | Default                        |                                                                                                                                       |
+| ----------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `BIND_ADDR`       | `127.0.0.1:3000`               | Listen address                                                                                                                        |
+| `STATIC_DIR`      | `client/dist`                  | Built client to serve at `/`                                                                                                          |
+| `RUST_LOG`        | `server=debug,tower_http=info` | Log filter                                                                                                                            |
+| `FIELD_SEED`      | the clock                      | Seed for the first asteroid belt (each new level adds one)                                                                            |
+| `QUOTA_SCALE`     | `1`                            | Multiplies the Meridian's quotas. Try `0.05` for a quick solo run                                                                     |
+| `ALLOWED_ORIGINS` | none                           | Comma-separated page origins allowed to open the WebSocket besides the server's own host and loopback (for a client hosted elsewhere) |
 
 Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/ws`).
 

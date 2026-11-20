@@ -14,21 +14,42 @@ use std::time::Duration;
 
 use axum::extract::ws::Message;
 use tokio::sync::mpsc::{self, error::TryRecvError, error::TrySendError};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::protocol::{self, EntityId, PlayerId, Seat, ServerMsg, Vec3};
+use crate::protocol::{self, EntityId, PlayerId, Seat, ServerMsg};
+pub use world::{Controls, WorldConfig};
 use world::{MAX_PLAYERS, World};
-pub use world::WorldConfig;
 
 pub const TICK_RATE: u32 = 30;
 const COMMAND_BUFFER: usize = 4096;
 
 pub enum Command {
-    Join { player_id: PlayerId, outbound: mpsc::Sender<Message> },
-    Leave { player_id: PlayerId },
-    Input { player_id: PlayerId, thrust: Vec3, boost: bool, mine: Option<EntityId> },
-    TakeSeat { player_id: PlayerId, ship: EntityId, seat: Seat },
+    /// `joined` answers whether the player got a seat. The connection waits
+    /// for it before reading anything, so `Welcome` is always first out.
+    Join {
+        player_id: PlayerId,
+        outbound: mpsc::Sender<Message>,
+        joined: oneshot::Sender<bool>,
+    },
+    Leave {
+        player_id: PlayerId,
+    },
+    Input {
+        player_id: PlayerId,
+        controls: Controls,
+    },
+    SetAssist {
+        player_id: PlayerId,
+        on: bool,
+    },
+    TakeSeat {
+        player_id: PlayerId,
+        ship: EntityId,
+        seat: Seat,
+    },
 }
 
 struct Client {
@@ -51,10 +72,12 @@ impl GameHandle {
     }
 }
 
-pub fn spawn(config: WorldConfig) -> GameHandle {
+/// Starts the game loop. The task only ends if the loop panics (it runs as
+/// long as any `GameHandle` exists), so the caller should treat that as fatal.
+pub fn spawn(config: WorldConfig) -> (GameHandle, JoinHandle<()>) {
     let (commands, rx) = mpsc::channel(COMMAND_BUFFER);
-    tokio::spawn(run(rx, config));
-    GameHandle { commands }
+    let task = tokio::spawn(run(rx, config));
+    (GameHandle { commands }, task)
 }
 
 async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
@@ -95,19 +118,30 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
 
 fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Client>) {
     match command {
-        Command::Join { player_id, outbound } => {
+        Command::Join { player_id, outbound, joined } => {
             if world.add_player(player_id).is_none() {
                 // Best effort: if these don't fit, the client was already gone.
                 let _ = outbound.try_send(protocol::encode(&ServerMsg::Full { max_players: MAX_PLAYERS }));
-                let _ = outbound.try_send(Message::Close(None));
+                let _ = outbound.try_send(protocol::close());
+                let _ = joined.send(false);
                 info!(player = player_id.0, "crew full; turned a player away");
                 return;
             }
-            let welcome = ServerMsg::Welcome { player_id, tick_rate: TICK_RATE, rules: World::rules() };
-            // The channel is fresh, so this only fails if the client already hung up.
-            if outbound.try_send(protocol::encode(&welcome)).is_ok() {
-                clients.insert(player_id, Client { outbound, needs_field: true });
+            let welcome = ServerMsg::Welcome {
+                protocol_version: protocol::PROTOCOL_VERSION,
+                player_id,
+                tick_rate: TICK_RATE,
+                rules: World::rules(),
+            };
+            // Nothing else is on this channel yet (the connection waits for
+            // `joined` before reading), so this only fails if it already hung up.
+            if outbound.try_send(protocol::encode(&welcome)).is_err() {
+                world.remove_player(player_id);
+                let _ = joined.send(false);
+                return;
             }
+            clients.insert(player_id, Client { outbound, needs_field: true });
+            let _ = joined.send(true);
             info!(player = player_id.0, players = world.player_count(), "player joined");
         }
         Command::Leave { player_id } => {
@@ -115,7 +149,8 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
             clients.remove(&player_id);
             info!(player = player_id.0, players = world.player_count(), "player left");
         }
-        Command::Input { player_id, thrust, boost, mine } => world.set_input(player_id, thrust, boost, mine),
+        Command::Input { player_id, controls } => world.set_input(player_id, controls),
+        Command::SetAssist { player_id, on } => world.set_assist(player_id, on),
         Command::TakeSeat { player_id, ship, seat } => {
             let moved = world.take_seat(player_id, ship, seat);
             debug!(player = player_id.0, ship = ship.0, ?seat, moved, "seat change");

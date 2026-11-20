@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { SunLight } from "three/addons/lights/SunLight.js";
 
 import type { AsteroidField } from "../game/field";
 import { RESOURCE_INFO } from "../game/resources";
@@ -11,9 +12,13 @@ import type { Rules } from "../net/protocol/Rules";
 import { AsteroidRenderer } from "./asteroids";
 import { createDistantBelt, createEnvironment, createSun, Dust, SUN_DIRECTION } from "./backdrop";
 import { FrameTimer, type FrameStats } from "./frame-timer";
+import { GravelRenderer } from "./gravel";
+import { LandmarkRenderer } from "./landmarks";
 import { loadModels } from "./models";
 import { MothershipRenderer } from "./mothership";
 import { Particles } from "./particles";
+import { PostProcess } from "./post";
+import { createRockTextures } from "./rock-textures";
 import { ShipRenderer } from "./ships";
 import { createStarfield } from "./starfield";
 
@@ -27,6 +32,19 @@ const CINEMATIC_DISTANCE = 720;
  */
 const LOOK_ABOVE = 7;
 
+/** The sun at the belt: one hard light. Shadows reach this far from the camera. */
+const SUN_COLOR = 0xfff3ea;
+const SUN_INTENSITY = 6;
+const SHADOW_DISTANCE = 1800;
+
+/**
+ * By default, render no more pixels than 1080p (1920 × 1080), however big or
+ * dense the screen, so frame cost doesn't depend on the monitor. It's what
+ * development and performance numbers assume; players can change it in
+ * settings (`setMaxRenderPixels`).
+ */
+const DEFAULT_RENDER_PIXELS = 1920 * 1080;
+
 export interface ViewState {
   frame: Frame | null;
   /** The tug the local player is aboard: the floating origin follows it. */
@@ -36,6 +54,15 @@ export interface ViewState {
   dockEmphasis: number;
   /** Pull the camera out to watch the mothership leave. */
   cinematic: boolean;
+}
+
+export interface DrawnRock {
+  /** World coordinates (the world group's frame). */
+  position: THREE.Vector3;
+  radius: number;
+  resource: Resource;
+  /** Where a line from `from` toward the centre meets the rock's surface. */
+  surface(from: THREE.Vector3): THREE.Vector3 | undefined;
 }
 
 export interface ScreenPoint {
@@ -60,6 +87,7 @@ export class View {
   readonly origin = new THREE.Vector3();
 
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly post: PostProcess;
   private readonly frameTimer: FrameTimer;
   private readonly scene = new THREE.Scene();
   private readonly controls: OrbitControls;
@@ -71,6 +99,8 @@ export class View {
   private readonly world = new THREE.Group();
   private readonly particles = new Particles();
   private readonly asteroids: AsteroidRenderer;
+  private readonly gravel: GravelRenderer;
+  private readonly landmarks: LandmarkRenderer;
   private readonly ships: ShipRenderer;
   private readonly mothership = new MothershipRenderer();
   private placedCamera = false;
@@ -79,15 +109,20 @@ export class View {
   private flightDistance = FLIGHT_DISTANCE;
   /** Orbit distance being eased toward, if any. */
   private easeTarget: number | null = null;
+  /** The field layout the dust was gathered for. */
+  private dustGeneration = -1;
+  private maxRenderPixels = DEFAULT_RENDER_PIXELS;
 
   constructor(container: HTMLElement) {
+    // Antialiasing happens in the post-process's multisampled scene target.
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
     this.frameTimer = new FrameTimer(this.renderer.getContext());
 
@@ -105,23 +140,37 @@ export class View {
 
     this.scene.background = new THREE.Color(0x010207);
     this.scene.environment = createEnvironment(this.renderer);
-    this.scene.environmentIntensity = 0.45;
-    this.scene.add(new THREE.HemisphereLight(0x6f7f9f, 0x15110d, 0.55));
-    const sunLight = new THREE.DirectionalLight(0xfff1de, 2.8);
-    sunLight.position.copy(SUN_DIRECTION);
-    this.scene.add(sunLight);
+    this.scene.environmentIntensity = 0.3;
+    // Almost no fill: the shadow side of a rock should read as nearly black.
+    this.scene.add(new THREE.HemisphereLight(0x6f7f9f, 0x15110d, 0.12));
+    const sun = new SunLight(SUN_COLOR, SUN_INTENSITY);
+    sun.position.copy(SUN_DIRECTION);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.far = SHADOW_DISTANCE;
+    sun.shadow.bias = -0.0002;
+    sun.shadow.normalBias = 0.3;
+    sun.shadow.radius = 2;
+    this.scene.add(sun);
+
+    const rockTextures = createRockTextures(this.renderer);
+    this.post = new PostProcess(this.renderer, sun, rockTextures.noise);
 
     this.starfield = createStarfield();
     this.sun = createSun();
     this.scene.add(this.starfield, this.sun, this.dust.points);
 
-    this.asteroids = new AsteroidRenderer({
+    this.asteroids = new AsteroidRenderer(rockTextures, {
       onDepleted: ({ position, radius, resource }) => this.debrisBurst(position, radius, resource),
     });
+    this.gravel = new GravelRenderer(rockTextures);
+    this.landmarks = new LandmarkRenderer(rockTextures);
     this.ships = new ShipRenderer(this.particles);
     this.world.add(
-      createDistantBelt(),
+      createDistantBelt(rockTextures),
+      this.landmarks.group,
       this.asteroids.group,
+      this.gravel.group,
       this.mothership.root,
       this.ships.group,
       this.particles.points,
@@ -153,7 +202,6 @@ export class View {
         if (now - lastError > 1000) console.error("frame update failed", err);
         lastError = now;
       }
-      this.controls.update();
       this.starfield.position.copy(this.camera.position); // infinitely far away
       this.sun.position.copy(this.camera.position);
       this.dust.update(
@@ -162,7 +210,7 @@ export class View {
         this.renderer.getPixelRatio(),
       );
       this.frameTimer.beginGpu();
-      this.renderer.render(this.scene, this.camera);
+      this.post.render(this.scene, this.camera, this.origin, now / 1000);
       this.frameTimer.endGpu();
       this.frameTimer.endFrame();
     });
@@ -171,6 +219,33 @@ export class View {
   /** What frames are costing; see FrameTimer. */
   get frameStats(): FrameStats {
     return this.frameTimer.stats;
+  }
+
+  /**
+   * Caps the 3D view's pixel count; Infinity renders every pixel of the
+   * screen. A 16:9 window at 1920 × 1080 pixels gets exactly 1080p; other
+   * shapes get the same count. The view never renders more pixels than the
+   * screen has, and the HTML HUD always renders at the screen's own resolution.
+   */
+  setMaxRenderPixels(pixels: number): void {
+    if (pixels === this.maxRenderPixels) return;
+    this.maxRenderPixels = pixels;
+    this.resize();
+  }
+
+  /** The 3D view's size in device pixels, as rendered. */
+  get renderSize(): { width: number; height: number } {
+    const canvas = this.renderer.domElement;
+    return { width: canvas.width, height: canvas.height };
+  }
+
+  /** The screen's own resolution for this window, in device pixels. */
+  get nativeSize(): { width: number; height: number } {
+    const ratio = window.devicePixelRatio;
+    return {
+      width: Math.round(window.innerWidth * ratio),
+      height: Math.round(window.innerHeight * ratio),
+    };
   }
 
   setRules(rules: Rules): void {
@@ -204,6 +279,10 @@ export class View {
       this.placedCamera = true;
     }
     this.easeCameraDistance(state.cinematic, dt);
+    // Settle this frame's camera now, before anything is projected through it
+    // (markers, targeting). Left to the renderer, it would lag by a frame.
+    this.controls.update();
+    this.camera.updateMatrixWorld();
 
     this.mothership.sync(
       mothership,
@@ -212,6 +291,12 @@ export class View {
       this.cameraWorld(new THREE.Vector3()),
     );
     this.asteroids.sync(state.field, dt, time);
+    this.gravel.sync(state.field);
+    this.landmarks.sync(state.field);
+    if (state.field.generation !== this.dustGeneration && state.field.asteroids.size > 0) {
+      this.dustGeneration = state.field.generation;
+      this.post.setDustSources([...state.field.asteroids.values(), ...state.field.landmarks]);
+    }
     this.ships.sync(ships, states, (id) => this.rock(id), time, dt);
     this.particles.update(dt);
   }
@@ -251,14 +336,15 @@ export class View {
     return out.copy(this.camera.position).add(this.origin);
   }
 
-  /** A drawn rock: where it is and how big it currently looks. */
-  rock(id: EntityId): { position: THREE.Vector3; radius: number; resource: Resource } | undefined {
-    const mesh = this.asteroids.mesh(id);
-    if (!mesh) return undefined;
+  /** A drawn rock: where it is, how big it currently looks, and where its surface is. */
+  rock(id: EntityId): DrawnRock | undefined {
+    const object = this.asteroids.object(id);
+    if (!object) return undefined;
     return {
-      position: mesh.position,
-      radius: mesh.scale.x,
-      resource: mesh.userData.resource as Resource,
+      position: object.position,
+      radius: object.scale.x,
+      resource: object.userData.resource as Resource,
+      surface: (from) => this.asteroids.surfacePoint(id, from),
     };
   }
 
@@ -301,9 +387,15 @@ export class View {
 
   private resize(): void {
     const { innerWidth: width, innerHeight: height } = window;
+    const pixelRatio = Math.min(
+      window.devicePixelRatio,
+      Math.sqrt(this.maxRenderPixels / Math.max(width * height, 1)),
+    );
+    this.renderer.setPixelRatio(pixelRatio);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    this.particles.setViewport(height * this.renderer.getPixelRatio(), this.camera.fov);
+    this.post.setSize(width, height, pixelRatio);
+    this.particles.setViewport(height * pixelRatio, this.camera.fov);
   }
 }

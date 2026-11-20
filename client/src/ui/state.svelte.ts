@@ -6,6 +6,12 @@ import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Rules } from "../net/protocol/Rules";
 import type { ShipState } from "../net/protocol/ShipState";
+import { loadSettings, saveSettings, type Settings } from "./settings";
+
+// The protocol types the components read, so they import game state from
+// here and nowhere in net/.
+export type { MissionPhase } from "../net/protocol/MissionPhase";
+export type { MissionState, PlayerId, PlayerState, Rules, ShipState };
 
 /**
  * The bridge between the game loop and the Svelte UI.
@@ -15,6 +21,9 @@ import type { ShipState } from "../net/protocol/ShipState";
  * so they never touch three.js, the network or the snapshot buffer, and the
  * game never touches the DOM. Fields are `$state.raw`: they're replaced
  * wholesale rather than mutated, which keeps updates cheap (no deep proxies).
+ *
+ * `settings` runs the other way: the settings panel changes it (through a
+ * callback from `App`) and the game reads it each frame.
  */
 export class Ui {
   /** Game state for the panels. Refreshed ~10 times a second so numbers are readable. */
@@ -22,12 +31,27 @@ export class Ui {
   /** Screen-space markers over the 3D view. Refreshed every frame. */
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
+  showSettings = $state(false);
+  settings = $state.raw<Settings>(loadSettings());
+
+  /** Applies a change and saves it, so it survives a reload. */
+  updateSettings(change: Partial<Settings>): void {
+    this.settings = { ...this.settings, ...change };
+    saveSettings(this.settings);
+  }
+}
+
+export interface Size {
+  width: number;
+  height: number;
 }
 
 export interface HudState {
   status: ConnectionStatus;
   /** The server turned us away because the crew is full. */
   full: boolean;
+  /** The server speaks a different protocol version, so we can't play. */
+  mismatch: { server: number; client: number } | null;
   rules: Rules | null;
   playerId: PlayerId | null;
   players: readonly PlayerState[];
@@ -39,6 +63,9 @@ export interface HudState {
   target: Target | null;
   /** Metres from our tug to the delivery zone's edge (0 inside). */
   dockDistance: number | null;
+  /** The 3D view as rendered, and the screen's own resolution, in device pixels. */
+  renderSize: Size;
+  nativeSize: Size;
   debug: {
     rttMs: number | null;
     tick: number | null;
@@ -75,6 +102,7 @@ export interface MarkerView {
 const EMPTY_HUD: HudState = {
   status: "closed",
   full: false,
+  mismatch: null,
   rules: null,
   playerId: null,
   players: [],
@@ -83,6 +111,8 @@ const EMPTY_HUD: HudState = {
   speed: 0,
   target: null,
   dockDistance: null,
+  renderSize: { width: 0, height: 0 },
+  nativeSize: { width: 0, height: 0 },
   debug: {
     rttMs: null,
     tick: null,

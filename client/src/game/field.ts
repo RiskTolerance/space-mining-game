@@ -1,5 +1,6 @@
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
+import type { LandmarkState } from "../net/protocol/LandmarkState";
 
 /**
  * The client's copy of the asteroid belt. The server sends the whole field
@@ -8,12 +9,15 @@ import type { EntityId } from "../net/protocol/EntityId";
  */
 export class AsteroidField {
   readonly asteroids = new Map<EntityId, AsteroidState>();
+  /** Rubble-pile landmarks: fixed for the level. */
+  landmarks: readonly LandmarkState[] = [];
   /** Bumped whenever the whole field is replaced (new level, resync). */
   generation = 0;
 
-  replace(asteroids: readonly AsteroidState[]): void {
+  replace(asteroids: readonly AsteroidState[], landmarks: readonly LandmarkState[]): void {
     this.asteroids.clear();
     for (const a of asteroids) this.asteroids.set(a.id, a);
+    this.landmarks = landmarks;
     this.generation++;
   }
 
@@ -26,6 +30,6 @@ export class AsteroidField {
   }
 
   clear(): void {
-    this.replace([]);
+    this.replace([], []);
   }
 }

@@ -47,6 +47,7 @@ function prepare(scene: THREE.Object3D): Model {
     if (node) anchors.set(name, node.getWorldPosition(new THREE.Vector3()));
   }
   scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.castShadow = obj.receiveShadow = true;
     // The models' lamps are authored bright for Blender renders. Keep them
     // as small points of light rather than glaring white panels.
     if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {

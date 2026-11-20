@@ -55,12 +55,14 @@ export class Particles {
   private readonly position: Float32Array;
   private readonly velocity: Float32Array;
   private readonly color: Float32Array;
-  private readonly baseColor: Float32Array;
   private readonly size: Float32Array;
   private readonly alpha: Float32Array;
   private readonly age: Float32Array;
   private readonly life: Float32Array;
   private next = 0;
+  /** Slots written by `burst` since the last upload (inclusive), or lo > hi. */
+  private spawnedLo = Infinity;
+  private spawnedHi = -1;
   private readonly material: THREE.ShaderMaterial;
 
   constructor(capacity = 4000) {
@@ -68,7 +70,6 @@ export class Particles {
     this.position = new Float32Array(capacity * 3);
     this.velocity = new Float32Array(capacity * 3);
     this.color = new Float32Array(capacity * 3);
-    this.baseColor = new Float32Array(capacity * 3);
     this.size = new Float32Array(capacity);
     this.alpha = new Float32Array(capacity);
     this.age = new Float32Array(capacity).fill(1);
@@ -132,31 +133,57 @@ export class Particles {
       this.velocity[i * 3 + 1] = dir.y * speed;
       this.velocity[i * 3 + 2] = dir.z * speed;
       const tint = 0.75 + Math.random() * 0.5;
-      this.baseColor[i * 3] = c.r * tint;
-      this.baseColor[i * 3 + 1] = c.g * tint;
-      this.baseColor[i * 3 + 2] = c.b * tint;
+      this.color[i * 3] = c.r * tint;
+      this.color[i * 3 + 1] = c.g * tint;
+      this.color[i * 3 + 2] = c.b * tint;
       this.size[i] = o.size * (0.5 + Math.random());
       this.age[i] = 0;
       this.life[i] = o.life * (0.5 + Math.random() * 0.8);
+      this.spawnedLo = Math.min(this.spawnedLo, i);
+      this.spawnedHi = Math.max(this.spawnedHi, i);
     }
   }
 
+  /**
+   * Moves live particles and uploads only the slots that changed: positions
+   * and fade for the live ones (and those that just died), colour and size
+   * for the newly spawned. With nothing alive, nothing is uploaded.
+   */
   update(dt: number): void {
+    let lo = Infinity;
+    let hi = -1;
     for (let i = 0; i < this.capacity; i++) {
       if (this.age[i]! >= this.life[i]!) {
-        this.alpha[i] = 0;
+        if (this.alpha[i] !== 0) {
+          this.alpha[i] = 0;
+          lo = Math.min(lo, i);
+          hi = Math.max(hi, i);
+        }
         continue;
       }
       const age = (this.age[i]! += dt);
       const t = Math.min(age / this.life[i]!, 1);
-      for (let k = 0; k < 3; k++) {
-        this.position[i * 3 + k]! += this.velocity[i * 3 + k]! * dt;
-        this.color[i * 3 + k] = this.baseColor[i * 3 + k]!;
-      }
+      for (let k = 0; k < 3; k++) this.position[i * 3 + k]! += this.velocity[i * 3 + k]! * dt;
       this.alpha[i] = (1 - t) * (1 - t);
+      lo = Math.min(lo, i);
+      hi = Math.max(hi, i);
     }
-    const geometry = this.points.geometry;
-    for (const name of ["position", "aColor", "aSize", "aAlpha"])
-      geometry.getAttribute(name).needsUpdate = true;
+    if (hi >= lo) {
+      this.upload("position", 3, lo, hi);
+      this.upload("aAlpha", 1, lo, hi);
+    }
+    if (this.spawnedHi >= this.spawnedLo) {
+      this.upload("aColor", 3, this.spawnedLo, this.spawnedHi);
+      this.upload("aSize", 1, this.spawnedLo, this.spawnedHi);
+      this.spawnedLo = Infinity;
+      this.spawnedHi = -1;
+    }
+  }
+
+  /** Marks slots `lo..=hi` of an attribute for upload; the renderer clears the range after. */
+  private upload(name: string, itemSize: number, lo: number, hi: number): void {
+    const attribute = this.points.geometry.getAttribute(name) as THREE.BufferAttribute;
+    attribute.addUpdateRange(lo * itemSize, (hi - lo + 1) * itemSize);
+    attribute.needsUpdate = true;
   }
 }

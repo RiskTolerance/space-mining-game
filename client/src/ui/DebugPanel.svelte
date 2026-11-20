@@ -22,6 +22,7 @@
       ],
       ["cpu", ms(d.frame.cpuMs)],
       ["gpu", d.frame.gpuMs === null ? "n/a" : ms(d.frame.gpuMs)],
+      ["res", `${hud.renderSize.width}×${hud.renderSize.height}`],
     ] as const;
   });
 </script>

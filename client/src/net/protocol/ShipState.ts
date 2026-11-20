@@ -13,6 +13,29 @@ export type ShipState = { id: EntityId,
  */
 tug: number, pilot: PlayerId | null, cutter: PlayerId | null, cargo: Tonnes, 
 /**
+ * Tonnes left in the tanks.
+ */
+propellant: number, 
+/**
+ * Velocity change the tanks can still buy at the tug's current mass, m/s.
+ */
+deltaV: number, 
+/**
+ * Estimated tonnes to fly back to the delivery zone from here and stop,
+ * with today's load. 0 inside the zone.
+ */
+propellantHome: number, 
+/**
+ * Flight computer on (set by whoever flies).
+ */
+assist: boolean, 
+/**
+ * The flight computer's speed limit right now, m/s: what full thrust can
+ * stop in a couple of seconds, so a heavier tug is slower. `None` with
+ * the assist off.
+ */
+speedLimit: number | null, 
+/**
  * Everything this tug has unloaded into the mothership this level.
  */
 delivered: Tonnes, 

@@ -7,7 +7,7 @@
   const BRACKET_COLOR = {
     far: "var(--color-dim)",
     ready: "var(--color-ok)",
-    cutting: "#ffb070",
+    cutting: "var(--color-laser)",
   } as const;
 </script>
 
@@ -39,7 +39,9 @@
   <div
     class="absolute top-0 left-0 will-change-transform"
     style:transform="translate({w.x}px, {w.y}px)"
-    style:--c={w.urgent ? "var(--color-dock)" : "rgb(92 255 200 / 0.55)"}
+    style:--c={w.urgent
+      ? "var(--color-dock)"
+      : "color-mix(in srgb, var(--color-dock) 55%, transparent)"}
   >
     <div
       class={[
@@ -57,9 +59,9 @@
 
 {#each markers.tags as tag (tag.tug)}
   <div
-    class="absolute top-0 left-0 -ml-[30px] w-[60px] text-center font-mono text-[10px] will-change-transform"
+    class="absolute top-0 left-0 -ml-[30px] w-[60px] text-center font-mono text-[10px] text-(--tug) will-change-transform"
     style:transform="translate({tag.x}px, {tag.y}px)"
-    style:color={tugColor(tag.tug)}
+    style:--tug={tugColor(tag.tug)}
   >
     {tag.label}
   </div>

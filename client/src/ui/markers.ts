@@ -57,12 +57,12 @@ function bracket(view: View, { target, cutting }: MarkerInput): MarkerView["brac
     y: p.y,
     size: Math.max(view.projectedRadius(rock.position, rock.radius) * 2.3, 34),
     color: info.color,
-    state: cutting ? "cutting" : target.inRange ? "ready" : "far",
+    state: cutting ? "cutting" : target.inRange && target.inArc ? "ready" : "far",
     label: `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`,
     hint: cutting
       ? "cutting"
       : target.inRange
-        ? `${formatDistance(target.distance)} · in range`
+        ? `${formatDistance(target.distance)} · ${target.inArc ? "in range" : "turn to cut"}`
         : formatDistance(target.distance),
   };
 }

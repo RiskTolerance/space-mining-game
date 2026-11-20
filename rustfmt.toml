@@ -1,0 +1,4 @@
+# The code is written at 120 columns; rustfmt's 100-column default would rewrite
+# every file. `bun run check` runs `cargo fmt --check` against this.
+max_width = 120
+use_small_heuristics = "Max"

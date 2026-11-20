@@ -7,13 +7,25 @@ export class Keyboard {
 
   constructor(target: Window) {
     target.addEventListener("keydown", (e) => {
+      // macOS sends no keyup for keys pressed or released while Cmd is held,
+      // so a Cmd shortcut would leave its letter stuck down. Ignore those.
+      if (e.metaKey) return;
       if (GAME_KEYS.has(e.code)) e.preventDefault(); // no page scroll on Space, no focus jump on Tab
       if (!e.repeat) this.pressed.add(e.code);
       this.held.add(e.code);
     });
-    target.addEventListener("keyup", (e) => this.held.delete(e.code));
+    target.addEventListener("keyup", (e) => {
+      if (e.key === "Meta") this.releaseAll(); // see above
+      else this.held.delete(e.code);
+    });
     // Keyup never arrives if focus leaves mid-press; avoid stuck keys.
-    target.addEventListener("blur", () => this.held.clear());
+    target.addEventListener("blur", () => this.releaseAll());
+  }
+
+  /** Lets go of every key, as if all were released. */
+  releaseAll(): void {
+    this.held.clear();
+    this.pressed.clear();
   }
 
   isHeld(...codes: string[]): boolean {

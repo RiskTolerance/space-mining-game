@@ -7,5 +7,6 @@ import type { Vec3 } from "./Vec3";
 export type EntityState = { id: EntityId, kind: EntityKind, position: Vec3, velocity: Vec3, orientation: Quat, 
 /**
  * Main drive output: 0 = off, 1 = full thrust, more while boosting.
+ * Only thrust along the nose counts; jets make no plume.
  */
 throttle: number, };

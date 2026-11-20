@@ -1,11 +1,19 @@
 import * as THREE from "three";
 
-import { RUBBLE_LOOK, rockGeometry } from "./asteroids";
 import { glowSprite } from "./glow";
 import { mulberry32 } from "./noise";
+import type { LandmarkShape } from "../net/protocol/LandmarkShape";
+import { landmarkExtent, randomLandmarkShape, rockGeometry } from "./rock-geometry";
+import { rockMaterial, rockTint } from "./rock-material";
+import { loadLandmarkShapes } from "./rock-shapes";
+import type { RockTextures } from "./rock-textures";
 
-/** Direction toward the sun. The belt is far out, so it's small and harsh. */
-export const SUN_DIRECTION = new THREE.Vector3(-0.55, 0.32, -0.77).normalize();
+/**
+ * Direction toward the sun. The belt is far out, so it's small and harsh.
+ * It sits high off to the side of the mothership-to-belt axis (+X), a little
+ * ahead: rocks are half lit, and shadows fall across the lanes tugs fly.
+ */
+export const SUN_DIRECTION = new THREE.Vector3(0.32, 0.4, 0.86).normalize();
 
 /**
  * The sun as seen from the belt: a small hot disc with a wide halo. Lives in
@@ -53,25 +61,83 @@ export function createEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture 
   return texture;
 }
 
+interface Giant {
+  seed: number;
+  shape: LandmarkShape;
+  position: THREE.Vector3;
+  radius: number;
+  /** How far any of it reaches from `position`, m. */
+  reach: number;
+  rotation: THREE.Euler;
+}
+
+/** Where the distant giants go: 1–3.6 km rocks among the distant belt. */
+function planGiants(count = 7): Giant[] {
+  const random = mulberry32(31337);
+  return Array.from({ length: count }, () => {
+    // Most where the distant belt bunches up (toward +X), like its rocks.
+    const angle = (random() - 0.5) * Math.PI * 2 * (random() < 0.6 ? 0.35 : 1);
+    const distance = 7000 + random() * 17_000;
+    const shape = randomLandmarkShape(random);
+    const radius = 500 + random() ** 2 * 1300;
+    return {
+      seed: Math.floor(random() * 2 ** 31),
+      shape,
+      position: new THREE.Vector3(
+        Math.cos(angle) * distance + 1500,
+        (random() - 0.5) * distance * 0.04,
+        Math.sin(angle) * distance,
+      ),
+      radius,
+      reach: radius * landmarkExtent(shape),
+      rotation: new THREE.Euler(random() * 0.8 - 0.4, random() * Math.PI * 2, random() * 0.8 - 0.4),
+    };
+  });
+}
+
+/**
+ * A few giants in the distant belt, so the far band isn't all one size.
+ * Rubble piles like the landmarks, built in a worker and added when ready.
+ * Scenery: no collisions, too far out to cast shadows.
+ */
+function createGiants(textures: RockTextures, giants: Giant[]): THREE.Group {
+  const group = new THREE.Group();
+  const material = rockMaterial("landmark", textures, 1000);
+  void loadLandmarkShapes(giants, [40]).then((shapes) => {
+    giants.forEach((giant, i) => {
+      const mesh = new THREE.Mesh(shapes[i]![0]!, material);
+      mesh.position.copy(giant.position);
+      mesh.rotation.copy(giant.rotation);
+      mesh.scale.setScalar(giant.radius);
+      group.add(mesh);
+    });
+  });
+  return group;
+}
+
 /**
  * The rest of the belt: thousands of rocks kilometres away in a band across
- * the sky. Purely scenery (one instanced draw call); they parallax slowly
- * as you fly, which sells the scale. Lives in world space.
+ * the sky, with a few giants among them. Purely scenery (a few instanced
+ * draws); they parallax slowly as you fly, which sells the scale. Lives in
+ * world space.
  */
-export function createDistantBelt(count = 1400): THREE.InstancedMesh {
+export function createDistantBelt(textures: RockTextures, count = 1400): THREE.Group {
   const random = mulberry32(90210);
-  const geometry = rockGeometry(4242, RUBBLE_LOOK, 1);
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    roughness: 0.95,
+  const material = rockMaterial("rubble", textures);
+  // Several shapes, one instanced draw each, so the band isn't one rock repeated.
+  const meshes = Array.from({ length: BELT_SHAPES }, (_, i) => {
+    const mesh = new THREE.InstancedMesh(rockGeometry(4242 + i * 977, 3), material, count);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    return mesh;
   });
-  const mesh = new THREE.InstancedMesh(geometry, material, count);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const p = new THREE.Vector3();
   const e = new THREE.Euler();
+  const tint = new THREE.Color();
+  const giants = planGiants();
   for (let i = 0; i < count; i++) {
     // Denser toward +X, where the playable field is.
     const angle = (random() - 0.5) * Math.PI * 2 * (random() < 0.6 ? 0.35 : 1);
@@ -79,13 +145,28 @@ export function createDistantBelt(count = 1400): THREE.InstancedMesh {
     const thickness = (random() + random() + random() - 1.5) * radius * 0.05;
     p.set(Math.cos(angle) * radius + 1500, thickness, Math.sin(angle) * radius);
     q.setFromEuler(e.set(random() * 6.3, random() * 6.3, random() * 6.3));
-    const size = 25 + random() ** 3 * 380;
-    s.set(size, size * (0.6 + random() * 0.4), size * (0.6 + random() * 0.4));
-    mesh.setMatrixAt(i, m.compose(p, q, s));
+    // Mostly rubble, now and then a big one.
+    const size = 15 + random() ** 4 * 520;
+    // Nothing buried in a giant.
+    if (giants.some((g) => g.position.distanceTo(p) < g.reach + size * 1.1)) continue;
+    s.set(size, size * (0.55 + random() * 0.45), size * (0.5 + random() * 0.5));
+    const mesh = meshes[Math.floor(random() * BELT_SHAPES)]!;
+    mesh.setMatrixAt(mesh.count, m.compose(p, q, s));
+    mesh.setColorAt(mesh.count, rockTint(random, tint));
+    mesh.count++;
   }
-  mesh.frustumCulled = false;
-  return mesh;
+  const group = new THREE.Group();
+  group.add(createGiants(textures, giants));
+  for (const mesh of meshes) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    group.add(mesh);
+  }
+  return group;
 }
+
+/** Distinct shapes in the distant belt. */
+const BELT_SHAPES = 6;
 
 const dustVertex = /* glsl */ `
   uniform vec3 uOrigin;

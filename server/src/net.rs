@@ -2,58 +2,125 @@
 //! reader decodes client messages and forwards them to the game loop, the
 //! writer drains this client's outbound channel onto the socket.
 
+use std::time::Duration;
+
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
+use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, warn};
 
 use crate::AppState;
-use crate::game::Command;
+use crate::game::{Command, Controls};
 use crate::protocol::{self, ClientMsg, ServerMsg};
 
-/// Client messages are tiny; anything bigger is a bug or abuse.
+/// Client messages are tiny; anything bigger is a bug or abuse. Capping the
+/// frame as well as the message stops a frame header from reserving more.
 const MAX_MESSAGE_BYTES: usize = 16 * 1024;
 /// Outbound frames buffered per client before snapshots start being dropped.
 const OUTBOUND_BUFFER: usize = 64;
+/// Sockets open at once: the crew, plus room for players being turned away.
+pub const MAX_SOCKETS: usize = 32;
+/// How often the server sends a WebSocket ping. Browsers answer these in
+/// their network stack, so a hidden tab whose timers are throttled still
+/// shows it's alive.
+const HEARTBEAT: Duration = Duration::from_secs(5);
+/// A socket that sends nothing at all (not even a pong) for this long is
+/// dead: a dropped network or a sleeping laptop. Closing it frees the seat
+/// and stops the tug flying on its last input.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+/// A client that won't take a frame for this long has stopped reading.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub async fn upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+pub async fn upgrade(ws: WebSocketUpgrade, headers: HeaderMap, State(state): State<AppState>) -> Response {
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+    if !origin_allowed(origin, host, &state.allowed_origins) {
+        warn!(?origin, "refusing a WebSocket opened by another site");
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+    let Ok(permit) = state.sockets.clone().try_acquire_owned() else {
+        warn!("too many sockets open; refusing a connection");
+        return (StatusCode::SERVICE_UNAVAILABLE, "too many connections").into_response();
+    };
     ws.max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_socket(socket, state))
+        .max_frame_size(MAX_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_socket(socket, state, permit))
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState) {
+/// `_permit` holds this socket's place under `MAX_SOCKETS` until it closes.
+async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemaphorePermit) {
     let player_id = state.next_player_id();
     let (outbound, mut outbound_rx) = mpsc::channel::<Message>(OUTBOUND_BUFFER);
-    state.game.send(Command::Join { player_id, outbound: outbound.clone() }).await;
-
     let (mut sink, mut stream) = socket.split();
 
     let mut writer = tokio::spawn(async move {
-        while let Some(msg) = outbound_rx.recv().await {
-            if sink.send(msg).await.is_err() {
-                break;
+        let mut heartbeat = time::interval(HEARTBEAT);
+        heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            let msg = tokio::select! {
+                msg = outbound_rx.recv() => match msg {
+                    Some(msg) => msg,
+                    None => break,
+                },
+                _ = heartbeat.tick() => Message::Ping(Bytes::new()),
+            };
+            match time::timeout(WRITE_TIMEOUT, sink.send(msg)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => break,
+                Err(_) => {
+                    debug!(player = player_id.0, "client stopped reading; closing");
+                    break;
+                }
             }
         }
     });
 
+    let (joined, answer) = oneshot::channel();
+    state.game.send(Command::Join { player_id, outbound: outbound.clone(), joined }).await;
+    if !answer.await.unwrap_or(false) {
+        // Turned away (the crew is full). The writer flushes the refusal and
+        // the close frame, then ends once both senders are gone; nothing the
+        // client sends is read.
+        drop(outbound);
+        if time::timeout(WRITE_TIMEOUT, &mut writer).await.is_err() {
+            writer.abort();
+        }
+        debug!(player = player_id.0, "connection refused");
+        return;
+    }
+
     let game = state.game.clone();
     let mut reader = tokio::spawn(async move {
-        while let Some(Ok(msg)) = stream.next().await {
-            let text = match msg {
-                Message::Text(text) => text,
-                Message::Close(_) => break,
-                // axum answers protocol-level pings itself; we don't use binary yet.
-                _ => continue,
+        loop {
+            let msg = match time::timeout(IDLE_TIMEOUT, stream.next()).await {
+                Ok(Some(Ok(msg))) => msg,
+                Ok(_) => break, // closed or failed
+                Err(_) => {
+                    debug!(player = player_id.0, "nothing heard from client; closing");
+                    break;
+                }
             };
-            match protocol::decode(&text) {
+            if let Message::Close(_) = msg {
+                break;
+            }
+            // axum answers protocol-level pings itself, and pongs only prove
+            // the client is alive: neither carries a message.
+            let Some(decoded) = protocol::decode(&msg) else { continue };
+            match decoded {
                 Ok(ClientMsg::Ping { client_time }) => {
                     // Answered here rather than in the game loop so RTT excludes tick latency.
                     let _ = outbound.try_send(protocol::encode(&ServerMsg::Pong { client_time }));
                 }
-                Ok(ClientMsg::Input { thrust, boost, mine }) => {
-                    game.send(Command::Input { player_id, thrust, boost, mine }).await;
+                Ok(ClientMsg::Input { thrust, aim, boost, mine }) => {
+                    game.send(Command::Input { player_id, controls: Controls { thrust, aim, boost, mine } }).await;
+                }
+                Ok(ClientMsg::Assist { on }) => {
+                    game.send(Command::SetAssist { player_id, on }).await;
                 }
                 Ok(ClientMsg::TakeSeat { ship, seat }) => {
                     game.send(Command::TakeSeat { player_id, ship, seat }).await;
@@ -63,9 +130,9 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         }
     });
 
-    // Whichever side finishes first (client hung up, or socket write failed)
-    // tears down the other. The game loop holds an outbound sender, so the
-    // writer would otherwise never see its channel close.
+    // Whichever side finishes first (client hung up, went quiet, or a socket
+    // write failed) tears down the other. The game loop holds an outbound
+    // sender, so the writer would otherwise never see its channel close.
     tokio::select! {
         _ = &mut writer => reader.abort(),
         _ = &mut reader => writer.abort(),
@@ -73,4 +140,45 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 
     state.game.send(Command::Leave { player_id }).await;
     debug!(player = player_id.0, "connection closed");
+}
+
+/// Browsers send `Origin` with every WebSocket handshake, so checking it stops
+/// another website a player has open from joining their game. Allowed: no
+/// `Origin` (not a browser), the host the page itself came from, a loopback
+/// origin (a dev server on another port), or one listed in `ALLOWED_ORIGINS`.
+fn origin_allowed(origin: Option<&str>, host: Option<&str>, allowed: &[String]) -> bool {
+    let Some(origin) = origin else { return true };
+    if allowed.iter().any(|a| a.eq_ignore_ascii_case(origin)) {
+        return true;
+    }
+    let Some((_, authority)) = origin.split_once("://") else { return false };
+    if host.is_some_and(|h| h.eq_ignore_ascii_case(authority)) {
+        return true;
+    }
+    let hostname = match authority.strip_prefix('[') {
+        Some(ipv6) => ipv6.split(']').next().unwrap_or_default(),
+        None => authority.rsplit_once(':').map_or(authority, |(name, _port)| name),
+    };
+    matches!(hostname.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_allowed;
+
+    #[test]
+    fn only_this_site_loopback_or_listed_origins_may_connect() {
+        let none: &[String] = &[];
+        let ok = |origin, host| origin_allowed(Some(origin), host, none);
+        assert!(origin_allowed(None, Some("game.example:3000"), none), "not a browser");
+        assert!(ok("http://game.example:3000", Some("game.example:3000")), "the page's own host");
+        assert!(ok("http://localhost:5173", Some("127.0.0.1:3000")), "the dev server");
+        assert!(ok("http://127.0.0.1:5173", None));
+        assert!(ok("http://[::1]:5173", None));
+        assert!(!ok("https://evil.example", Some("127.0.0.1:3000")));
+        assert!(!ok("http://localhost.evil.example", Some("127.0.0.1:3000")));
+        assert!(!ok("null", Some("127.0.0.1:3000")), "sandboxed pages and files");
+        let listed = ["https://play.example".to_owned()];
+        assert!(origin_allowed(Some("https://play.example"), Some("api.example"), &listed));
+    }
 }
