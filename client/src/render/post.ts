@@ -40,20 +40,28 @@ const _glareScale = new THREE.Vector3();
 const samplesFor = (pixelRatio: number) => (pixelRatio >= 1.75 ? 2 : 4);
 
 /** Centre of the belt's ring (world x, z); see createDistantBelt. */
-const BELT_CENTRE = new THREE.Vector2(1500, 0);
+export const BELT_CENTRE = new THREE.Vector2(1500, 0);
 /** Log-spaced steps through the haze past the ray march. */
 const FAR_STEPS = 14;
 
-/** World-space box the rock dust is gathered into, and its voxel grid. */
-const DUST_MIN = new THREE.Vector3(250, -380, -1550);
-const DUST_MAX = new THREE.Vector3(3700, 380, 1550);
-const DUST_GRID = new THREE.Vector3(84, 20, 80);
+/**
+ * World-space box the rock dust is gathered into, and its voxel grid: the
+ * field and the outskirts round it (see outskirts.ts), in cells about 50 m
+ * across. WebGL 2 promises 3D textures up to 256 a side. Tall enough that
+ * no rock's cloud reaches the top or bottom: one cut off there would end
+ * in a flat face.
+ */
+const DUST_MIN = new THREE.Vector3(-5000, -900, -6500);
+const DUST_MAX = new THREE.Vector3(8000, 900, 6500);
+const DUST_GRID = new THREE.Vector3(256, 36, 256);
 
-/** Anything that sheds dust: an asteroid or a landmark (no resource: carbonaceous rubble). */
+/** Anything that sheds dust: an asteroid, a landmark or a rock in the outskirts (no resource: carbonaceous rubble). */
 export interface DustSource {
   position: ArrayLike<number>;
   radius: number;
   resource?: Resource;
+  /** How much dust it sheds, relative to its size's usual amount (1). */
+  shed?: number;
 }
 
 /**
@@ -94,6 +102,11 @@ export interface DustSettings {
   hazeHeight: number;
   /** The haze's 1/e height per metre from the belt's centre, far out. */
   hazeFlare: number;
+  /**
+   * The haze out in the distant ring, relative to its thickness round the
+   * field: kilometres of it edge-on make the band on the horizon.
+   */
+  ringHaze: number;
   /** Fraction of extinguished light scattered back toward the eye. */
   albedo: number;
   /** Henyey-Greenstein asymmetry of the forward lobe: toward 1 glows around the sun. */
@@ -120,6 +133,7 @@ export const DEFAULT_DUST: DustSettings = {
   haze: 1.5e-5,
   hazeHeight: 350,
   hazeFlare: 0.03,
+  ringHaze: 0.3,
   albedo: 0.05,
   anisotropy: 0.45,
   backscatter: 0.5,
@@ -168,6 +182,7 @@ const marchFragment = /* glsl */ `
   uniform float uHaze;
   uniform float uHazeHeight;
   uniform float uHazeFlare;
+  uniform float uRingHaze;
   uniform vec2 uBeltCentre;
   uniform float uAnisotropy;
   uniform float uBackscatter;
@@ -236,7 +251,7 @@ const marchFragment = /* glsl */ `
       n = mix(n, streams, ring);
       warp = ring * (texture(uNoise, vec3(around * 0.35, r / 9000.0) + 0.61).r - 0.5) * 2.0 * spread;
       float ahead = 1.0 - smoothstep(0.9, 1.6, abs(atan(rel.y, rel.x)));
-      bunching = mix(1.0, mix(0.5, 1.3, ahead), ring);
+      bunching = mix(1.0, mix(0.5, 1.3, ahead) * uRingHaze, ring);
     }
     float clouds = mix(0.06, 2.0, smoothstep(0.34, 0.68, n));
     float h = (world.y - warp) / spread;
@@ -250,8 +265,8 @@ const marchFragment = /* glsl */ `
   vec2 dust(vec3 world) {
     float belt = haze(world);
     vec3 q = (world - uDustMin) / uDustSize;
-    vec3 edge = min(q, 1.0 - q);
-    float inside = smoothstep(0.0, 0.05, min(edge.x, min(edge.y, edge.z)));
+    vec3 edge = min(q, 1.0 - q) * uDustSize; // metres to each face
+    float inside = smoothstep(0.0, 150.0, min(edge.x, min(edge.y, edge.z)));
     // Outside the field's box there are no rock clouds: skip their lookups.
     if (inside <= 0.0) return vec2(belt, HAZE_TINT);
     // The clouds' grid is coarse and their clumps' noise repeats every few
@@ -595,6 +610,7 @@ export class PostProcess {
         uHaze: { value: settings.haze },
         uHazeHeight: { value: settings.hazeHeight },
         uHazeFlare: { value: settings.hazeFlare },
+        uRingHaze: { value: settings.ringHaze },
         uBeltCentre: { value: BELT_CENTRE },
         uAnisotropy: { value: settings.anisotropy },
         uBackscatter: { value: settings.backscatter },
@@ -722,13 +738,14 @@ export class PostProcess {
     const hi = [0, 0, 0];
     const all = [...sources];
     const rocks = all.filter((s) => s.resource);
-    for (const { position, radius, resource } of all) {
+    for (const { position, radius, resource, shed: share = 1 } of all) {
       const tint = resource ? DUST_TINT[resource] : rubbleTint(position, rocks);
       // Bigger rocks shed more, up to a point: a landmark's cloud would
       // otherwise swallow the field. Where rocks crowd together their dust
       // adds up (see DUST_FULL), so clouds follow how dense the field is.
       const sigma = resource ? 70 + Math.min(radius, 40) * 3 : 60 + Math.min(radius, 70) * 3;
-      const amount = resource ? 0.3 + Math.min(radius, 40) / 40 : 0.35 + Math.min(radius, 90) / 45;
+      const amount =
+        share * (resource ? 0.3 + Math.min(radius, 40) / 40 : 0.35 + Math.min(radius, 90) / 45);
       for (let a = 0; a < 3; a++) {
         const min = DUST_MIN.getComponent(a);
         const c = cell.getComponent(a);
@@ -810,6 +827,7 @@ export class PostProcess {
     march.uHaze!.value = s.haze;
     march.uHazeHeight!.value = s.hazeHeight;
     march.uHazeFlare!.value = s.hazeFlare;
+    march.uRingHaze!.value = s.ringHaze;
     march.uAnisotropy!.value = s.anisotropy;
     march.uBackscatter!.value = s.backscatter;
     march.uMaxDistance!.value = s.maxDistance;

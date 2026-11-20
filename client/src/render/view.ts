@@ -13,6 +13,7 @@ import { AsteroidRenderer } from "./asteroids";
 import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "./backdrop";
 import { FrameTimer, type FrameStats } from "./frame-timer";
 import { GravelRenderer } from "./gravel";
+import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
 import { LandmarkRenderer } from "./landmarks";
 import { loadModels } from "./models";
 import { MothershipRenderer } from "./mothership";
@@ -110,6 +111,8 @@ export class View {
   private readonly landmarks: LandmarkRenderer;
   private readonly ships: ShipRenderer;
   private readonly mothership = new MothershipRenderer();
+  /** The belt's rocks round the field: scenery, but they shed dust too. */
+  private readonly outskirts: OutskirtRock[] = planOutskirts();
   private placedCamera = false;
   private wasCinematic = false;
   /** Orbit distance to restore after the cinematic. */
@@ -176,6 +179,7 @@ export class View {
     this.ships = new ShipRenderer(this.particles);
     this.world.add(
       createDistantBelt(rockTextures),
+      createOutskirts(rockTextures, this.outskirts),
       this.landmarks.group,
       this.asteroids.group,
       this.gravel.group,
@@ -325,7 +329,11 @@ export class View {
     this.landmarks.sync(state.field);
     if (state.field.generation !== this.dustGeneration && state.field.asteroids.size > 0) {
       this.dustGeneration = state.field.generation;
-      this.post.setDustSources([...state.field.asteroids.values(), ...state.field.landmarks]);
+      this.post.setDustSources([
+        ...state.field.asteroids.values(),
+        ...state.field.landmarks,
+        ...this.outskirts,
+      ]);
     }
     this.ships.sync(ships, states, (id) => this.rock(id), time, dt);
     this.particles.update(dt);
