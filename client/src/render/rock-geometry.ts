@@ -269,13 +269,15 @@ export function randomLandmarkShape(random: () => number): LandmarkShape {
 /**
  * Asteroid archetypes, picked per shape so the field isn't one kind of rock:
  * counts are [min, max], other ranges [min, max). `stretch` scales y and z
- * (x is the long axis, then everything is normalised).
+ * (x is the long axis, then everything is normalised). `cuts` are big
+ * fracture planes; `chips` small ones flaking off whatever sticks out.
  */
 const ROCK_ARCHETYPES = [
   // Blocky fragments: lots of flat fracture faces. The commonest.
   {
     weight: 3,
     cuts: [7, 13],
+    chips: [18, 30],
     offset: [0.6, 0.86],
     lumps: 0.26,
     craters: [0, 2],
@@ -291,6 +293,7 @@ const ROCK_ARCHETYPES = [
   {
     weight: 1,
     cuts: [5, 9],
+    chips: [12, 22],
     offset: [0.55, 0.8],
     lumps: 0.18,
     craters: [0, 1],
@@ -306,6 +309,7 @@ const ROCK_ARCHETYPES = [
   {
     weight: 1.5,
     cuts: [0, 3],
+    chips: [6, 12],
     offset: [0.75, 0.9],
     lumps: 0.34,
     craters: [1, 4],
@@ -321,6 +325,7 @@ const ROCK_ARCHETYPES = [
   {
     weight: 1,
     cuts: [6, 10],
+    chips: [14, 24],
     offset: [0.6, 0.85],
     lumps: 0.2,
     craters: [0, 2],
@@ -336,6 +341,7 @@ const ROCK_ARCHETYPES = [
   {
     weight: 1,
     cuts: [2, 5],
+    chips: [10, 18],
     offset: [0.8, 0.95],
     lumps: 0.16,
     craters: [0, 2],
@@ -351,6 +357,7 @@ const ROCK_ARCHETYPES = [
   {
     weight: 1,
     cuts: [2, 5],
+    chips: [10, 18],
     offset: [0.75, 0.92],
     lumps: 0.2,
     craters: [4, 7],
@@ -388,8 +395,14 @@ function rockShape(
   const lobeOffset = range([0.38, 0.48]);
   const lobeRadius = lobeOffset + range([0.15, 0.24]);
   const stretch = new THREE.Vector3(1, range(kind.stretch[0]), range(kind.stretch[1]));
+  // Drawn after everything above, so adding chips left each shape's big
+  // features where they were.
+  const chips = Array.from({ length: count(kind.chips) }, () => ({
+    normal: randomDirection(random),
+    depth: range([0.03, 0.1]),
+  }));
 
-  const radius: RadiusFn = (v) => {
+  const body: RadiusFn = (v) => {
     let base = 1;
     if (kind.lobes) {
       // Where a ray from the centre leaves either sphere; the further one.
@@ -413,6 +426,22 @@ function rockShape(
       const d = v.angleTo(c.centre) / c.size;
       if (d < 1) r -= c.depth * (1 - d * d);
       else if (d < 1.3) r += c.depth * 0.3 * Math.sin(((d - 1) / 0.3) * Math.PI);
+    }
+    return r;
+  };
+  // Chips: small flat faces a few per cent below the surface they cut, so
+  // the outline stays angular from afar (5–15% of the rock across), where
+  // the surface texture has blurred away.
+  const chipPlanes = chips.map((c) => ({
+    normal: c.normal,
+    offset: body(c.normal) * (1 - c.depth),
+  }));
+
+  const radius: RadiusFn = (v) => {
+    let r = body(v);
+    for (const chip of chipPlanes) {
+      const cos = v.dot(chip.normal);
+      if (cos > 0.3) r = smoothMin(r, chip.offset / cos, 0.008);
     }
     // Grit over everything, fracture faces included.
     r += 0.016 * noise.fbm(v.x * 7 + 5, v.y * 7, v.z * 7, 3);

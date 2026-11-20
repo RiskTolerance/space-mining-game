@@ -3,7 +3,7 @@ import * as THREE from "three";
 import type { Resource } from "../net/protocol/Resource";
 import type { RockTextures } from "./rock-textures";
 
-/** "rubble" is distant scenery (instanced, no detail); "landmark" a rubble pile up close. */
+/** "rubble" is instanced gravel and scenery (far relief only); "landmark" a rubble pile up close. */
 export type RockKind = Resource | "rubble" | "landmark";
 
 const DEFINE: Record<RockKind, string> = {
@@ -26,6 +26,23 @@ const vertexPars = /* glsl */ `
   varying vec3 vRockPos;
   varying vec3 vRockNormal;
   varying float vRockCavity;
+  varying mat3 vRockNormalMatrix;
+`;
+
+/**
+ * Takes object-space normals to view space, instance transform included
+ * (three's instancing does the same to vertex normals).
+ */
+const normalMatrixVertex = /* glsl */ `
+  #ifdef USE_INSTANCING
+    mat3 rockInstance = mat3(instanceMatrix);
+    vRockNormalMatrix = normalMatrix * rockInstance * mat3(
+      vec3(1.0 / dot(rockInstance[0], rockInstance[0]), 0.0, 0.0),
+      vec3(0.0, 1.0 / dot(rockInstance[1], rockInstance[1]), 0.0),
+      vec3(0.0, 0.0, 1.0 / dot(rockInstance[2], rockInstance[2])));
+  #else
+    vRockNormalMatrix = normalMatrix;
+  #endif
 `;
 
 const fragmentPars = /* glsl */ `
@@ -36,9 +53,34 @@ const fragmentPars = /* glsl */ `
   varying vec3 vRockPos;
   varying vec3 vRockNormal;
   varying float vRockCavity;
-  #ifdef ROCK_DETAIL
-    uniform mat3 normalMatrix;
-  #endif
+  varying mat3 vRockNormalMatrix;
+
+  // Far relief: the detail texture at whatever scale keeps a tile about
+  // FAR_TILE_PIXELS across on screen, so distant rocks stay rough instead of
+  // shading like smooth pebbles. Never finer than FAR_MIN_TILE (pattern
+  // metres): closer than that, the fixed layers have it covered.
+  const float FAR_TILE_PIXELS = 96.0;
+  const float FAR_MIN_TILE = 14.0;
+  const float FAR_RELIEF = 2.0;
+
+  // One triplanar sample at a tile size: returns the plane-weighted texel and
+  // each plane's tangent normal. Explicit gradients keep mip selection right
+  // inside branches and across jumps in tile size.
+  vec4 rockTriplanar(vec3 p, vec3 dpdx, vec3 dpdy, vec3 w, float tile, vec2 ox, vec2 oy, vec2 oz,
+                     out vec2 tx, out vec2 ty, out vec2 tz) {
+    float s = 1.0 / tile;
+    // A plane with no weight reads as flat ground.
+    vec4 x = vec4(0.5);
+    vec4 y = vec4(0.5);
+    vec4 z = vec4(0.5);
+    if (w.x > 0.0) x = textureGrad(uRockDetail, p.zy * s + ox, dpdx.zy * s, dpdy.zy * s);
+    if (w.y > 0.0) y = textureGrad(uRockDetail, p.xz * s + oy, dpdx.xz * s, dpdy.xz * s);
+    if (w.z > 0.0) z = textureGrad(uRockDetail, p.xy * s + oz, dpdx.xy * s, dpdy.xy * s);
+    tx = x.xy * 2.0 - 1.0;
+    ty = y.xy * 2.0 - 1.0;
+    tz = z.xy * 2.0 - 1.0;
+    return x * w.x + y * w.y + z * w.z;
+  }
 
   struct RockSurface {
     vec3 albedo;
@@ -59,50 +101,92 @@ const fragmentPars = /* glsl */ `
     float hMacro = 0.5;
     float hMicro = 0.5;
     float pits = 0.0;
-    vec3 detailNormal = n;
+    // Triplanar weights. Planes under 3% get none (the rest renormalised, so
+    // blends stay continuous) and their samples are skipped.
+    vec3 w = pow(abs(n), vec3(4.0));
+    w /= w.x + w.y + w.z;
+    w = max(w - 0.03, 0.0);
+    w /= w.x + w.y + w.z;
+    vec2 tx = vec2(0.0);
+    vec2 ty = vec2(0.0);
+    vec2 tz = vec2(0.0);
+    vec2 sx, sy, sz;
+
+    // Pattern metres per pixel. Every layer samples with explicit gradients,
+    // so a layer can be skipped where it has no weight.
+    vec3 dpdx = dFdx(p);
+    vec3 dpdy = dFdy(p);
+    float footprint = max(max(length(dpdx), length(dpdy)), 1e-6);
 
     #ifdef ROCK_DETAIL
-      // Triplanar relief at two scales: ~7 m and ~1.6 m tiles.
-      vec3 w = pow(abs(n), vec3(4.0));
-      w /= w.x + w.y + w.z;
-      const float MACRO = 1.0 / 7.0;
-      const float MICRO = 1.0 / 1.6;
-      vec4 ax = texture(uRockDetail, p.zy * MACRO);
-      vec4 ay = texture(uRockDetail, p.xz * MACRO);
-      vec4 az = texture(uRockDetail, p.xy * MACRO);
-      vec4 bx = texture(uRockDetail, p.zy * MICRO + 0.31);
-      vec4 by = texture(uRockDetail, p.xz * MICRO + 0.57);
-      vec4 bz = texture(uRockDetail, p.xy * MICRO + 0.73);
-
-      vec2 tx = ((ax.xy * 2.0 - 1.0) + (bx.xy * 2.0 - 1.0) * 0.7) * uRockRelief;
-      vec2 ty = ((ay.xy * 2.0 - 1.0) + (by.xy * 2.0 - 1.0) * 0.7) * uRockRelief;
-      vec2 tz = ((az.xy * 2.0 - 1.0) + (bz.xy * 2.0 - 1.0) * 0.7) * uRockRelief;
+      // Triplanar relief at fixed scales, ~7 m and ~1.6 m tiles (and ~38 m on
+      // landmarks), each fading out as its tile shrinks under 8 pixels.
+      float macroFade = smoothstep(4.0, 8.0, 7.0 / footprint);
+      if (macroFade > 0.0) {
+        vec4 a = rockTriplanar(p, dpdx, dpdy, w, 7.0, vec2(0.0), vec2(0.0), vec2(0.0), sx, sy, sz);
+        tx += sx * macroFade;
+        ty += sy * macroFade;
+        tz += sz * macroFade;
+        hMacro = mix(0.5, a.z, macroFade);
+        pits = macroFade * clamp((a.w - 0.5) * 2.0, 0.0, 1.0);
+      }
+      float microFade = smoothstep(4.0, 8.0, 1.6 / footprint);
+      if (microFade > 0.0) {
+        vec4 b = rockTriplanar(p, dpdx, dpdy, w, 1.6, vec2(0.31), vec2(0.57), vec2(0.73), sx, sy, sz);
+        float k = 0.7 * microFade;
+        tx += sx * k;
+        ty += sy * k;
+        tz += sz * k;
+        hMicro = mix(0.5, b.z, microFade);
+        pits = max(pits, microFade * clamp((b.w - 0.5) * 2.0, 0.0, 1.0));
+      }
       #ifdef ROCK_LANDMARK
-        // Landmarks are big enough to need a coarser relief too: ~38 m tiles.
-        const float MEGA = 1.0 / 38.0;
-        vec4 cx = texture(uRockDetail, p.zy * MEGA + 0.13);
-        vec4 cy = texture(uRockDetail, p.xz * MEGA + 0.41);
-        vec4 cz = texture(uRockDetail, p.xy * MEGA + 0.67);
-        tx += (cx.xy * 2.0 - 1.0) * 1.2 * uRockRelief;
-        ty += (cy.xy * 2.0 - 1.0) * 1.2 * uRockRelief;
-        tz += (cz.xy * 2.0 - 1.0) * 1.2 * uRockRelief;
+        float megaFade = smoothstep(4.0, 8.0, 38.0 / footprint);
+        if (megaFade > 0.0) {
+          vec4 c = rockTriplanar(p, dpdx, dpdy, w, 38.0, vec2(0.13), vec2(0.41), vec2(0.67), sx, sy, sz);
+          float k = 1.2 * megaFade;
+          tx += sx * k;
+          ty += sy * k;
+          tz += sz * k;
+          hMacro = mix(hMacro, c.z, 0.5 * megaFade);
+        }
       #endif
-      // Whiteout blend: swizzle each plane's tangent normal into object space.
-      vec3 nx = vec3(tx + n.zy, n.x);
-      vec3 ny = vec3(ty + n.xz, n.y);
-      vec3 nz = vec3(tz + n.xy, n.z);
-      detailNormal = normalize(nx.zyx * w.x + ny.xzy * w.y + nz.xyz * w.z);
-
-      hMacro = dot(vec3(ax.z, ay.z, az.z), w);
-      #ifdef ROCK_LANDMARK
-        hMacro = mix(hMacro, dot(vec3(cx.z, cy.z, cz.z), w), 0.5);
-      #endif
-      hMicro = dot(vec3(bx.z, by.z, bz.z), w);
-      pits = max(dot(vec3(ax.w, ay.w, az.w), w), dot(vec3(bx.w, by.w, bz.w), w));
-      pits = clamp((pits - 0.5) * 2.0, 0.0, 1.0);
+      tx *= uRockRelief;
+      ty *= uRockRelief;
+      tz *= uRockRelief;
     #endif
 
-    float h = clamp(hMacro + 0.6 * (hMicro - 0.5), 0.0, 1.0);
+    // Far relief, blended between two power-of-two tile sizes as the
+    // footprint changes, fading in as the fixed layers blur away.
+    float level = log2(footprint * FAR_TILE_PIXELS / FAR_MIN_TILE);
+    float farWeight = smoothstep(-1.0, 0.0, level);
+    float hFar = 0.5;
+    if (farWeight > 0.0) {
+      float octave = floor(level);
+      float blend = level - octave;
+      float tile = FAR_MIN_TILE * exp2(octave);
+      // Each tile size gets its own offset, so the scales don't line up.
+      vec2 oa = fract(vec2(0.618, 0.382) * octave);
+      vec2 ob = fract(vec2(0.618, 0.382) * (octave + 1.0));
+      vec2 fbx, fby, fbz;
+      vec4 fa = rockTriplanar(p, dpdx, dpdy, w, tile, oa, oa.yx, -oa, sx, sy, sz);
+      vec4 fb = rockTriplanar(p, dpdx, dpdy, w, tile * 2.0, ob, ob.yx, -ob, fbx, fby, fbz);
+      float farRelief = farWeight * FAR_RELIEF * uRockRelief;
+      tx += mix(sx, fbx, blend) * farRelief;
+      ty += mix(sy, fby, blend) * farRelief;
+      tz += mix(sz, fbz, blend) * farRelief;
+      vec4 farDetail = mix(fa, fb, blend);
+      hFar = farDetail.z;
+      pits = max(pits, farWeight * clamp((farDetail.w - 0.5) * 2.0, 0.0, 1.0));
+    }
+
+    // Whiteout blend: swizzle each plane's tangent normal into object space.
+    vec3 nx = vec3(tx + n.zy, n.x);
+    vec3 ny = vec3(ty + n.xz, n.y);
+    vec3 nz = vec3(tz + n.xy, n.z);
+    vec3 detailNormal = normalize(nx.zyx * w.x + ny.xzy * w.y + nz.xyz * w.z);
+
+    float h = clamp(hMacro + 0.6 * (hMicro - 0.5) + 0.8 * farWeight * (hFar - 0.5), 0.0, 1.0);
     float hollow = smoothstep(0.5, 0.85, cav);
     float edge = smoothstep(0.5, 0.2, cav);
     float occlusion = (1.0 - 0.65 * hollow) * (1.0 - 0.45 * pits);
@@ -193,10 +277,11 @@ export function rockMaterial(
   /** Metres per unit of the geometry, for the surface patterns; see PATTERN_SCALE. */
   patternScale = PATTERN_SCALE,
 ): THREE.MeshStandardMaterial {
-  const detail = kind !== "rubble";
   const material = new THREE.MeshStandardMaterial({ name: `rock-${kind}` });
   material.defines = { [DEFINE[kind]]: "", PATTERN_SCALE: patternScale.toFixed(1) };
-  if (detail) material.defines.ROCK_DETAIL = "";
+  // Rubble (gravel, the distant belt) is too small or too far for the fixed
+  // layers to show; the far relief alone does.
+  if (kind !== "rubble") material.defines.ROCK_DETAIL = "";
 
   const uniforms = {
     uRockDetail: { value: textures.detail },
@@ -215,7 +300,7 @@ export function rockMaterial(
       )
       .replace(
         "#include <begin_vertex>",
-        "#include <begin_vertex>\nvRockPos = position * PATTERN_SCALE;\nvRockCavity = cavity;",
+        `#include <begin_vertex>\nvRockPos = position * PATTERN_SCALE;\nvRockCavity = cavity;\n${normalMatrixVertex}`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${fragmentPars}`)
@@ -234,9 +319,7 @@ export function rockMaterial(
       )
       .replace(
         "#include <normal_fragment_maps>",
-        detail
-          ? "#include <normal_fragment_maps>\nnormal = normalize(normalMatrix * rock.normal);"
-          : "#include <normal_fragment_maps>",
+        "#include <normal_fragment_maps>\nnormal = normalize(vRockNormalMatrix * rock.normal);",
       );
   };
   material.userData.rockOffset = uniforms.uRockOffset.value;
