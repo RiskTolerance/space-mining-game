@@ -11,7 +11,8 @@
     "build": "cargo build --release -p server && bun run --filter client build",
     "start": "./target/release/server",
     "gen:protocol": "cargo test -p server export_bindings",
-    "check": "cargo fmt --check && cargo test && cargo clippy --all-targets -- -D warnings && vp check && bun run --filter client check",
+    "gen:rock-shapes": "bun client/scripts/gen-rock-shapes.ts",
+    "check": "cargo fmt --check && cargo test && cargo clippy --all-targets -- -D warnings && vp check && bun run --filter client check && bun client/scripts/gen-rock-shapes.ts --check",
     "check:protocol": "sh scripts/check-protocol.sh",
     "prepare": "vp config"
   },

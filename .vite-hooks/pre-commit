@@ -3,3 +3,7 @@ vp staged
 if git diff --cached --name-only | grep -qx 'server/src/protocol.rs'; then
   sh scripts/check-protocol.sh
 fi
+# The server's rock surface table follows the client's asteroid shapes.
+if git diff --cached --name-only | grep -qE '^client/src/render/(rock-geometry|noise)\.ts$'; then
+  bun client/scripts/gen-rock-shapes.ts --check
+fi

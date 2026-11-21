@@ -14,6 +14,19 @@ const OUTER_RADIUS = 1.05;
 type RadiusFn = (dir: THREE.Vector3) => number;
 
 /**
+ * The asteroid shapes: one seed each, shared by every asteroid whatever its
+ * resource, drawn at these icosphere subdivisions (close up, then far). The
+ * server picks each rock's shape and collides against a table of their
+ * surfaces (`bun run gen:rock-shapes`), so changing a shape means
+ * regenerating that table.
+ */
+export const ASTEROID_SHAPE_SEEDS: readonly number[] = Array.from(
+  { length: 18 },
+  (_, s) => s * 7919 + 17,
+);
+export const ASTEROID_DETAILS: readonly number[] = [22, 7];
+
+/**
  * One rock shape at several levels of detail (icosphere subdivisions), all
  * scaled together so they line up. About 1 m in radius; the furthest point
  * sits at 1.05.
@@ -26,19 +39,42 @@ type RadiusFn = (dir: THREE.Vector3) => number;
  * Each geometry carries a `cavity` attribute: 0.5 is flush with the
  * surrounding surface, toward 1 is a hollow, toward 0 an exposed edge.
  */
-export function rockGeometries(seed: number, details: number[]): THREE.BufferGeometry[] {
-  const random = mulberry32(seed);
-  const { radius, stretch } = rockShape(seed, random);
-
-  const meshes = details.map((detail) => displacedSphere(detail, radius, stretch));
-  let furthest = 0;
-  for (const mesh of meshes) furthest = Math.max(furthest, mesh.furthest);
-  const scale = OUTER_RADIUS / furthest;
-
+export function rockGeometries(seed: number, details: readonly number[]): THREE.BufferGeometry[] {
+  const { meshes, scale } = scaledRock(seed, details);
   return meshes.map(({ geometry, detail }) => {
     geometry.scale(scale, scale, scale);
     return finish(geometry, Math.max(1, Math.round(detail / 3)));
   });
+}
+
+/**
+ * How far out a rock shape's surface is along a unit direction, as
+ * `rockGeometries(seed, details)` draws it, in its units (the collision
+ * radius is 1). For the server's surface table (scripts/gen-rock-shapes.ts).
+ */
+export function rockSurface(
+  seed: number,
+  details: readonly number[],
+): (dir: THREE.Vector3) => number {
+  const { radius, stretch, scale } = scaledRock(seed, details);
+  const v = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  return (dir) => {
+    // The mesh puts unit direction v at stretch ⊙ v · r(v), so the point
+    // along `dir` comes from the v parallel to dir ÷ stretch.
+    v.copy(dir).divide(stretch).normalize();
+    return scale * radius(v) * p.copy(v).multiply(stretch).length();
+  };
+}
+
+/** A rock shape, its meshes at `details`, and the scale that puts its furthest point at OUTER_RADIUS. */
+function scaledRock(seed: number, details: readonly number[]) {
+  const random = mulberry32(seed);
+  const { radius, stretch } = rockShape(seed, random);
+  const meshes = details.map((detail) => displacedSphere(detail, radius, stretch));
+  let furthest = 0;
+  for (const mesh of meshes) furthest = Math.max(furthest, mesh.furthest);
+  return { radius, stretch, meshes, scale: OUTER_RADIUS / furthest };
 }
 
 /** A single level of detail; see `rockGeometries`. */

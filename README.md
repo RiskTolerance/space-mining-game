@@ -52,14 +52,15 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 
 ## Commands
 
-|                        |                                                                                    |
-| ---------------------- | ---------------------------------------------------------------------------------- |
-| `bun run dev`          | Server + client with hot reload (client only; restart the server for Rust changes) |
-| `bun run check`        | Rust format check, tests and clippy, then `vp check` (format, lint, type check)    |
-| `bunx vp check --fix`  | Auto-fix formatting and fixable lint issues                                        |
-| `bun run gen:protocol` | Regenerate the TypeScript protocol types from Rust                                 |
-| `bun run build`        | Release server binary + client bundle in `client/dist`                             |
-| `bun run start`        | Run the release server; it serves `client/dist` at http://localhost:3000           |
+|                           |                                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `bun run dev`             | Server + client with hot reload (client only; restart the server for Rust changes)                                                   |
+| `bun run check`           | Rust format check, tests and clippy, `vp check` (format, lint, type check), svelte-check, and that the rock surface table is current |
+| `bunx vp check --fix`     | Auto-fix formatting and fixable lint issues                                                                                          |
+| `bun run gen:protocol`    | Regenerate the TypeScript protocol types from Rust                                                                                   |
+| `bun run gen:rock-shapes` | Regenerate the server's table of asteroid surfaces from the client's rock shapes                                                     |
+| `bun run build`           | Release server binary + client bundle in `client/dist`                                                                               |
+| `bun run start`           | Run the release server; it serves `client/dist` at http://localhost:3000                                                             |
 
 ## Toolchain
 
@@ -153,4 +154,4 @@ The client relies on these names:
 
 The tug also carries `Drive`, `Dock`, `Capture` (the server's `CATCH_POINT`), `StowAft` and `StowForward` for later. The local player's own tug is drawn whole in the cockpit pass (`render/cockpit.ts`), so its interior is part of the model.
 
-The server doesn't load models. Its shapes are matched by hand: the Meridian's collision capsule (radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) to the whitebox, and the bay berths (`STOWED_OFFSET`, `BERTH_SPACING`) to the Sidecar's 20.3 m length. A tug collides with rocks as a box round the Sidecar's hull (`HULL_BOX_CENTRE`, `HULL_BOX_HALF`) and with freed blocks as four boxes that leave the cargo deck open (`HULL_PARTS`). Blocks are caught at the `Capture` anchor over the deck (`CATCH_POINT`), and the laser's range and arc are measured from its cutting head (`CUTTING_HEAD`); both go to the client in `Rules`. Keep them all in step with the model.
+The server doesn't load models. Its shapes are matched by hand: the Meridian's collision capsule (radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) to the whitebox, and the bay berths (`STOWED_OFFSET`, `BERTH_SPACING`) to the Sidecar's 20.3 m length. Asteroids are the one shape the server shares rather than matches: it collides against a table of the client's 18 procedural rock shapes, generated from `client/src/render/rock-geometry.ts` by `bun run gen:rock-shapes` into `server/src/game/rock_shapes.bin`, and picks and sends each rock's shape. A tug collides with rocks as a box round the Sidecar's hull (`HULL_BOX_CENTRE`, `HULL_BOX_HALF`) and with freed blocks as four boxes that leave the cargo deck open (`HULL_PARTS`). Blocks are caught at the `Capture` anchor over the deck (`CATCH_POINT`), and the laser's range and arc are measured from its cutting head (`CUTTING_HEAD`); both go to the client in `Rules`. Keep them all in step with the model.

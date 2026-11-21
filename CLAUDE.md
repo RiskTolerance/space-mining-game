@@ -7,6 +7,7 @@ Rust (axum + tokio) authoritative server, three.js + TypeScript client with a Sv
 - `server/src/protocol.rs` is the single source of truth for wire messages. Never hand-edit `client/src/net/protocol/*`: change the Rust, then run `bun run gen:protocol`. Bump `PROTOCOL_VERSION` when a message changes shape; the client refuses to play against a different version. The pre-commit hook fails if `protocol.rs` is staged without its regenerated TypeScript.
 - Game state lives only inside the game loop task (`server/src/game/`). Connections talk to it through `Command`s, never shared state or locks.
 - Only `protocol::encode`/`decode` and `client/src/net/codec.ts` know the wire format.
+- The server collides against asteroids as the client draws them, through `server/src/game/rock_shapes.bin`, generated from `client/src/render/rock-geometry.ts`. After changing an asteroid shape, run `bun run gen:rock-shapes`; `bun run check` and the pre-commit hook fail on a stale table.
 - Coordinates: metres, right-handed, +Y up, -Z forward. `f64` on the server.
 - Develop and measure performance at the default graphics settings (Esc in game): 1080p, Subtle bloom, High lighting. The other settings are player options, not the target.
 - Before changing the belt's rocks, dust, sky or light, or building another level's scene, read `docs/design/belt-rendering.md`: the constants that set each level's look, which ones are coupled, and the mistakes already made.
@@ -20,6 +21,7 @@ Rust (axum + tokio) authoritative server, three.js + TypeScript client with a Sv
 - `bun run dev`: server on :3000, Vite+ dev server on :5173 (open the latter)
 - `bun run check`: `cargo fmt --check`, cargo test, clippy, `vp check`, svelte-check. Run it before calling work done. `cargo fmt` fixes Rust formatting (120 columns, `rustfmt.toml`).
 - `bunx vp check --fix`: fix formatting/lint
+- `bun run gen:rock-shapes`: regenerate the server's asteroid surface table
 
 AGENTS.md below is Vite+'s generic guide. In this repo: `vp` is local, so run it as `bunx vp` or through package scripts; install with `bun install`, not `vp install`; and there are no JS tests yet, so `vp test` finds nothing.
 

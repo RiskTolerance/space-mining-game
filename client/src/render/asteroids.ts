@@ -5,16 +5,13 @@ import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
 import { mulberry32 } from "./noise";
+import { ASTEROID_DETAILS, ASTEROID_SHAPE_SEEDS } from "./rock-geometry";
 import { rockMaterial, varyRock } from "./rock-material";
 import { loadRockShapes } from "./rock-shapes";
 import type { RockTextures } from "./rock-textures";
 import { RockScars } from "./scars";
 
-/** Distinct rock shapes, shared by every asteroid whatever its resource. */
-const SHAPES = 18;
-/** Icosphere subdivisions: close up, and from further than LOD_RADII radii away. */
-const NEAR_DETAIL = 22;
-const FAR_DETAIL = 7;
+/** Rocks switch to their far detail (ASTEROID_DETAILS) from further than this many radii away. */
 const LOD_RADII = 10;
 /**
  * Metres per unit of a freed block's chunk mesh, for its surface pattern: a
@@ -62,8 +59,7 @@ export class AsteroidRenderer {
 
   constructor(textures: RockTextures) {
     this.textures = textures;
-    const seeds = Array.from({ length: SHAPES }, (_, s) => s * 7919 + 17);
-    void loadRockShapes(seeds, [NEAR_DETAIL, FAR_DETAIL]).then((levels) => {
+    void loadRockShapes([...ASTEROID_SHAPE_SEEDS], [...ASTEROID_DETAILS]).then((levels) => {
       this.shapes = levels.map(([near, far]) => ({ near: near!, far: far! }));
     });
   }
@@ -174,7 +170,10 @@ export class AsteroidRenderer {
 
   private createRock(asteroid: AsteroidState, shapes: Shape[]): RockVisual {
     const random = mulberry32(asteroid.id * 2654435761);
-    const shape = shapes[Math.floor(random() * shapes.length)]!;
+    // The server picks the shape (it collides against it); this draw picked
+    // it once, and stays so each rock keeps its tone.
+    random();
+    const shape = shapes[asteroid.shape % shapes.length]!;
     // A material per rock (one shader program per resource) for its own tone.
     const material = rockMaterial(asteroid.resource, this.textures);
     varyRock(material, random);

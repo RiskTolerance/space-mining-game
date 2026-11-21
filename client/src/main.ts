@@ -388,6 +388,13 @@ view.start((dt, now) => {
       const cut = pickTarget(field, cuttingHead, look.forward(aim), laser, job);
       target = cut?.asteroid.id === job ? cut : null;
     }
+    // Measured to the rock as drawn, as the server measures it, not to its
+    // bounding sphere: a long rock's side can be well inside that.
+    const drawn = target ? view.rock(target.asteroid.id)?.surface(cuttingHead) : undefined;
+    if (target && drawn) {
+      const distance = drawn.distanceTo(cuttingHead);
+      target = { ...target, distance, inRange: distance <= laser.range };
+    }
   }
   sendInput(now, {
     flying,

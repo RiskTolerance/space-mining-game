@@ -42,6 +42,7 @@ use std::f64::consts::{PI, TAU};
 use glam::{DQuat, DVec3};
 
 use super::field::Rng;
+use super::shapes;
 use crate::protocol::{EntityId, Resource};
 
 // Catching.
@@ -216,10 +217,13 @@ pub struct ParentRock {
     /// hold nothing to cut in level 1.
     pub resource: Option<Resource>,
     pub position: DVec3,
-    /// Collision and drawing radius, m. Fixed: a hold's worth of blocks is a
-    /// few metres of a rock tens of metres across, so cuts scar a rock rather
-    /// than shrink it.
+    /// Collision and drawing radius, m: the client draws the rock at this
+    /// scale. Fixed: a hold's worth of blocks is a few metres of a rock tens
+    /// of metres across, so cuts scar a rock rather than shrink it.
     pub radius: f64,
+    /// Which of the client's asteroid shapes it's drawn as ([`shapes`]), and
+    /// so collides as. `None`: a sphere of `radius`.
+    pub shape: Option<u8>,
     /// Dynamic mass, t: density × volume, close to the real rock's.
     pub mass: f64,
     /// Workable tonnage at generation, t: the yield the cutter can free as blocks.
@@ -273,6 +277,37 @@ impl ParentRock {
 
     pub fn angular_velocity(&self) -> DVec3 {
         self.spin_axis * self.spin_rate
+    }
+
+    /// How far out its surface is towards `point`, m: the rock as drawn,
+    /// from about a quarter of `radius` on a shard's thin side to a little
+    /// past it at its furthest.
+    pub fn surface_towards(&self, point: DVec3) -> f64 {
+        self.surface_along(point - self.position)
+    }
+
+    /// How far out its surface is along `dir` (world space, any length), m.
+    pub fn surface_along(&self, dir: DVec3) -> f64 {
+        match self.shape {
+            Some(shape) => self.radius * shapes::surface(shape, self.orientation().inverse() * dir),
+            None => self.radius,
+        }
+    }
+
+    /// The outward normal of its surface along `dir` (world space), as drawn.
+    pub fn normal_along(&self, dir: DVec3) -> DVec3 {
+        match self.shape {
+            Some(shape) => {
+                let turn = self.orientation();
+                turn * shapes::normal(shape, turn.inverse() * dir)
+            }
+            None => dir.try_normalize().unwrap_or(DVec3::Y),
+        }
+    }
+
+    /// Nothing of it reaches further from its centre than this, m.
+    pub fn outer_radius(&self) -> f64 {
+        if self.shape.is_some() { self.radius * shapes::OUTER } else { self.radius }
     }
 
     /// Seconds per turn: also the time between lathe passes.
@@ -424,8 +459,8 @@ impl Block {
             mass,
             grade: freed.grade.clamp(0.0, 1.0),
             half_extents,
-            // Just clear of the parent's collision sphere, off the face.
-            position: parent.position + normal * (parent.radius + half_extents.length()),
+            // Just clear of the parent's surface, off the face.
+            position: parent.position + normal * (parent.surface_along(normal) + half_extents.length()),
             velocity: parent.velocity_at(freed.point) + normal * pop + shove,
             // A slab off the face: thinnest along the normal.
             orientation: DQuat::from_rotation_arc(DVec3::Z, normal),
@@ -522,16 +557,23 @@ impl Block {
     /// and its surface may be moving, so the bounce is against that.
     fn bounce_off(&mut self, rock: &ParentRock) {
         let offset = self.position - rock.position;
-        let min_distance = rock.radius + self.radius();
-        if offset.length() >= min_distance {
+        if offset.length() >= rock.outer_radius() + self.radius() {
             return;
         }
         let normal = offset.try_normalize().unwrap_or(DVec3::Y);
+        // Its surface below the block, taken as flat across it.
+        let below = rock.surface_along(normal);
+        let min_distance = below + self.radius();
+        if offset.length() >= min_distance {
+            return;
+        }
         self.position = rock.position + normal * min_distance;
-        let surface = rock.velocity_at(rock.position + normal * rock.radius);
-        let into = (self.velocity - surface).dot(normal);
+        let surface = rock.velocity_at(rock.position + normal * below);
+        // It bounces off the face, which may lean away from the centre.
+        let face = rock.normal_along(normal);
+        let into = (self.velocity - surface).dot(face);
         if into < 0.0 {
-            self.velocity -= normal * into * (1.0 + BLOCK_BOUNCE);
+            self.velocity -= face * into * (1.0 + BLOCK_BOUNCE);
         }
     }
 
@@ -764,7 +806,7 @@ impl Rocks {
         parent.mass -= mass;
         let block = Block::freed(id, parent, resource, freed, mass);
         let at = parent.orientation().inverse() * (freed.point - parent.position);
-        let at = at.try_normalize().map_or(at, |dir| dir * parent.radius);
+        let at = at.try_normalize().map_or(at, |dir| dir * parent.surface_along(parent.orientation() * dir));
         parent.cuts.push(CutMark { at, radius: block.half_extents.x * 1.5 });
         if parent.cuts.len() > MAX_CUT_MARKS {
             parent.cuts.remove(0);
@@ -1040,12 +1082,13 @@ pub fn generate_field(seed: u64) -> Field {
 /// mass of density × volume, and a spin about a random axis with a period
 /// drawn as [`generate_field`] draws a monolith's. `rng` should be its own
 /// stream, so these draws never move a rock.
-pub fn parent_from(rock: &super::field::Rock, rng: &mut Rng) -> ParentRock {
+pub fn parent_from(id: EntityId, rock: &super::field::Rock, rng: &mut Rng) -> ParentRock {
     ParentRock {
         class: RockClass::Monolith,
         resource: Some(rock.resource),
         position: rock.position,
         radius: rock.radius,
+        shape: Some(shapes::shape_of(id)),
         mass: density(rock.resource) * sphere_volume(rock.radius),
         workable: rock.tonnes,
         remaining: rock.tonnes,
@@ -1114,6 +1157,7 @@ fn place_landmarks(rng: &mut Rng, rocks: &mut Vec<ParentRock>) {
             resource: None,
             position,
             radius,
+            shape: None,
             mass: density * sphere_volume(radius),
             workable: 0.0,
             remaining: 0.0,
@@ -1146,6 +1190,7 @@ fn place_monoliths(rng: &mut Rng, kind: &Kind, rocks: &mut Vec<ParentRock>) {
             resource: Some(kind.resource),
             position,
             radius,
+            shape: None,
             mass,
             workable,
             remaining: workable,
@@ -1227,6 +1272,7 @@ mod tests {
             resource: Some(Resource::Iron),
             position: DVec3::ZERO,
             radius: 20.0,
+            shape: None,
             mass: 7.9 * sphere_volume(20.0),
             workable: 200.0,
             remaining: 200.0,
@@ -1646,6 +1692,39 @@ mod tests {
     }
 
     #[test]
+    fn a_block_comes_free_off_the_rock_as_drawn_and_rests_there() {
+        // The thinnest side of any shape, along an axis: drawn well inside its sphere.
+        let axes = [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z];
+        let (shape, dir) = (0..shapes::count() as u8)
+            .flat_map(|s| axes.map(|d| (s, d)))
+            .min_by(|a, b| shapes::surface(a.0, a.1).total_cmp(&shapes::surface(b.0, b.1)))
+            .unwrap();
+        let rock = ParentRock { shape: Some(shape), ..rock(1e-6) };
+        let surface = rock.surface_along(dir);
+        assert!(surface < 0.5 * rock.radius, "a thin side: {surface} m of {}", rock.radius);
+
+        let mut rocks = rocks_with(rock);
+        let freed = BlockFreed { point: dir * surface, direction: -dir, ..clean_cut() };
+        assert!(rocks.free_block(BLOCK, &freed));
+        let block = rocks.block(BLOCK).unwrap();
+        let gap = block.position.dot(dir) - block.radius() - surface;
+        assert!(gap.abs() < 1e-9, "it starts {gap} m off the face, not off the sphere");
+        let scar = rocks.parent(PARENT).unwrap().cuts[0].at;
+        assert!((scar.length() - surface).abs() < 1e-9, "the scar is on the face");
+
+        // Held against the face, it stays there rather than being thrown out
+        // to the collision sphere.
+        rocks.block_mut(BLOCK).unwrap().velocity = -dir * 0.01;
+        for _ in 0..30 {
+            rocks.step(DT, &[]);
+        }
+        let block = rocks.block(BLOCK).unwrap();
+        let out = block.position.dot(dir) - block.radius();
+        assert!((out - surface).abs() < 0.05, "it rests {out} m out on a {surface} m face");
+        assert!(block.velocity.dot(dir) < 0.05, "and isn't thrown off it");
+    }
+
+    #[test]
     fn blocks_bounce_off_parent_rocks_and_drift_out_of_the_swarm() {
         let mut rocks = rocks_with(rock(0.0));
         let mut block = block_at(DVec3::X * 30.0);
@@ -1800,6 +1879,7 @@ mod seam_with_cutter {
             resource: Some(resource),
             position: DVec3::ZERO,
             radius: 10.0,
+            shape: None,
             mass: density(resource) * sphere_volume(10.0),
             workable: 400.0,
             remaining: 400.0,

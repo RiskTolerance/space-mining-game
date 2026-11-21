@@ -7,9 +7,15 @@ import type { Vec3 } from "./Vec3";
 
 export type AsteroidState = { id: EntityId, resource: Resource, position: Vec3, 
 /**
- * Fixed: cutting scars a rock rather than shrinking it.
+ * Fixed: cutting scars a rock rather than shrinking it. The rock is
+ * drawn at this scale and reaches about 1.05 of it at its furthest.
  */
 radius: number, 
+/**
+ * Which of the client's asteroid shapes it is (`ASTEROID_SHAPE_SEEDS`):
+ * the server collides against the same shape.
+ */
+shape: number, 
 /**
  * Workable tonnes left: the clean blocks still to cut.
  */

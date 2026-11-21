@@ -285,6 +285,7 @@ fn asteroid_state(id: EntityId, rock: &ParentRock) -> AsteroidState {
         spin_rate: rock.spin_rate,
         spin_angle: rock.spin_angle,
         base_orientation: rock.base_orientation.into(),
+        shape: rock.shape.map_or(0, u32::from),
         cuts: rock.cuts.iter().map(|c| CutMarkState { at: c.at.into(), radius: c.radius }).collect(),
     }
 }
@@ -1004,7 +1005,7 @@ impl World {
         let mut spin = Rng::new(seed ^ SPIN_SALT);
         for rock in &rocks {
             let id = self.allocate_id();
-            self.rocks.add_parent(id, rocks::parent_from(rock, &mut spin));
+            self.rocks.add_parent(id, rocks::parent_from(id, rock, &mut spin));
         }
         self.events.clear();
         self.changed.clear();
@@ -1096,7 +1097,7 @@ impl World {
             }
 
             for (_, rock) in self.rocks.parents() {
-                push_out(ship, rock.position, rock.radius);
+                push_out_of_rock(ship, rock);
             }
             for landmark in &self.landmarks {
                 push_out_of_landmark(ship, landmark);
@@ -1144,7 +1145,8 @@ impl World {
                         continue;
                     };
                     let target = rock.position + rock.orientation() * anchor;
-                    let normal = (target - rock.position).normalize_or_zero();
+                    // The face as drawn, which may lean off the line to the centre.
+                    let normal = rock.normal_along(target - rock.position);
                     let blocked = if rock.remaining <= 0.0 {
                         Some(Blocked::RockSpent)
                     } else if (head - target).normalize_or_zero().dot(normal) < MIN_FACE_SINE {
@@ -1484,7 +1486,8 @@ fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSi
     let head = ship.head();
     let outward = (head - rock.position).try_normalize()?;
     let nose = ship.orientation * DVec3::NEG_Z;
-    let spot = rock.position + outward * rock.radius;
+    // The face nearest the head, on the rock as drawn.
+    let spot = rock.position + outward * rock.surface_along(outward);
     if spot.distance(head) > cutter::BEAM_RANGE || nose.angle_between(spot - head) > LASER_ARC {
         return None;
     }
@@ -1501,7 +1504,7 @@ fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSi
             *plan = ship.laser.plan(material, left.floor().max(MIN_SCAN_TONNES), face.grade, segments);
         }
     }
-    Some(ScanSite { rock: rock_id, face, scan, anchor: rock.orientation().inverse() * (outward * rock.radius) })
+    Some(ScanSite { rock: rock_id, face, scan, anchor: rock.orientation().inverse() * (spot - rock.position) })
 }
 
 /// Rotation whose -Z points along `forward`, keeping roll close to `current`
@@ -1560,6 +1563,47 @@ fn push_out(ship: &mut Ship, centre: DVec3, radius: f64) {
     if into < 0.0 {
         ship.velocity -= normal * into * (1.0 + BOUNCE);
     }
+}
+
+/// Pushes `ship`'s hull out of `rock` as it's drawn, and removes most of its
+/// speed into it.
+fn push_out_of_rock(ship: &mut Ship, rock: &ParentRock) {
+    if ship.position.distance(rock.position) >= rock.outer_radius() + HULL_REACH {
+        return;
+    }
+    let Some((depth, out)) = rock_overlap(ship, rock) else { return };
+    // Out of the face, which may lean away from the line to the centre: the
+    // hull slides along a slanted face rather than being shoved off it.
+    let face = rock.normal_along(out);
+    ship.position += face * (depth * out.dot(face).max(0.2));
+    let into = ship.velocity.dot(face);
+    if into < 0.0 {
+        ship.velocity -= face * into * (1.0 + BOUNCE);
+    }
+}
+
+/// How far `rock`'s surface reaches into `ship`'s hull box at the deepest of
+/// a few probes, and the way out (from the rock's centre). The probes are
+/// the box's point nearest the centre, its corners, edge midpoints and face
+/// centres, so a shard's tip is caught wherever it pokes in. `None`: clear.
+fn rock_overlap(ship: &Ship, rock: &ParentRock) -> Option<(f64, DVec3)> {
+    let centre = ship.orientation.inverse() * (rock.position - ship.position) - HULL_BOX_CENTRE;
+    let nearest = centre.clamp(-HULL_BOX_HALF, HULL_BOX_HALF);
+    // Every combination of -1, 0 and 1 per axis but the centre: corners, edge
+    // midpoints and face centres.
+    let probes = (0..27)
+        .filter(|&i| i != 13)
+        .map(|i| DVec3::new((i % 3) as f64 - 1.0, (i / 3 % 3) as f64 - 1.0, (i / 9) as f64 - 1.0) * HULL_BOX_HALF)
+        .chain([nearest]);
+    let mut deepest: Option<(f64, DVec3)> = None;
+    for probe in probes {
+        let offset = ship.position + ship.orientation * (HULL_BOX_CENTRE + probe) - rock.position;
+        let depth = rock.surface_along(offset) - offset.length();
+        if depth > deepest.map_or(0.0, |(d, _)| d) {
+            deepest = Some((depth, offset.try_normalize().unwrap_or(DVec3::Y)));
+        }
+    }
+    deepest
 }
 
 /// Pushes `ship` out of a landmark, taken as a sphere as tall as its surface
@@ -1683,7 +1727,7 @@ mod tests {
     /// `rock`'s surface on the mothership's side, nose on the rock.
     fn face_rock(world: &mut World, player: PlayerId, rock: EntityId, standoff: f64) {
         let r = world.rocks.parent(rock).unwrap();
-        let head = r.position - DVec3::X * (r.radius + standoff);
+        let head = r.position - DVec3::X * (r.surface_along(DVec3::NEG_X) + standoff);
         let ship = ship_mut(world, player);
         ship.orientation = look_rotation(DVec3::X, DQuat::IDENTITY).unwrap();
         ship.position = head - ship.orientation * CUTTING_HEAD;
@@ -1800,7 +1844,7 @@ mod tests {
         let rock = nearest_rock(&world, Resource::Iron);
         hold_still(&mut world, rock);
         let r = world.rocks.parent(rock).unwrap();
-        let (centre, radius) = (r.position, r.radius);
+        let (centre, radius) = (r.position, r.surface_along(DVec3::NEG_X));
         // The rock dead astern, its surface 40 m behind the drives.
         let tug = ship_mut(&mut world, P1);
         tug.orientation = look_rotation(DVec3::NEG_X, DQuat::IDENTITY).unwrap();
@@ -2081,6 +2125,8 @@ mod tests {
         let mut world = world();
         world.add_player(P1);
         let rock = nearest_rock(&world, Resource::Ice);
+        // As a sphere, so the hull's reach is all that's measured.
+        world.rocks.parent_mut(rock).unwrap().shape = None;
         let (centre, radius) = (world.rocks.parent(rock).unwrap().position, world.rocks.parent(rock).unwrap().radius);
         // The crew module reaches 7.1 m to port: drift sideways into the rock.
         let s = ship_mut(&mut world, P1);
@@ -2097,6 +2143,73 @@ mod tests {
     }
 
     #[test]
+    fn tugs_meet_rocks_as_drawn_not_as_spheres() {
+        let mut world = world();
+        world.add_player(P1);
+        // Its sides in a spread of directions.
+        let dirs: Vec<DVec3> = (0..200)
+            .map(|k| {
+                let z = 2.0 * (f64::from(k) + 0.5) / 200.0 - 1.0;
+                let phi = f64::from(k) * 2.399_963;
+                let s = (1.0 - z * z).sqrt();
+                DVec3::new(s * phi.cos(), s * phi.sin(), z)
+            })
+            .collect();
+        let thinnest = |r: &ParentRock| dirs.iter().map(|&d| r.surface_along(d)).fold(f64::INFINITY, f64::min);
+        // A long rock, so one side is drawn well inside its sphere.
+        let (rock, r) = world
+            .rocks
+            .parents()
+            .find(|(_, r)| thinnest(r) < 0.55 * r.radius)
+            .map(|(id, r)| (id, r.clone()))
+            .expect("a shard in the field");
+        hold_still(&mut world, rock);
+        let by_surface = |a: &&DVec3, b: &&DVec3| r.surface_along(**a).total_cmp(&r.surface_along(**b));
+        let thin = *dirs.iter().min_by(by_surface).unwrap();
+        let far = *dirs.iter().max_by(by_surface).unwrap();
+
+        // Puts the hull's nose face `gap` m off the surface along `dir`, nose on.
+        let place = |world: &mut World, dir: DVec3, gap: f64| {
+            let s = ship_mut(world, P1);
+            s.orientation = look_rotation(-dir, DQuat::IDENTITY).unwrap();
+            s.velocity = DVec3::ZERO;
+            let nose = HULL_BOX_HALF.z - HULL_BOX_CENTRE.z;
+            s.position = r.position + dir * (r.surface_along(dir) + gap + nose);
+        };
+
+        // Parked 3 m off the thin side, well inside the old sphere: it stays.
+        assert!(r.surface_along(thin) + 3.0 < r.radius);
+        place(&mut world, thin, 3.0);
+        let before = ship(&world, P1).position;
+        world.step(DT);
+        assert!(ship(&world, P1).position.distance(before) < 1e-6, "pushed off empty space");
+        assert!(rock_overlap(ship(&world, P1), &r).is_none());
+
+        // Nosed 1 m into its furthest side: pushed back out of it.
+        place(&mut world, far, -1.0);
+        for _ in 0..5 {
+            world.step(DT);
+        }
+        let into = rock_overlap(ship(&world, P1), &r).map_or(0.0, |(depth, _)| depth);
+        assert!(into < 0.05, "the hull is {into} m into the rock");
+    }
+
+    #[test]
+    fn a_scan_anchors_on_the_face_as_drawn() {
+        let mut world = world();
+        world.add_player(P1);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        world.cutter_job(P1, CutterJob::Scan { rock });
+        let r = world.rocks.parent(rock).unwrap();
+        let anchor = r.orientation() * ship(&world, P1).scan.as_ref().unwrap().anchor;
+        let head = ship(&world, P1).head();
+        assert!((anchor.length() - r.surface_towards(head)).abs() < 1e-9);
+        assert!(((r.position + anchor).distance(head) - 50.0).abs() < 0.5, "the face is 50 m from the head");
+    }
+
+    #[test]
     fn ships_bounce_off_asteroids_and_the_mothership() {
         let mut world = world();
         world.add_player(P1);
@@ -2108,10 +2221,12 @@ mod tests {
         world.set_input(P1, input(Vec3([1.0, 0.0, 0.0]), true));
         steps(&mut world, 2.0);
         let s = ship(&world, P1);
-        assert!(s.hull_clearance(centre, radius).0 >= -1e-6, "ship went inside a rock");
+        let into = rock_overlap(s, world.rocks.parent(rock).unwrap()).map_or(0.0, |(depth, _)| depth);
+        assert!(into < 0.05, "ship went {into} m inside a rock");
 
         let s = ship_mut(&mut world, P1);
         s.position = DVec3::new(-100.0, 0.0, 0.0);
+        s.velocity = DVec3::ZERO;
         world.set_input(P1, input(Vec3([1.0, 0.0, 0.0]), true));
         steps(&mut world, 3.0);
         let s = ship(&world, P1);

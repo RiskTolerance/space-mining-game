@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -330,8 +330,12 @@ pub struct AsteroidState {
     pub id: EntityId,
     pub resource: Resource,
     pub position: Vec3,
-    /// Fixed: cutting scars a rock rather than shrinking it.
+    /// Fixed: cutting scars a rock rather than shrinking it. The rock is
+    /// drawn at this scale and reaches about 1.05 of it at its furthest.
     pub radius: f64,
+    /// Which of the client's asteroid shapes it is (`ASTEROID_SHAPE_SEEDS`):
+    /// the server collides against the same shape.
+    pub shape: u32,
     /// Workable tonnes left: the clean blocks still to cut.
     pub remaining: f64,
     /// Workable tonnes it started with.
@@ -882,6 +886,7 @@ mod tests {
                 spin_rate: 0.01,
                 spin_angle: 0.5,
                 base_orientation: Quat([0.0, 0.0, 0.0, 1.0]),
+                shape: 3,
                 cuts: vec![CutMarkState { at: Vec3([0.0, 0.0, 8.0]), radius: 1.5 }],
             }],
             landmarks: vec![LandmarkState {
@@ -904,7 +909,7 @@ mod tests {
             encoded(&field),
             concat!(
                 r#"{"type":"field","tick":5,"asteroids":[{"id":9,"resource":"platinum","position":[1.0,2.0,3.0],"#,
-                r#""radius":8.0,"remaining":30.0,"workable":40.0,"mass":9000.0,"spinAxis":[0.0,1.0,0.0],"#,
+                r#""radius":8.0,"shape":3,"remaining":30.0,"workable":40.0,"mass":9000.0,"spinAxis":[0.0,1.0,0.0],"#,
                 r#""spinRate":0.01,"spinAngle":0.5,"baseOrientation":[0.0,0.0,0.0,1.0],"#,
                 r#""cuts":[{"at":[0.0,0.0,8.0],"radius":1.5}]}],"landmarks":[{"position":[4.0,5.0,6.0],"radius":200.0,"#,
                 r#""orientation":[0.0,0.0,0.0,1.0],"shape":{"squash":0.9,"stretch":1.1,"profile":1.6,"#,

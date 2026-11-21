@@ -9,6 +9,7 @@
 mod cutter;
 mod field;
 mod rocks;
+mod shapes;
 mod world;
 
 // First drafts of the systems still to come, one module each, written but not
