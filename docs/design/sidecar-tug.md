@@ -69,7 +69,7 @@ It confirmed:
 ## In the game
 
 - **Other tugs** draw the whole model, interior included, so you can see the crew module's lit rooms through the glass. Each one carries its own number, with a plume on each drive. A stowed tug now shows in its berth in the Meridian's open bay. The client used to hide stowed tugs, from when the Meridian's hull was closed.
-- **Your own tug** is drawn whole in the cockpit pass (`client/src/render/cockpit.ts`), not just the cab. From the seats you see the bumper, the cargo deck and the radiators through the glass. The cockpit's sun shadows cover the whole tug, so the window frames' shadows sweep across the cab as the tug turns. On the development machine the pass costs about 1–3 ms of GPU time at 1080p; another client was sharing the GPU during the measurement, so the figure is noisy.
+- **Your own tug** is drawn whole in the cockpit pass (`client/src/render/cockpit.ts`), not just the cab. From the seats you see the bumper, the cargo deck and the radiators through the glass. The cockpit's sun shadows cover the whole tug, so the window frames' shadows sweep across the cab as the tug turns. It draws straight onto the screen after the world's composite and costs about 0.3 ms at 1080p on the development machine. It used to have a multisampled target of its own, which cost about 3 ms (see the performance notes in [belt-rendering.md](belt-rendering.md)).
 - **The bay.** The two berths are now 25 m apart (`BERTH_SPACING` in `server/src/game/world.rs`), so two Sidecars fit nose to tail with about 4.7 m between them. The whitebox Meridian's berth markings follow.
 
 ## Known gaps

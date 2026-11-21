@@ -127,9 +127,11 @@ export class View {
   private maxRenderPixels = DEFAULT_RENDER_PIXELS;
 
   constructor(container: HTMLElement) {
-    // Antialiasing happens in the post-process's multisampled scene target.
+    // The world is antialiased in the post-process's multisampled scene
+    // target; the cab, drawn straight onto the canvas, by the canvas's own
+    // multisampling (it measured as free at 1080p on an M3 Pro).
     this.renderer = new THREE.WebGLRenderer({
-      antialias: false,
+      antialias: true,
       powerPreference: "high-performance",
     });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -145,7 +147,6 @@ export class View {
 
     this.scene.background = new THREE.Color(0x010207);
     const environment = createEnvironment(this.renderer);
-    this.cockpit = new Cockpit(environment, SUN_COLOR, SUN_INTENSITY);
     this.scene.environment = environment;
     this.scene.environmentIntensity = 0.3;
     // Almost no fill: the shadow side of a rock should read as nearly black.
@@ -162,6 +163,7 @@ export class View {
 
     const rockTextures = createRockTextures(this.renderer);
     this.post = new PostProcess(this.renderer, sun, rockTextures.noise);
+    this.cockpit = new Cockpit(environment, SUN_COLOR, SUN_INTENSITY, this.post.glare);
 
     this.sunLight = sun;
     this.sky = new Sky(rockTextures.noise);

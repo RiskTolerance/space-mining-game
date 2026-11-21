@@ -32,7 +32,6 @@ const SUN_ANGULAR_RADIUS = THREE.MathUtils.degToRad(0.1);
 const _sun = new THREE.Vector3();
 const _ndc = new THREE.Vector3();
 const _glareScale = new THREE.Vector3();
-const _clearColor = new THREE.Color();
 /**
  * MSAA samples for the scene: a dense (high-DPI) canvas already has small
  * pixels, so it gets fewer. 4× MSAA on the HDR target cost ~2 ms a frame at
@@ -385,23 +384,28 @@ const blurFragment = /* glsl */ `
 `;
 
 /**
- * The composite's vertex shader also works out how much of the sun's disc
- * is in view: a grid of depth taps across it (nothing drawn there means
- * sky), dimmed by the dust in front. The full-screen triangle has three
- * vertices, so this runs three times a frame, not once a pixel.
+ * How much of the sun's disc can be seen, worked out once a frame into a
+ * single texel: a grid of depth taps across the disc (nothing drawn there
+ * means sky), dimmed by the dust in front, and blocked by the cab's frames
+ * when the eye is in their shadow (its glass casts none). The composite and
+ * the cab both read it for the glare.
+ *
+ * The cab is tested in its own shadow map rather than in its image: it
+ * draws last, straight onto the screen. When it had an image of its own,
+ * reading it in the composite's vertex shader straight after drawing it
+ * stalled the GPU for about 1.4 ms a frame.
  */
-const compositeVertex = /* glsl */ `
+const sunFragment = /* glsl */ `
   uniform sampler2D uDepth;
   uniform sampler2D uDust;
-  uniform sampler2D uCockpit;
-  uniform float uCockpitOn;
   uniform vec2 uSunUv;
   uniform vec2 uSunSpread;
   uniform float uSunInView;
-  varying vec2 vUv;
-  varying float vSunVisible;
+  uniform highp sampler2DShadow uCabShadow;
+  uniform mat4 uCabShadowMatrix;
+  uniform vec3 uCabEye;
+  uniform float uCabOn;
   void main() {
-    vUv = uv;
     float sky = 25.0;
     float through = 1.0;
     // Off screen there's nothing to test against: assume it's clear.
@@ -410,15 +414,45 @@ const compositeVertex = /* glsl */ `
       for (int j = -2; j <= 2; j++) {
         for (int i = -2; i <= 2; i++) {
           vec2 at = uSunUv + vec2(float(i), float(j)) * 0.5 * uSunSpread;
-          bool open = textureLod(uDepth, at, 0.0).r >= 1.0;
-          // The cab's frames block it too; its glass doesn't.
-          if (uCockpitOn > 0.5) open = open && textureLod(uCockpit, at, 0.0).a < 0.5;
-          sky += open ? 1.0 : 0.0;
+          sky += textureLod(uDepth, at, 0.0).r >= 1.0 ? 1.0 : 0.0;
         }
       }
       through = textureLod(uDust, uSunUv, 0.0).b;
     }
-    vSunVisible = uSunInView * through * sky / 25.0;
+    float cab = 1.0;
+    if (uCabOn > 0.5) {
+      vec4 c = uCabShadowMatrix * vec4(uCabEye, 1.0);
+      cab = texture(uCabShadow, c.xyz / c.w);
+    }
+    gl_FragColor = vec4(uSunInView * through * cab * sky / 25.0, 0.0, 0.0, 1.0);
+  }
+`;
+
+/**
+ * Glare: light scattered inside the eye around the sun. A tight core, a
+ * halo a few degrees wide and a faint veil much wider; the caller scales it
+ * by how much of the disc can be seen. Shared by the composite and the
+ * cab's materials (see addGlare), so it lands on both alike.
+ */
+const glarePars = /* glsl */ `
+  uniform vec3 uSunView;
+  uniform vec3 uGlareColor;
+  uniform vec3 uGlare;
+  vec3 sunGlare(vec3 dirView) {
+    float theta = degrees(atan(length(cross(dirView, uSunView)), dot(dirView, uSunView)));
+    float t2 = theta * theta;
+    return uGlareColor * (uGlare.x * exp(-t2 / 0.12) + uGlare.y / (1.0 + t2 / 1.4) + uGlare.z * pow(1.0 + t2 / 36.0, -1.2));
+  }
+`;
+
+/** The full-screen triangle has three vertices: reading the sun's texel here is all but free. */
+const compositeVertex = /* glsl */ `
+  uniform sampler2D uSunVisibility;
+  varying vec2 vUv;
+  varying float vSunVisible;
+  void main() {
+    vUv = uv;
+    vSunVisible = texelFetch(uSunVisibility, ivec2(0), 0).r;
     gl_Position = vec4(position.xy, 0.0, 1.0);
   }
 `;
@@ -464,11 +498,7 @@ const compositeFragment = /* glsl */ `
   uniform vec3 uSunColor;
   uniform sampler2D uBloom;
   uniform float uBloomStrength;
-  uniform sampler2D uCockpit;
-  uniform float uCockpitOn;
-  uniform vec3 uSunView;
-  uniform vec3 uGlareColor;
-  uniform vec3 uGlare;
+  ${glarePars}
   varying vec2 vUv;
   varying float vSunVisible;
 
@@ -506,21 +536,8 @@ const compositeFragment = /* glsl */ `
     if (uBloomStrength > 0.0) {
       lit = mix(lit, texture(uBloom, vUv).rgb / ${BLOOM_LEVELS.toFixed(1)}, uBloomStrength);
     }
-    // The cab (premultiplied) goes over the world: no dust haze or bloom on
-    // it. The sun's glare is in the eye, so it lands on top of both.
-    if (uCockpitOn > 0.5) {
-      vec4 cab = texture(uCockpit, vUv);
-      lit = cab.rgb + lit * (1.0 - cab.a);
-    }
-    // Glare: light scattered inside the eye around the sun. A tight core,
-    // a halo a few degrees wide and a faint veil much wider, all scaled by
-    // how much of the disc can be seen.
-    if (vSunVisible > 0.0) {
-      float theta = degrees(atan(length(cross(dirView, uSunView)), dot(dirView, uSunView)));
-      float t2 = theta * theta;
-      float glare = uGlare.x * exp(-t2 / 0.12) + uGlare.y / (1.0 + t2 / 1.4) + uGlare.z * pow(1.0 + t2 / 36.0, -1.2);
-      lit += vSunVisible * uGlareColor * glare;
-    }
+    // The sun's glare is in the eye: the cab, drawn over this, adds its own.
+    if (vSunVisible > 0.0) lit += vSunVisible * sunGlare(dirView);
     gl_FragColor = vec4(lit, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -528,27 +545,83 @@ const compositeFragment = /* glsl */ `
 `;
 
 /**
+ * The local player's own tug (see Cockpit), drawn over everything else,
+ * straight onto the screen.
+ */
+export interface CabPass {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.Camera;
+  /** The sun's shadow over the tug, in the cab's frame: it says whether the frames hide the sun. */
+  readonly sunShadow: THREE.LightShadow;
+  /**
+   * Draws that shadow. It's done first thing in the frame: left to the cab's
+   * own render, it would break the screen's pass in two.
+   */
+  updateShadow(renderer: THREE.WebGLRenderer): void;
+}
+
+/** What a material needs to add the sun's glare (see addGlare). */
+export interface GlareUniforms {
+  [name: string]: THREE.IUniform;
+  /** One texel: how much of the sun's disc can be seen this frame. */
+  uSunVisibility: THREE.IUniform<THREE.Texture>;
+  uSunView: THREE.IUniform<THREE.Vector3>;
+  uGlareColor: THREE.IUniform<THREE.Color>;
+  uGlare: THREE.IUniform<THREE.Vector3>;
+}
+
+/**
+ * Adds the sun's glare to a lit material drawn straight onto the screen
+ * after the composite (the cab's), as the composite adds it to the world:
+ * before tone mapping, so a window frame across the sun's halo shows the
+ * halo over it rather than cutting it off.
+ */
+export function addGlare(material: THREE.MeshStandardMaterial, glare: GlareUniforms): void {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, glare);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>\nuniform sampler2D uSunVisibility;\n${glarePars}`,
+      )
+      .replace(
+        "#include <tonemapping_fragment>",
+        /* glsl */ `{
+          float sunVisible = texelFetch(uSunVisibility, ivec2(0), 0).r;
+          if (sunVisible > 0.0) gl_FragColor.rgb += sunVisible * sunGlare(normalize(-vViewPosition));
+        }
+        #include <tonemapping_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => "sun-glare";
+}
+
+/**
  * Renders the scene into an HDR target, then lights the belt's dust: a
  * ray march per (half-resolution) pixel that samples the sun's cascaded
  * shadow map, so rocks throw visible shafts through the haze and distant
  * rocks fade into it. Optionally blooms the scene, then the composite
- * applies tone mapping.
+ * applies tone mapping. The cab, if any, draws last, onto the screen.
  */
 export class PostProcess {
   readonly settings: DustSettings;
+  /** For the cab's materials: see addGlare. */
+  readonly glare: GlareUniforms;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly sun: SunLight;
   private readonly sceneTarget: THREE.WebGLRenderTarget;
-  /** The cab, drawn in its own pass and laid over the world in the composite. */
-  private readonly cockpitTarget: THREE.WebGLRenderTarget;
   private readonly dustTarget: THREE.WebGLRenderTarget;
   private readonly blurTarget: THREE.WebGLRenderTarget;
+  /** One texel: how much of the sun can be seen (see sunFragment). */
+  private readonly sunTarget: THREE.WebGLRenderTarget;
   private readonly march: THREE.ShaderMaterial;
   private readonly blur: THREE.ShaderMaterial;
+  private readonly sunPass: THREE.ShaderMaterial;
   private readonly composite: THREE.ShaderMaterial;
   private readonly marchQuad: FullScreenQuad;
   private readonly blurQuad: FullScreenQuad;
+  private readonly sunQuad: FullScreenQuad;
   private readonly compositeQuad: FullScreenQuad;
   private readonly dustVolume: THREE.Data3DTexture;
   private readonly bloomTargets: THREE.WebGLRenderTarget[];
@@ -576,10 +649,6 @@ export class PostProcess {
       samples: 4,
       depthTexture: new THREE.DepthTexture(1, 1),
     });
-    this.cockpitTarget = new THREE.WebGLRenderTarget(1, 1, {
-      type: THREE.HalfFloatType,
-      samples: 4,
-    });
     const dustOptions = {
       type: THREE.HalfFloatType,
       depthBuffer: false,
@@ -588,6 +657,7 @@ export class PostProcess {
     };
     this.dustTarget = new THREE.WebGLRenderTarget(1, 1, dustOptions);
     this.blurTarget = new THREE.WebGLRenderTarget(1, 1, dustOptions);
+    this.sunTarget = new THREE.WebGLRenderTarget(1, 1, dustOptions);
 
     const grid = DUST_GRID;
     // Density in red; the dust's tint in green (0.5 is neutral; see DUST_TINT).
@@ -649,31 +719,48 @@ export class PostProcess {
       depthTest: false,
       depthWrite: false,
     });
+    this.sunPass = new THREE.ShaderMaterial({
+      vertexShader: quadVertex,
+      fragmentShader: sunFragment,
+      uniforms: {
+        uDepth: depth.uDepth,
+        uDust: { value: this.blurTarget.texture },
+        uSunUv: { value: new THREE.Vector2() },
+        uSunSpread: { value: new THREE.Vector2() },
+        uSunInView: { value: 0 },
+        uCabShadow: { value: null },
+        uCabShadowMatrix: { value: new THREE.Matrix4() },
+        uCabEye: { value: new THREE.Vector3() },
+        uCabOn: { value: 0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.glare = {
+      uSunVisibility: { value: this.sunTarget.texture },
+      uSunView: { value: new THREE.Vector3() },
+      uGlareColor: { value: new THREE.Color(0xfff3ea) },
+      uGlare: { value: new THREE.Vector3() },
+    };
     this.composite = new THREE.ShaderMaterial({
       vertexShader: compositeVertex,
       fragmentShader: compositeFragment,
       uniforms: {
         ...depth,
+        ...this.glare,
         uScene: { value: this.sceneTarget.texture },
         uDust: { value: this.blurTarget.texture },
         uDustSize: dustSize,
         uSunColor: { value: new THREE.Color() },
         uBloom: { value: null },
         uBloomStrength: { value: 0 },
-        uCockpit: { value: this.cockpitTarget.texture },
-        uCockpitOn: { value: 0 },
-        uSunUv: { value: new THREE.Vector2() },
-        uSunSpread: { value: new THREE.Vector2() },
-        uSunInView: { value: 0 },
-        uSunView: { value: new THREE.Vector3() },
-        uGlareColor: { value: new THREE.Color(0xfff3ea) },
-        uGlare: { value: new THREE.Vector3() },
       },
       depthTest: false,
       depthWrite: false,
     });
     this.marchQuad = new FullScreenQuad(this.march);
     this.blurQuad = new FullScreenQuad(this.blur);
+    this.sunQuad = new FullScreenQuad(this.sunPass);
     this.compositeQuad = new FullScreenQuad(this.composite);
 
     this.bloomTargets = Array.from(
@@ -711,9 +798,7 @@ export class PostProcess {
   setBloom(strength: number, glare: number): void {
     this.bloomStrength = strength;
     this.composite.uniforms.uBloomStrength!.value = strength;
-    (this.composite.uniforms.uGlare!.value as THREE.Vector3)
-      .set(...GLARE)
-      .multiply(_glareScale.set(1, glare, glare ** 2));
+    this.glare.uGlare.value.set(...GLARE).multiply(_glareScale.set(1, glare, glare ** 2));
   }
 
   /**
@@ -721,9 +806,9 @@ export class PostProcess {
    * radius, and in view space.
    */
   private placeSun(camera: THREE.PerspectiveCamera): void {
-    const u = this.composite.uniforms;
+    const u = this.sunPass.uniforms;
     const direction = _sun.copy(this.sun.position).normalize();
-    const view = (u.uSunView!.value as THREE.Vector3)
+    const view = this.glare.uSunView.value
       .copy(direction)
       .transformDirection(camera.matrixWorldInverse);
     const ndc = _ndc.copy(direction).multiplyScalar(1000).add(camera.position).project(camera);
@@ -809,13 +894,11 @@ export class PostProcess {
     const w = Math.max(1, Math.round(width * pixelRatio));
     const h = Math.max(1, Math.round(height * pixelRatio));
     const samples = samplesFor(pixelRatio);
-    for (const target of [this.sceneTarget, this.cockpitTarget]) {
-      if (samples !== target.samples) {
-        target.samples = samples;
-        target.dispose(); // three rebuilds it with the new sample count
-      }
-      target.setSize(w, h);
+    if (samples !== this.sceneTarget.samples) {
+      this.sceneTarget.samples = samples;
+      this.sceneTarget.dispose(); // three rebuilds it with the new sample count
     }
+    this.sceneTarget.setSize(w, h);
     // Half resolution at most, and narrow: the dust is soft, and the
     // depth-aware upsample keeps rock edges sharp.
     const scale = Math.min(0.5, DUST_QUALITY[this.quality].maxWidth / w);
@@ -830,18 +913,19 @@ export class PostProcess {
   }
 
   /**
-   * `origin` is the world position drawn at the scene origin. `cockpit`,
-   * if given, is drawn over the world after the dust (its scene needs no
-   * background).
+   * `origin` is the world position drawn at the scene origin. `cab`, if
+   * given, is drawn over everything after the composite, straight onto the
+   * screen and in the same pass (its scene needs no background).
    */
   render(
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
     origin: THREE.Vector3,
     time: number,
-    cockpit: { scene: THREE.Scene; camera: THREE.Camera } | null = null,
+    cab: CabPass | null = null,
   ): void {
     const renderer = this.renderer;
+    cab?.updateShadow(renderer);
     renderer.setRenderTarget(this.sceneTarget);
     renderer.render(scene, camera);
 
@@ -866,28 +950,40 @@ export class PostProcess {
     this.marchQuad.render(renderer);
     renderer.setRenderTarget(this.blurTarget);
     this.blurQuad.render(renderer);
+
+    // How much of the sun can be seen, for the glare. Done before the bloom
+    // so it's long finished when the composite reads it.
+    this.placeSun(camera);
+    const sun = this.sunPass.uniforms;
+    sun.uCabOn!.value = cab?.sunShadow.map ? 1 : 0;
+    if (cab?.sunShadow.map) {
+      sun.uCabShadow!.value = cab.sunShadow.map.depthTexture;
+      (sun.uCabShadowMatrix!.value as THREE.Matrix4).copy(cab.sunShadow.matrix);
+      (sun.uCabEye!.value as THREE.Vector3).copy(cab.camera.position);
+    }
+    renderer.setRenderTarget(this.sunTarget);
+    this.sunQuad.render(renderer);
+
     if (this.bloomStrength > 0) this.renderBloom();
 
-    if (cockpit) this.renderCockpit(cockpit.scene, cockpit.camera);
-    this.composite.uniforms.uCockpitOn!.value = cockpit ? 1 : 0;
-
-    this.placeSun(camera);
     const composite = this.composite.uniforms;
     const sunColor = composite.uSunColor!.value as THREE.Color;
     sunColor.copy(this.sun.color).multiplyScalar(this.sun.intensity * s.albedo);
     renderer.setRenderTarget(null);
     this.compositeQuad.render(renderer);
-  }
 
-  /** Draws the cab onto a clear, transparent target: its alpha says where it covers the world. */
-  private renderCockpit(scene: THREE.Scene, camera: THREE.Camera): void {
-    const renderer = this.renderer;
-    renderer.getClearColor(_clearColor);
-    const clearAlpha = renderer.getClearAlpha();
-    renderer.setClearColor(0x000000, 0);
-    renderer.setRenderTarget(this.cockpitTarget);
-    renderer.render(scene, camera);
-    renderer.setClearColor(_clearColor, clearAlpha);
+    // The cab goes over the world: no dust haze or bloom on it, and it adds
+    // the sun's glare itself (see addGlare). The composite cleared the depth
+    // and wrote none, so the cab draws in the same pass with no clear. Drawn
+    // into a multisampled target of its own and laid over the world in the
+    // composite, as it was, it cost about 3 ms a frame at 1080p on an M3
+    // Pro; this way, about 0.3 ms.
+    if (cab) {
+      const autoClear = renderer.autoClear;
+      renderer.autoClear = false;
+      renderer.render(cab.scene, cab.camera);
+      renderer.autoClear = autoClear;
+    }
   }
 
   /** Downsamples the scene level by level, then adds each level back onto the next larger. */
