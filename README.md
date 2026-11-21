@@ -125,15 +125,18 @@ Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/w
 
 ## Models
 
-Modelled in Blender (`assets/*.blend`) and exported as glTF binary to `client/public/models/`: metres, nose toward -Z, +Y up (Blender: nose +Y, up +Z; the exporter converts).
+Modelled in Blender and exported as glTF binary to `client/public/models/`: metres, nose toward -Z, +Y up (Blender: nose +Y, up +Z; the exporter converts). Each model's build script is its source; the `.blend` beside it is what the script last saved.
 
-No models are checked in at the moment: the tug and the harvester drone are being designed from scratch (`docs/design/craft-concepts.md`). Until they land, the client draws whitebox stand-ins built in code (`client/src/render/whitebox.ts`): a gridded tug with a cab you sit in, and a Meridian that is exactly the server's collision capsule, with the cargo bay where stowed tugs ride. Final models replace them through the same anchors.
+- **Tug: the Sidecar** (`assets/tug/build.py` → `tug.glb`, about 25k triangles), picked from the concept rounds in `docs/design/craft-concepts.md`; see `docs/design/sidecar-tug.md`. A crew module along the port side with the cab at its nose, an open cargo deck to starboard on the thrust axis, and twin drives under a radiator housing. Rebuild it in the live Blender (MCP) with `import runpy; runpy.run_path("<repo>/assets/tug/build.py", run_name="tug")["main"]()`, or headless with `Blender -b --factory-startup --python assets/tug/build.py`. Its materials are flat colours until the model is final.
+- **Meridian:** still a whitebox built in code (`client/src/render/whitebox.ts`), exactly the server's collision capsule, with the open cargo bay where stowed tugs ride.
+- **Harvester drone:** the Clamshell design, not modelled yet.
 
-Final models need these parts by name:
+The client relies on these names:
 
-| Model            | Named empties                                   | Materials the code looks for  |
-| ---------------- | ----------------------------------------------- | ----------------------------- |
-| `prospector.glb` | `Drive` (nozzle exit), `Laser` (emitter tip)    | `Accent` is repainted per tug |
-| `mothership.glb` | `Drive` (nozzle exit), `Dock` (cargo bay mouth) | `Light` emission is capped    |
+| Model     | Named empties                                                                                                                           | Named meshes and materials                                                                        |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `tug.glb` | `DrivePort`, `DriveStarboard` (nozzle exits, a plume each), `Laser` (cutting head), `EyePilot`, `EyeCutter` (seated eyes), `CabinLight` | `Numeral01`, `Numeral02` (one shows per tug); transparent materials are glass; emission is capped |
 
-The server doesn't load models. Its collision hull for the Meridian (a capsule of radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) are hand-matched to the old ~400 m Meridian, so keep them in step with any new hull.
+The tug also carries `Drive`, `Dock`, `Capture`, `StowAft` and `StowForward` for later. The local player's own tug is drawn whole in the cockpit pass (`render/cockpit.ts`), so its interior is part of the model.
+
+The server doesn't load models. Its shapes are matched by hand: the Meridian's collision capsule (radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) to the whitebox, and the bay berths (`STOWED_OFFSET`, `BERTH_SPACING`) to the Sidecar's 20.3 m length. A tug still collides as a 6 m sphere (`SHIP_RADIUS`), well inside the Sidecar's 20.3 × 13.0 m, so rocks can reach into its ends.

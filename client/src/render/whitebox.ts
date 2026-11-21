@@ -1,53 +1,19 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-import type { Seat } from "../net/protocol/Seat";
 import type { Model } from "./models";
 
 /**
- * Whitebox stand-ins for the tug, its cab and the Meridian: plain blocks at
- * the sizes the game uses, gridded so scale and motion read in first person.
- * They hold the place of the final models while those are designed
- * (docs/design/craft-concepts.md), and only commit to what gameplay needs:
- * the cab's windows and seats, the anchors, the Meridian's collision hull
- * and cargo bay.
+ * The whitebox Meridian: plain blocks at the sizes the game uses, gridded so
+ * scale and motion read in first person. It holds the place of the final
+ * model, and only commits to what gameplay needs: the collision hull, the
+ * cargo bay and the drive. (The tug is the Sidecar model, tug.glb.)
  *
- * Ship frame, as in every model: metres, nose -Z, up +Y, right +X. The tug's
- * origin is the server's ship position; the Meridian's is its hull centre.
+ * Ship frame, as in every model: metres, nose -Z, up +Y, right +X. The
+ * Meridian's origin is its hull centre.
  */
 
 type Vec = readonly [number, number, number];
-
-/**
- * The tug's cab, shared by its outside and the cockpit. Outer shell; the
- * walls are WALL thick, so the floor's top is at y 0.
- */
-const CAB = { x: 1.8, bottom: -0.2, top: 2.4, front: -9.4, back: -5.8 } as const;
-const WALL = 0.15;
-const INNER = {
-  x: CAB.x - WALL,
-  floor: CAB.bottom + 0.2,
-  ceiling: CAB.top - WALL,
-  front: CAB.front + WALL,
-  back: CAB.back - WALL,
-} as const;
-/** Window openings in the cab's shell. */
-const WINDOW = {
-  /** In the front wall: half-width, sill and head. */
-  front: { x: 1.55, sill: 0.25, head: 2.1 },
-  /** In the floor, ahead of the consoles: half-width and the aft edge. */
-  chin: { x: 1.4, aft: -8.3 },
-  /** In each side wall: aft edge, sill and head. */
-  side: { aft: -7.6, sill: 0.7, head: 2.0 },
-  /** In the roof: half-width and aft edge. */
-  roof: { x: 1.4, aft: -8.5 },
-} as const;
-
-/** Each seat's eye, ship-local. Both seats face the nose (-Z). */
-const EYES: Record<Seat, THREE.Vector3> = {
-  pilot: new THREE.Vector3(-0.7, 1.25, -7.05),
-  cutter: new THREE.Vector3(0.7, 1.25, -7.05),
-};
 
 // --- Materials --------------------------------------------------------------
 
@@ -81,10 +47,8 @@ function gridded(name: string, color: THREE.ColorRepresentation, roughness = 0.8
 const MAT = {
   hull: gridded("Hull", 0xffffff),
   dark: gridded("Dark", 0x55585c),
-  radiator: gridded("Radiator", 0xe4e6e8, 0.45),
-  /** Repainted per tug by the ship renderer. */
+  /** Berth markings in the bay, in the crew's safety orange. */
   accent: new THREE.MeshStandardMaterial({ name: "Accent", color: 0xd9531e, roughness: 0.6 }),
-  glass: new THREE.MeshStandardMaterial({ name: "Glass", color: 0x0a0d10, roughness: 0.12 }),
   engine: new THREE.MeshStandardMaterial({
     name: "Engine",
     color: 0x3a3733,
@@ -96,25 +60,6 @@ const MAT = {
     color: 0x000000,
     emissive: 0xffe4ce,
     emissiveIntensity: 2.5,
-  }),
-  // Cab interior.
-  cabin: gridded("Cabin", 0xd8d4cc),
-  console: gridded("Console", 0x45484c, 0.7),
-  seat: new THREE.MeshStandardMaterial({ name: "Seat", color: 0x2b2d31, roughness: 0.95 }),
-  screen: new THREE.MeshStandardMaterial({
-    name: "Screen",
-    color: 0x050607,
-    roughness: 0.3,
-    emissive: 0x1b2229,
-    emissiveIntensity: 1,
-  }),
-  cabinGlass: new THREE.MeshStandardMaterial({
-    name: "CabinGlass",
-    color: 0x0c1014,
-    roughness: 0.05,
-    transparent: true,
-    opacity: 0.08,
-    depthWrite: false,
   }),
 };
 
@@ -216,162 +161,6 @@ function projectUvs(geometry: THREE.BufferGeometry, tile: number): void {
   geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
 }
 
-// --- Tug --------------------------------------------------------------------
-
-/** Where the tug's main engine and beam director are; plume and beam start there. */
-const TUG_DRIVE = new THREE.Vector3(0, -0.3, 8.6);
-const TUG_LASER = new THREE.Vector3(0, -0.75, -9.9);
-
-/**
- * The tug from outside, as the other crew see it: about 18.5 m long. Cab at
- * the nose over the beam director, a 140 m³ hold on the thrust axis,
- * hydrogen and oxygen tanks, one engine.
- */
-export function whiteboxTug(): Model {
-  const b = new Builder(1);
-  const { x, bottom, top, front, back } = CAB;
-
-  // Cab, with its windows as dark glass on the shell.
-  b.box(MAT.hull, [-x, bottom, front], [x, top, back]);
-  const f = WINDOW.front;
-  b.box(MAT.glass, [-f.x, f.sill, front - 0.02], [-0.05, f.head, front]);
-  b.box(MAT.glass, [0.05, f.sill, front - 0.02], [f.x, f.head, front]);
-  b.box(
-    MAT.glass,
-    [-WINDOW.chin.x, bottom - 0.02, INNER.front],
-    [WINDOW.chin.x, bottom, WINDOW.chin.aft],
-  );
-  b.box(
-    MAT.glass,
-    [-WINDOW.roof.x, top, INNER.front],
-    [WINDOW.roof.x, top + 0.02, WINDOW.roof.aft],
-  );
-  for (const sx of [1, -1]) {
-    const s = WINDOW.side;
-    b.box(MAT.glass, [sx * x, s.sill, INNER.front], [sx * (x + 0.02), s.head, s.aft]);
-  }
-  // Floods on the cab's lower corners.
-  for (const sx of [1, -1]) {
-    b.box(MAT.light, [sx * 1.2, 0.0, front - 0.03], [sx * 1.6, 0.12, front]);
-  }
-
-  // Beam director under the chin, and two arms folded under the cab.
-  b.tube(MAT.dark, [0, bottom, -8.8], [0, -0.55, -8.8], 0.4, 0.4, 16);
-  b.sphere(MAT.dark, [0, -0.75, -8.9], 0.45, 16);
-  b.tube(MAT.engine, [0, -0.75, -9.2], [0, -0.75, TUG_LASER.z], 0.16, 0.16, 12);
-  for (const sx of [1, -1]) {
-    b.box(MAT.dark, [sx * 1.25, -0.6, -9.1], [sx * 1.6, bottom, -6.2]);
-  }
-
-  // Hold, banded in the tug's colour near the front.
-  b.box(MAT.hull, [-2.4, -2.6, back], [2.4, 2.0, 0.8]);
-  b.box(MAT.accent, [-2.45, -2.65, -5.3], [2.45, 2.05, -4.7]);
-  for (const sx of [1, -1]) {
-    b.box(MAT.radiator, [sx * 2.4, -2.2, -4.3], [sx * 2.5, 1.6, 0.4]);
-  }
-  b.tube(MAT.dark, [0, 2.0, -2.0], [0, 2.4, -2.0], 0.6, 0.6, 20); // docking port
-  b.box(MAT.dark, [-0.3, 2.0, -0.3], [0.3, 2.3, 0.3]); // grapple fixture
-
-  // Tanks and engine.
-  b.tube(MAT.hull, [0, -0.3, 0.8], [0, -0.3, 4.6], 2.0, 2.0, 24);
-  b.sphere(MAT.hull, [0, -0.3, 5.8], 1.4, 20);
-  b.tube(MAT.dark, [0, -0.3, 6.8], [0, -0.3, 7.2], 0.75, 0.75, 16);
-  b.tube(MAT.engine, [0, -0.3, 7.0], [0, TUG_DRIVE.y, TUG_DRIVE.z], 0.35, 0.85, 24, true);
-
-  // RCS blocks on short outriggers, nose and tail.
-  for (const sx of [1, -1]) {
-    b.box(MAT.dark, [sx * 1.8, 1.9, -8.9], [sx * 2.3, 2.4, -8.4]);
-    b.box(MAT.dark, [sx * 2.0, -0.55, 4.0], [sx * 2.9, -0.05, 4.5]);
-  }
-
-  return {
-    scene: b.build(),
-    anchors: new Map([
-      ["Drive", TUG_DRIVE.clone()],
-      ["Laser", TUG_LASER.clone()],
-    ]),
-  };
-}
-
-/** The cab from inside, in ship coordinates, and where each seat's eye is. */
-export interface CabInterior {
-  group: THREE.Group;
-  eyes: Record<Seat, THREE.Vector3>;
-}
-
-/**
- * The inside of the cab: shell with the same window openings as the
- * outside, two seats facing the nose, a centre pedestal and side consoles
- * kept low so both seats see down through the chin window.
- */
-export function whiteboxCab(): CabInterior {
-  const b = new Builder(0.5);
-  const { x, bottom, top, front, back } = CAB;
-  const i = INNER;
-  const w = WINDOW;
-  const m = MAT.cabin;
-
-  // Floor, around the chin window.
-  b.box(m, [-x, bottom, w.chin.aft], [x, i.floor, back]);
-  b.box(m, [-x, bottom, front], [x, i.floor, i.front]);
-  for (const sx of [1, -1])
-    b.box(m, [sx * w.chin.x, bottom, i.front], [sx * x, i.floor, w.chin.aft]);
-  // Ceiling, around the roof window.
-  b.box(m, [-x, i.ceiling, w.roof.aft], [x, top, back]);
-  b.box(m, [-x, i.ceiling, front], [x, top, i.front]);
-  for (const sx of [1, -1])
-    b.box(m, [sx * w.roof.x, i.ceiling, i.front], [sx * x, top, w.roof.aft]);
-  // Front wall, around the windscreen and its centre post.
-  b.box(m, [-x, i.floor, front], [x, w.front.sill, i.front]);
-  b.box(m, [-x, w.front.head, front], [x, i.ceiling, i.front]);
-  for (const sx of [1, -1]) {
-    b.box(m, [sx * w.front.x, w.front.sill, front], [sx * x, w.front.head, i.front]);
-  }
-  b.box(m, [-0.05, w.front.sill, front], [0.05, w.front.head, i.front]);
-  // Side walls, around the side windows.
-  for (const sx of [1, -1]) {
-    b.box(m, [sx * i.x, i.floor, i.front], [sx * x, w.side.sill, i.back]);
-    b.box(m, [sx * i.x, w.side.head, i.front], [sx * x, i.ceiling, i.back]);
-    b.box(m, [sx * i.x, w.side.sill, w.side.aft], [sx * x, w.side.head, i.back]);
-  }
-  // Back wall, with the hatch to the hold.
-  b.box(m, [-x, i.floor, i.back], [x, i.ceiling, back]);
-  b.box(MAT.console, [-0.45, 0.2, i.back + 0.03], [0.45, 1.85, i.back]);
-
-  // Seats.
-  for (const sx of [1, -1]) {
-    const cx = sx * 0.7;
-    b.box(MAT.console, [cx - 0.1, i.floor, -7.15], [cx + 0.1, 0.2, -6.85]);
-    b.box(MAT.seat, [cx - 0.28, 0.2, -7.3], [cx + 0.28, 0.48, -6.75]);
-    b.box(MAT.seat, [cx - 0.27, 0.48, -6.8], [cx + 0.27, 1.3, -6.66]);
-    b.box(MAT.seat, [cx - 0.15, 1.3, -6.79], [cx + 0.15, 1.55, -6.67]);
-    b.box(MAT.seat, [cx + sx * 0.28, 0.5, -7.25], [cx + sx * 0.36, 0.62, -6.8]); // outboard armrest
-  }
-  // Centre pedestal and side consoles, with screens; an overhead panel.
-  b.box(MAT.console, [-0.22, i.floor, -8.0], [0.22, 0.72, -7.4]);
-  b.box(MAT.screen, [-0.19, 0.72, -7.95], [0.19, 0.735, -7.45]);
-  for (const sx of [1, -1]) {
-    b.box(MAT.console, [sx * 1.12, i.floor, -8.6], [sx * i.x, 0.82, -6.9]);
-    b.box(MAT.screen, [sx * 1.17, 0.82, -8.5], [sx * 1.6, 0.835, -7.0]);
-  }
-  b.box(MAT.console, [-0.7, i.ceiling - 0.2, -8.35], [0.7, i.ceiling, -7.35]);
-  b.box(MAT.screen, [-0.6, i.ceiling - 0.215, -8.25], [0.6, i.ceiling - 0.2, -7.45]);
-  // A cabin light strip overhead, aft.
-  b.box(MAT.light, [-0.5, i.ceiling - 0.02, -6.5], [0.5, i.ceiling, -6.35]);
-
-  // Glass in every opening.
-  const g = MAT.cabinGlass;
-  b.box(g, [-w.front.x, w.front.sill, front + 0.06], [w.front.x, w.front.head, front + 0.08]);
-  b.box(g, [-w.chin.x, bottom + 0.08, i.front], [w.chin.x, bottom + 0.1, w.chin.aft]);
-  b.box(g, [-w.roof.x, top - 0.1, i.front], [w.roof.x, top - 0.08, w.roof.aft]);
-  for (const sx of [1, -1]) {
-    b.box(g, [sx * (x - 0.08), w.side.sill, i.front], [sx * (x - 0.06), w.side.head, w.side.aft]);
-  }
-
-  const eyes = { pilot: EYES.pilot.clone(), cutter: EYES.cutter.clone() };
-  return { group: b.build(), eyes };
-}
-
 // --- Meridian ---------------------------------------------------------------
 
 /** The server's collision capsule for the hull (world.rs: HULL_RADIUS, HULL_HALF_SEGMENT). */
@@ -379,6 +168,12 @@ const HULL_RADIUS = 32;
 const HULL_HALF = 168;
 /** The cargo bay: open to starboard round the stowed tugs' berths (STOWED_OFFSET). */
 const BAY = { inner: 4, x: 30, y: 15, fore: -5, aft: 45 } as const;
+/**
+ * The stowed tugs' origins along the bay (world.rs: STOWED_OFFSET and
+ * BERTH_SPACING), and how far a tug reaches fore and aft of its origin.
+ */
+const BERTHS = [7.5, 32.5] as const;
+const TUG_REACH = { fore: 9.2, aft: 11.6 } as const;
 const MERIDIAN_DRIVE = new THREE.Vector3(0, 0, 235);
 
 /**
@@ -427,9 +222,10 @@ export function whiteboxMeridian(): Model {
     disc.translate(0, 0, z);
     b.add(MAT.hull, disc);
   }
-  for (const z of [10, 30]) {
-    b.box(MAT.accent, [12, -BAY.y + 0.01, z - 9], [28, -BAY.y + 0.05, z - 8.5]);
-    b.box(MAT.accent, [12, -BAY.y + 0.01, z + 8.5], [28, -BAY.y + 0.05, z + 9]);
+  for (const z of BERTHS) {
+    const [fore, aft] = [z - TUG_REACH.fore, z + TUG_REACH.aft];
+    b.box(MAT.accent, [12, -BAY.y + 0.01, fore - 0.5], [28, -BAY.y + 0.05, fore]);
+    b.box(MAT.accent, [12, -BAY.y + 0.01, aft], [28, -BAY.y + 0.05, aft + 0.5]);
     b.box(MAT.light, [14, BAY.y - 0.05, z - 0.5], [26, BAY.y, z + 0.5]);
   }
 

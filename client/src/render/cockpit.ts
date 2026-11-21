@@ -1,33 +1,42 @@
 import * as THREE from "three";
 
 import type { Seat } from "../net/protocol/Seat";
-import { type CabInterior, whiteboxCab } from "./whitebox";
+import { type Model, showTugNumber } from "./models";
 
-/** Near and far planes for the cab: it's drawn in its own pass, so it can sit right at the eye. */
+/** Near and far planes for the tug: it's drawn in its own pass, so it can sit right at the eye. */
 const NEAR = 0.02;
 const FAR = 60;
-/** Shadows through the windows cover the cab and a little round it. */
-const SHADOW_HALF_SIZE = 3.5;
-/** Where the cab's sunlight and shadows centre (ship-local). */
-const CAB_CENTRE = new THREE.Vector3(0, 1.1, -7.6);
+const SHADOW_MAP_SIZE = 2048;
+/** Until the tug model loads: roughly where the Sidecar's seats are. */
+const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
+  pilot: new THREE.Vector3(-5.5, 1.4, -6.1),
+  cutter: new THREE.Vector3(-3.6, 1.4, -6.1),
+};
 
 /**
- * The inside of the local player's tug, drawn after the world in a second
- * pass (render/post.ts) so the cab can sit centimetres from the eye while
- * the world keeps its 1 m near plane, and no rock ever pokes into the cab.
+ * The local player's own tug, drawn after the world in a second pass
+ * (render/post.ts) so the cab can sit centimetres from the eye while the
+ * world keeps its 1 m near plane, and no rock ever pokes into the cab. It's
+ * the whole tug, not just the cab: from the Sidecar's seats you see the
+ * forward bumper, the cargo deck and the radiators through the glass.
  *
  * Everything here is ship-local and never moves. The camera sits at the
  * seat's eye, turned by the head; the world camera takes the same pose with
- * the ship's attitude applied (`placeWorldCamera`). The sun comes in through
- * the windows from wherever it is relative to the ship, casting the frames'
- * shadows across the cab.
+ * the ship's attitude applied (`placeWorldCamera`). The sun comes in from
+ * wherever it is relative to the ship, so the window frames' shadows sweep
+ * across the cab as the tug turns.
  */
 export class Cockpit {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
 
-  private readonly cab: CabInterior;
+  private tug: THREE.Object3D | null = null;
+  private tugNumber = 0;
+  private eyes = DEFAULT_EYES;
   private readonly sun: THREE.DirectionalLight;
+  private readonly cabinLight: THREE.PointLight;
+  /** The tug's bounding sphere: what the sun's shadows cover. */
+  private readonly bounds = new THREE.Sphere(new THREE.Vector3(), 12);
   private readonly inverse = new THREE.Quaternion();
 
   constructor(
@@ -35,35 +44,50 @@ export class Cockpit {
     sunColor: THREE.ColorRepresentation,
     sunIntensity: number,
   ) {
-    this.cab = whiteboxCab();
-    this.scene.add(this.cab.group);
-
     this.scene.environment = environment;
     this.scene.environmentIntensity = 0.3;
     // As little fill as the world gets, plus a dim cabin light so the
     // shadowed side of the cab isn't black.
     this.scene.add(new THREE.HemisphereLight(0x6f7f9f, 0x15110d, 0.12));
-    const cabinLight = new THREE.PointLight(0xffe8d0, 1.2, 6, 2);
-    cabinLight.position.set(0, 2.0, -6.9);
-    this.scene.add(cabinLight);
+    this.cabinLight = new THREE.PointLight(0xffe8d0, 1.5, 8, 2);
+    this.scene.add(this.cabinLight);
 
     this.sun = new THREE.DirectionalLight(sunColor, sunIntensity);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
-    const cam = this.sun.shadow.camera;
-    cam.left = cam.bottom = -SHADOW_HALF_SIZE;
-    cam.right = cam.top = SHADOW_HALF_SIZE;
-    cam.near = 0.1;
-    cam.far = 20;
+    this.sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.02;
-    this.sun.target.position.copy(CAB_CENTRE);
     this.scene.add(this.sun, this.sun.target);
+    this.fitShadows();
+  }
+
+  /** Draws `model` as the tug, with the seats' eyes and the cabin light at its anchors. */
+  setModel(model: Model): void {
+    if (this.tug) this.scene.remove(this.tug);
+    this.tug = model.scene.clone();
+    showTugNumber(this.tug, this.tugNumber);
+    this.scene.add(this.tug);
+    this.eyes = {
+      pilot: model.anchors.get("EyePilot") ?? DEFAULT_EYES.pilot,
+      cutter: model.anchors.get("EyeCutter") ?? DEFAULT_EYES.cutter,
+    };
+    const light = model.anchors.get("CabinLight");
+    if (light) this.cabinLight.position.copy(light);
+    else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
+    new THREE.Box3().setFromObject(this.tug).getBoundingSphere(this.bounds);
+    this.fitShadows();
+  }
+
+  /** Shows tug `tug`'s hull number (tug 0 is 01). */
+  setTug(tug: number): void {
+    if (tug === this.tugNumber) return;
+    this.tugNumber = tug;
+    if (this.tug) showTugNumber(this.tug, tug);
   }
 
   /** The seat's eye, ship-local. */
   eye(seat: Seat): THREE.Vector3 {
-    return this.cab.eyes[seat];
+    return this.eyes[seat];
   }
 
   /**
@@ -85,8 +109,8 @@ export class Cockpit {
     this.sun.position
       .copy(sunDirection)
       .applyQuaternion(this.inverse)
-      .multiplyScalar(10)
-      .add(CAB_CENTRE);
+      .multiplyScalar(2 * this.bounds.radius)
+      .add(this.bounds.center);
     this.scene.environmentRotation.setFromQuaternion(this.inverse);
   }
 
@@ -105,5 +129,17 @@ export class Cockpit {
     this.camera.fov = fov;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Sizes the sun's shadow camera to the whole tug, whichever way the sun comes from. */
+  private fitShadows(): void {
+    const r = this.bounds.radius;
+    const cam = this.sun.shadow.camera;
+    cam.left = cam.bottom = -r;
+    cam.right = cam.top = r;
+    cam.near = 0.1;
+    cam.far = 4 * r;
+    cam.updateProjectionMatrix();
+    this.sun.target.position.copy(this.bounds.center);
   }
 }

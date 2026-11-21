@@ -98,8 +98,10 @@ const HULL_HALF_SEGMENT: f64 = 168.0; // the round caps add HULL_RADIUS at each 
 /// Centre of the delivery zone, just outside the starboard cargo bay.
 const DOCK_OFFSET: DVec3 = DVec3::new(75.0, 0.0, 20.0);
 const DOCK_RANGE: f64 = 55.0;
-/// Where stowed tugs ride, inside the cargo bay.
+/// Where stowed tugs ride, inside the cargo bay: one berth either side of this, nose forward.
 const STOWED_OFFSET: DVec3 = DVec3::new(20.0, 0.0, 20.0);
+/// Between the two berths. A Sidecar tug is 20.3 m from nose to nozzles.
+const BERTH_SPACING: f64 = 25.0;
 const DEPART_SPOOL_TIME: f64 = 3.0; // s of drive glow before it moves
 const DEPART_ACCEL: f64 = 60.0; // m/s² at full burn
 
@@ -940,7 +942,7 @@ impl World {
             if !ship.docked {
                 continue;
             }
-            let berth = STOWED_OFFSET + DVec3::new(0.0, 0.0, (f64::from(ship.tug) - 0.5) * 20.0);
+            let berth = STOWED_OFFSET + DVec3::new(0.0, 0.0, (f64::from(ship.tug) - 0.5) * BERTH_SPACING);
             ship.position = ms.to_world(berth);
             ship.velocity = ms.velocity;
             ship.orientation = ms.orientation;

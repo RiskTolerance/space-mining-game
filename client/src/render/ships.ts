@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { RESOURCE_INFO, TUG_COLORS } from "../game/resources";
+import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
@@ -13,12 +13,9 @@ import {
   plumeGeometry,
   plumeMaterial,
 } from "./glow";
-import type { Model } from "./models";
+import { driveAnchors, type Model, showTugNumber } from "./models";
 import type { Particles } from "./particles";
-import { whiteboxTug } from "./whitebox";
 
-/** The model's material that is repainted in the tug's colour. */
-const ACCENT_MATERIAL = "Accent";
 const PLUME_RADIUS = 0.9; // m at the nozzle
 const PLUME_LENGTH = 20; // m at throttle 1
 const BEAM_RADIUS = 0.35; // m
@@ -42,34 +39,32 @@ interface ShipVisual {
   readonly root: THREE.Group;
   /** The hull, hidden for the tug the local player sits in (the cockpit draws that). */
   body: THREE.Object3D;
-  readonly plume: THREE.Mesh;
+  /** One plume and glow per nozzle; the plumes share a material. */
+  plumes: THREE.Mesh[];
+  nozzleGlows: THREE.Sprite[];
   readonly plumeMaterial: GlowMaterial;
-  readonly nozzleGlow: THREE.Sprite;
   /** Mining beam, in world space (it spans ship to rock). */
   readonly beam: THREE.Mesh;
   readonly beamMaterial: GlowMaterial;
   readonly impactGlow: THREE.Sprite;
-  accents: THREE.Mesh[];
   laser: THREE.Vector3;
-  /** Tug number the accents are painted for; -1 before the first sync. */
+  /** The tug whose hull number shows; -1 before the first sync. */
   tug: number;
   sparkDebt: number;
 }
 
 /**
- * Draws the crew's tugs: hull (painted in the tug's colour), drive plume
+ * Draws the crew's tugs: the hull with its number, a drive plume per nozzle
  * scaled by throttle, and the mining beam with sparks where it cuts. The
- * local player's own tug keeps its plume and beam but not its hull: they
- * see it from the cockpit.
+ * local player's own tug keeps its plumes and beam but not its hull: the
+ * cockpit draws that.
  */
 export class ShipRenderer {
   readonly group = new THREE.Group();
 
   private readonly visuals = new Map<EntityId, ShipVisual>();
-  private model: Model = whiteboxTug();
-  private readonly accentMaterials = TUG_COLORS.map(
-    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }),
-  );
+  /** Null until the tug model loads: the tugs draw only their plumes and beams. */
+  private model: Model | null = null;
   private readonly particles: Particles;
 
   constructor(particles: Particles) {
@@ -77,14 +72,6 @@ export class ShipRenderer {
   }
 
   setModel(model: Model): void {
-    // Keep the model's own Accent shading, just recoloured per tug.
-    const source = findAccent(model.scene);
-    if (source) {
-      for (const mat of this.accentMaterials) {
-        mat.roughness = source.roughness;
-        mat.metalness = source.metalness;
-      }
-    }
     this.model = model;
     for (const visual of this.visuals.values()) this.setBody(visual);
   }
@@ -110,12 +97,11 @@ export class ShipRenderer {
       const tug = state?.tug ?? 0;
       if (visual.tug !== tug) {
         visual.tug = tug;
-        for (const mesh of visual.accents)
-          mesh.material = this.accentMaterials[tug % this.accentMaterials.length]!;
+        showTugNumber(visual.body, tug);
       }
 
+      // A stowed tug rides in its berth in the Meridian's open bay, engines off.
       const docked = state?.docked ?? false;
-      visual.root.visible = !docked;
       visual.body.visible = ship.id !== ownShip;
       visual.root.position.copy(ship.position);
       visual.root.quaternion.copy(ship.orientation);
@@ -130,7 +116,7 @@ export class ShipRenderer {
         // Geometries and the glow texture are shared; the materials are this ship's own.
         visual.plumeMaterial.dispose();
         visual.beamMaterial.dispose();
-        visual.nozzleGlow.material.dispose();
+        for (const glow of visual.nozzleGlows) glow.material.dispose();
         visual.impactGlow.material.dispose();
         this.visuals.delete(id);
       }
@@ -139,10 +125,6 @@ export class ShipRenderer {
 
   private createVisual(): ShipVisual {
     const root = new THREE.Group();
-    const plumeMat = plumeMaterial();
-    const plume = new THREE.Mesh(plumeGeometry, plumeMat);
-    plume.frustumCulled = false;
-    const nozzleGlow = glowSprite(0x9cc4ff, 0.6);
     const beamMat = beamMaterial(0xfff1e0, 0xff7a2e);
     const beam = new THREE.Mesh(beamGeometry, beamMat);
     beam.frustumCulled = false;
@@ -152,14 +134,13 @@ export class ShipRenderer {
 
     const visual: ShipVisual = {
       root,
-      plume,
-      plumeMaterial: plumeMat,
-      nozzleGlow,
+      plumes: [],
+      nozzleGlows: [],
+      plumeMaterial: plumeMaterial(),
       beam,
       beamMaterial: beamMat,
       impactGlow,
       body: new THREE.Group(),
-      accents: [],
       laser: new THREE.Vector3(),
       tug: -1,
       sparkDebt: 0,
@@ -169,36 +150,43 @@ export class ShipRenderer {
     return visual;
   }
 
-  /** Gives a ship the current model's body and moves the plume and laser onto its anchors. */
+  /** Gives a ship the current model's body and puts a plume on each nozzle and the beam on the laser. */
   private setBody(visual: ShipVisual): void {
     visual.root.clear();
-    const body = this.model.scene.clone();
+    const body = this.model?.scene.clone() ?? new THREE.Group();
     body.visible = visual.body.visible;
+    showTugNumber(body, Math.max(visual.tug, 0));
     visual.body = body;
-    visual.root.add(body, visual.plume, visual.nozzleGlow);
-    visual.accents = [];
-    body.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && isAccent(obj.material)) visual.accents.push(obj);
-    });
-    const accent = this.accentMaterials[Math.max(visual.tug, 0) % this.accentMaterials.length]!;
-    for (const mesh of visual.accents) mesh.material = accent;
+    visual.root.add(body);
 
-    const drive = this.model.anchors.get("Drive") ?? new THREE.Vector3(0, 0, 8);
-    visual.plume.position.copy(drive);
-    visual.nozzleGlow.position.copy(drive);
-    visual.laser.copy(this.model.anchors.get("Laser") ?? new THREE.Vector3(0, 0, -8));
+    for (const glow of visual.nozzleGlows) glow.material.dispose();
+    const drives = this.model ? driveAnchors(this.model) : [new THREE.Vector3(0, 0, 10)];
+    visual.plumes = drives.map((at) => {
+      const plume = new THREE.Mesh(plumeGeometry, visual.plumeMaterial);
+      plume.frustumCulled = false;
+      plume.position.copy(at);
+      return plume;
+    });
+    visual.nozzleGlows = drives.map((at) => {
+      const glow = glowSprite(0x9cc4ff, 0.6);
+      glow.position.copy(at);
+      return glow;
+    });
+    visual.root.add(...visual.plumes, ...visual.nozzleGlows);
+    visual.laser.copy(this.model?.anchors.get("Laser") ?? new THREE.Vector3(0, 0, -9));
   }
 
   private updatePlume(visual: ShipVisual, throttle: number, time: number): void {
     const on = throttle > 0.02;
-    visual.plume.visible = on;
-    visual.nozzleGlow.visible = on;
+    for (const plume of visual.plumes) plume.visible = on;
+    for (const glow of visual.nozzleGlows) glow.visible = on;
     if (!on) return;
     const width = PLUME_RADIUS * (0.8 + 0.25 * Math.min(throttle, 3));
-    visual.plume.scale.set(width, width, PLUME_LENGTH * Math.sqrt(throttle));
+    for (const plume of visual.plumes)
+      plume.scale.set(width, width, PLUME_LENGTH * Math.sqrt(throttle));
     visual.plumeMaterial.uniforms.uIntensity.value = 0.45 + 0.3 * Math.min(throttle, 3);
     visual.plumeMaterial.uniforms.uTime.value = time;
-    visual.nozzleGlow.scale.setScalar(2.5 + 1.2 * Math.min(throttle, 3));
+    for (const glow of visual.nozzleGlows) glow.scale.setScalar(2.5 + 1.2 * Math.min(throttle, 3));
   }
 
   private updateBeam(
@@ -266,22 +254,3 @@ export class ShipRenderer {
 }
 
 const UNIT_Z = new THREE.Vector3(0, 0, 1);
-
-function isAccent(material: THREE.Material | THREE.Material[]): boolean {
-  return !Array.isArray(material) && material.name === ACCENT_MATERIAL;
-}
-
-function findAccent(root: THREE.Object3D): THREE.MeshStandardMaterial | null {
-  let found: THREE.MeshStandardMaterial | null = null;
-  root.traverse((obj) => {
-    if (
-      !found &&
-      obj instanceof THREE.Mesh &&
-      obj.material instanceof THREE.MeshStandardMaterial &&
-      isAccent(obj.material)
-    ) {
-      found = obj.material;
-    }
-  });
-  return found as THREE.MeshStandardMaterial | null;
-}

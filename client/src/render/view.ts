@@ -18,6 +18,7 @@ import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
 import { LandmarkRenderer } from "./landmarks";
 import { MothershipRenderer } from "./mothership";
 import { Particles } from "./particles";
+import type { Model } from "./models";
 import { type LightingQuality, PostProcess } from "./post";
 import { createRockTextures } from "./rock-textures";
 import { ShipRenderer } from "./ships";
@@ -86,7 +87,7 @@ export interface ScreenPoint {
  * into it.
  *
  * First person only: the camera is the local player's eye in their seat,
- * and their tug's cab is drawn over the world in a second pass (Cockpit).
+ * and their own tug is drawn over the world in a second pass (Cockpit).
  *
  * Floating origin: everything is drawn relative to the local player's ship,
  * which sits at the scene origin. World coordinates can grow huge in a space
@@ -103,7 +104,7 @@ export class View {
   private readonly frameTimer: FrameTimer;
   private readonly scene = new THREE.Scene();
   private readonly cockpit: Cockpit;
-  /** Whether the cab is drawn this frame: the local player is aboard a tug. */
+  /** Whether the own tug is drawn this frame: the local player is aboard it. */
   private seated = false;
   private readonly timer = new THREE.Timer();
   private readonly sky: Sky;
@@ -288,6 +289,12 @@ export class View {
     this.mothership.setRules(rules);
   }
 
+  /** The tug the crew fly, for every tug and the local player's cockpit. */
+  setTugModel(model: Model): void {
+    this.ships.setModel(model);
+    this.cockpit.setModel(model);
+  }
+
   /** Mirrors game state into the scene. */
   sync(state: ViewState, dt: number, now: number): void {
     const time = now / 1000;
@@ -309,8 +316,9 @@ export class View {
     // Settle this frame's camera now, before anything is projected through it
     // (markers, targeting). Left to the renderer, it would lag by a frame.
     this.seated = own !== undefined && state.seat !== null;
-    if (this.seated && state.seat) {
+    if (this.seated && state.seat && own) {
       const { seat, head, attitude } = state.seat;
+      this.cockpit.setTug(states.get(own.id)?.tug ?? 0);
       this.cockpit.update(seat, head, attitude, SUN_DIRECTION);
       this.cockpit.placeWorldCamera(this.camera, attitude);
     } else {

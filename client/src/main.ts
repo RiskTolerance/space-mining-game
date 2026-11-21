@@ -18,6 +18,7 @@ import type { PlayerId } from "./net/protocol/PlayerId";
 import { PROTOCOL_VERSION } from "./net/protocol/ProtocolVersion";
 import type { Rules } from "./net/protocol/Rules";
 import type { Vec3 } from "./net/protocol/Vec3";
+import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
 import { buildMarkers } from "./ui/markers";
@@ -44,6 +45,10 @@ function element(id: string): HTMLElement {
 }
 
 const view = new View(element("app"));
+// Until it loads, tugs show only their plumes and beams.
+loadModel("tug")
+  .then((model) => view.setTugModel(model))
+  .catch((err: unknown) => console.error("Couldn't load the tug model", err));
 const ui = new Ui();
 mount(App, { target: element("ui"), props: { ui } });
 const keys = new Keyboard(window);
