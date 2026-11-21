@@ -5,11 +5,13 @@ import type { AsteroidField } from "../game/field";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame, Frame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
+import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { Resource } from "../net/protocol/Resource";
 import type { Rules } from "../net/protocol/Rules";
 import type { Seat } from "../net/protocol/Seat";
 import { AsteroidRenderer } from "./asteroids";
+import { BlockRenderer } from "./blocks";
 import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "./backdrop";
 import { Cockpit } from "./cockpit";
 import { FrameTimer, type FrameStats } from "./frame-timer";
@@ -62,6 +64,8 @@ export interface ViewState {
   seat: { seat: Seat; head: THREE.Quaternion; attitude: THREE.Quaternion } | null;
   gaze: THREE.Quaternion;
   field: AsteroidField;
+  /** Seconds per server tick: rocks spin on the server's clock. */
+  tickSeconds: number;
   /** Emphasise the delivery zone (0..1). */
   dockEmphasis: number;
 }
@@ -116,6 +120,7 @@ export class View {
   private readonly world = new THREE.Group();
   private readonly particles = new Particles();
   private readonly asteroids: AsteroidRenderer;
+  private readonly blocks: BlockRenderer;
   private readonly gravel: GravelRenderer;
   private readonly landmarks: LandmarkRenderer;
   private readonly ships: ShipRenderer;
@@ -170,9 +175,8 @@ export class View {
     this.sun = new Sun(SUN_COLOR);
     this.scene.add(this.sky.object, this.sun.object, this.dust.points);
 
-    this.asteroids = new AsteroidRenderer(rockTextures, {
-      onDepleted: ({ position, radius, resource }) => this.debrisBurst(position, radius, resource),
-    });
+    this.asteroids = new AsteroidRenderer(rockTextures);
+    this.blocks = new BlockRenderer(this.asteroids);
     this.gravel = new GravelRenderer(rockTextures);
     this.landmarks = new LandmarkRenderer(rockTextures);
     this.ships = new ShipRenderer(this.particles);
@@ -181,6 +185,7 @@ export class View {
       createOutskirts(rockTextures, this.outskirts),
       this.landmarks.group,
       this.asteroids.group,
+      this.blocks.group,
       this.gravel.group,
       this.mothership.root,
       this.ships.group,
@@ -302,11 +307,13 @@ export class View {
     const time = now / 1000;
     const frame = state.frame;
     const ships: EntityFrame[] = [];
+    const blocks: EntityFrame[] = [];
     let mothership: EntityFrame | undefined;
     const states = new Map<EntityId, ShipState>();
     for (const s of frame?.ships ?? []) states.set(s.id, s);
     for (const e of frame?.entities ?? []) {
       if (e.kind === "mothership") mothership = e;
+      else if (e.kind === "block") blocks.push(e);
       else ships.push(e);
     }
 
@@ -335,18 +342,34 @@ export class View {
       state.dockEmphasis,
       this.cameraWorld(new THREE.Vector3()),
     );
-    this.asteroids.sync(state.field, dt, time);
+    this.asteroids.sync(state.field, frame?.tick ?? 0, state.tickSeconds);
+    this.blocks.sync(blocks, frame?.blocks ?? []);
     this.gravel.sync(state.field);
     this.landmarks.sync(state.field);
     if (state.field.generation !== this.dustGeneration && state.field.asteroids.size > 0) {
       this.dustGeneration = state.field.generation;
       this.post.setDustSources([
-        ...state.field.asteroids.values(),
+        ...[...state.field.asteroids.values()].map((r) => r.state),
         ...state.field.landmarks,
         ...this.outskirts,
       ]);
     }
-    this.ships.sync(ships, states, (id) => this.rock(id), time, dt, own ? own.id : null);
+    const blockInfo = new Map((frame?.blocks ?? []).map((b) => [b.id, b]));
+    this.ships.sync(
+      ships,
+      states,
+      (id) => {
+        const rock = this.rock(id);
+        if (rock) return rock;
+        const block = this.blocks.object(id);
+        const info = blockInfo.get(id);
+        return block && info ? { position: block.position, resource: info.resource } : undefined;
+      },
+      time,
+      dt,
+      own ? own.id : null,
+      this.cameraWorld(new THREE.Vector3()),
+    );
     this.particles.update(dt);
   }
 
@@ -385,7 +408,7 @@ export class View {
     return out.copy(this.camera.position).add(this.origin);
   }
 
-  /** A drawn rock: where it is, how big it currently looks, and where its surface is. */
+  /** A drawn rock: where it is, how big it is, and where its surface is. */
   rock(id: EntityId): DrawnRock | undefined {
     const object = this.asteroids.object(id);
     if (!object) return undefined;
@@ -397,24 +420,65 @@ export class View {
     };
   }
 
-  private debrisBurst(position: THREE.Vector3, radius: number, resource: Resource): void {
-    const color = RESOURCE_INFO[resource].color;
-    this.particles.burst(position, {
-      count: 160,
-      color,
-      speed: 18,
-      life: 3,
-      size: radius * 0.18,
-      radius: radius * 0.6,
-    });
-    this.particles.burst(position, {
-      count: 60,
-      color: 0xffd2a0,
-      speed: 35,
-      life: 1.2,
-      size: 1.5,
-      radius: radius * 0.3,
-    });
+  /**
+   * Plays what happened at the rocks, as the delayed render clock reaches it
+   * (`SnapshotBuffer.takeEvents`). Purely for show.
+   */
+  playEvents(events: readonly MiningEvent[], blocks: ReadonlyMap<EntityId, Resource>): void {
+    for (const event of events) {
+      switch (event.kind) {
+        case "blockFreed": {
+          // The block cracks off: a puff of its stone and a hot rim.
+          const rock = this.rock(event.rock);
+          if (!rock) break;
+          const at = new THREE.Vector3().fromArray(event.at);
+          const out = at.clone().sub(rock.position).normalize();
+          this.particles.burst(at, {
+            count: 90,
+            color: RESOURCE_INFO[rock.resource].color,
+            speed: 3,
+            life: 3,
+            size: 1.2,
+            direction: out,
+            spread: 1,
+            radius: 1.5,
+          });
+          this.particles.burst(at, {
+            count: 30,
+            color: 0xffd2a0,
+            speed: 8,
+            life: 0.8,
+            size: 0.6,
+            direction: out,
+            spread: 1.2,
+          });
+          break;
+        }
+        case "segmentCut":
+        case "glazed": {
+          const at = new THREE.Vector3().fromArray(event.at);
+          const hot = event.kind === "glazed" ? 0xfff6c8 : 0xffc890;
+          this.particles.burst(at, { count: 12, color: hot, speed: 5, life: 0.6, size: 0.8 });
+          break;
+        }
+        case "caught": {
+          // A puff of dust as the block settles on the deck.
+          const resource = blocks.get(event.block);
+          if (!resource) break;
+          this.particles.burst(new THREE.Vector3().fromArray(event.at), {
+            count: 40,
+            color: RESOURCE_INFO[resource].color,
+            speed: 1.2,
+            life: 2,
+            size: 0.8,
+            radius: 1.5,
+          });
+          break;
+        }
+        default:
+          break;
+      }
+    }
   }
 
   private resize(): void {

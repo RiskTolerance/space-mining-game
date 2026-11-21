@@ -8,7 +8,8 @@
     totalTonnes,
   } from "../game/resources";
   import type { Target } from "../game/targeting";
-  import type { PlayerState, Rules, ShipState } from "./state.svelte";
+  import { BLOCKED, CATCH_NEAR, mustMoveRound, REGIME } from "./cutting";
+  import type { PlayerState, Rules, ScanState, Seat, ShipState } from "./state.svelte";
 
   interface Props {
     me: PlayerState;
@@ -16,13 +17,16 @@
     ship: ShipState;
     rules: Rules;
     target: Target | null;
+    /** Our tug's last scan. */
+    scan: ScanState | null;
+    seat: Seat;
     /** m/s */
     speed: number;
     /** Metres to the edge of the delivery zone (0 inside), or null if unknown. */
     dockDistance: number | null;
   }
 
-  let { me, ship, rules, target, speed, dockDistance }: Props = $props();
+  let { me, ship, rules, target, scan, seat, speed, dockDistance }: Props = $props();
 
   /** Warn once the tanks hold less than this multiple of the propellant needed to get home. */
   const BINGO_MARGIN = 1.25;
@@ -36,12 +40,20 @@
     ship.propellantHome > 0 && ship.propellant < ship.propellantHome * BINGO_MARGIN,
   );
   const role = $derived(
-    pilot && cutter ? "Solo · fly and cut" : pilot ? "Pilot · you fly" : "Cutter · you mine",
+    pilot && cutter
+      ? seat === "cutter"
+        ? "Solo · cutting by hand"
+        : "Solo · fly and cut"
+      : pilot
+        ? "Pilot · you fly"
+        : "Cutter · you cut",
   );
 
   /** The one line that tells this seat what to do next. */
   const status = $derived.by((): { text: string; tone: "active" | "ready" | "warn" | "idle" } => {
     const inDock = dockDistance !== null && dockDistance <= 0;
+    const c = ship.cutting;
+    const flies = pilot && seat === "pilot";
     if (ship.propellant <= 0) {
       return { text: "Tanks dry · cold gas only · crawl back to the Meridian", tone: "warn" };
     }
@@ -51,38 +63,73 @@
         tone: "warn",
       };
     }
-    if (ship.mining !== null && target) {
-      const name = RESOURCE_INFO[target.asteroid.resource].name.toLowerCase();
+    if (c.mode === "kerf") {
+      if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "warn" };
+      const auto = c.auto ? " · auto-cutter" : "";
       return {
-        text: `Cutting ${name} · ${formatTonnes(target.asteroid.remaining)} t left in rock`,
+        text: `Cutting · ${Math.round(c.progress * 100)}% · ${REGIME[c.regime].word.toLowerCase()}${auto}`,
+        tone: c.regime === "window" ? "active" : "idle",
+      };
+    }
+    if (c.mode === "despin") {
+      if (mustMoveRound(c)) {
+        return {
+          text: flies
+            ? "Its spin is along the beam · move round it"
+            : "Spin along the beam · your pilot moves round",
+          tone: "warn",
+        };
+      }
+      return {
+        text: `Despinning the block · ${c.spin.toFixed(2)} rad/s${c.auto ? " · auto-cutter" : " · hold Space on the aim"}`,
         tone: "active",
       };
+    }
+    const block = ship.catch;
+    if (block && block.distance <= CATCH_NEAR) {
+      const why = {
+        ready: "catching",
+        noRoom: "hold too full for it",
+        outOfReach: `${formatDistance(block.distance)} off the deck · bring the deck under it`,
+        tooFast: `${block.relativeSpeed.toFixed(2)} m/s · match its drift under ${rules.catchSpeed} m/s`,
+        tumbling: `tumbling · corners at ${block.tipSpeed.toFixed(2)} m/s · G to despin`,
+      }[block.check];
+      return { text: `Block · ${why}`, tone: block.check === "ready" ? "ready" : "idle" };
     }
     if (inDock && load > 0) return { text: "Unloading into the Meridian", tone: "active" };
     if (load >= capacity - 1e-6) {
       return { text: "Hold full · return to the Meridian's cargo bay", tone: "warn" };
     }
-    if (!cutter) {
-      return {
-        text: `Fly your cutter within ${rules.miningRange} m of a rock, nose toward it`,
-        tone: "idle",
-      };
+    if (scan && scan.blocks.length > 0) {
+      const name = RESOURCE_INFO[scan.resource].name;
+      return cutter
+        ? { text: `${name} face scanned · 1–3 to cut a block`, tone: "ready" }
+        : { text: `${name} face scanned · your cutter picks a block`, tone: "idle" };
     }
     if (target?.inRange && target.inArc) {
-      return { text: "In range · hold Space to mine", tone: "ready" };
+      return cutter
+        ? { text: "In reach · F to scan the face", tone: "ready" }
+        : { text: "In reach · hold the tug here while your cutter scans", tone: "idle" };
     }
     if (target?.inRange) {
       const name = RESOURCE_INFO[target.asteroid.resource].name;
-      return pilot
-        ? { text: `${name} is behind the laser · look at it and tap W to turn`, tone: "idle" }
-        : { text: `${name} is behind the laser · your pilot turns the nose`, tone: "idle" };
+      return flies
+        ? {
+            text: `${name} is behind the beam director · look at it and tap W to turn`,
+            tone: "idle",
+          }
+        : { text: `${name} is behind the beam director · your pilot turns the nose`, tone: "idle" };
     }
     if (target) {
       const name = RESOURCE_INFO[target.asteroid.resource].name;
-      return pilot
-        ? { text: `${name} ahead · close to ${rules.miningRange} m to mine`, tone: "idle" }
+      const range = rules.beamRange;
+      return flies
+        ? {
+            text: `${name} · ${formatDistance(target.distance)} · close to ${range} m to scan`,
+            tone: "idle",
+          }
         : {
-            text: `${name} · ${formatDistance(target.distance)} out · your pilot closes to ${rules.miningRange} m`,
+            text: `${name} · ${formatDistance(target.distance)} out · your pilot closes to ${range} m`,
             tone: "idle",
           };
     }

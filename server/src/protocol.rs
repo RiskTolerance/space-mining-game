@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -60,11 +60,29 @@ pub enum ClientMsg {
         /// it. Thrust any other way (strafing, reversing, braking) comes from
         /// jets and doesn't turn the tug.
         aim: Vec3,
-        /// Burn harder: multiplies thrust.
+        /// Burn harder: multiplies thrust. It also pauses the cutter's beam,
+        /// which can't hold its spot through a hard burn.
         boost: bool,
-        /// Asteroid to run the mining laser on. Ignored unless it's in range.
-        mine: Option<EntityId>,
     },
+    /// The cutter seat's settings, sent whenever they change. Only counts
+    /// from whoever works the cutter seat, and only while the auto-cutter is
+    /// off; it starts from the auto-cutter's settings for each new cut.
+    Cutter {
+        /// Beam on. Despinning: fire pulses while held.
+        firing: bool,
+        /// MW, up to the head's rating (`Rules.cutter.power`).
+        power: f64,
+        /// Kerf Line: how fast the spot sweeps along the kerf, m/s.
+        sweep: f64,
+        /// Spot diameter at the focus, m: tight cuts metal, wide spalls stone.
+        spot: f64,
+        /// Distance the optics focus at, m.
+        focus: f64,
+        /// Despinning: where pulses land, as an offset from the block's centre, world axes.
+        aim: Vec3,
+    },
+    /// Starts or stops a cutter job. From whoever works the cutter seat.
+    CutterJob { job: CutterJob },
     /// Turns the tug's flight computer on or off; only the pilot's counts.
     /// On: `thrust` sets a velocity to reach and hold, and letting go brakes
     /// to a stop. Off: `thrust` is raw thrust. It comes back on whenever the
@@ -100,10 +118,17 @@ pub enum ServerMsg {
     /// resets, and to resync a client that missed snapshots (and with them
     /// asteroid changes). Replaces whatever the client had.
     Field {
+        /// The tick the rocks' spin angles are given at.
+        tick: u32,
         asteroids: Vec<AsteroidState>,
         /// The level's rubble-pile landmarks. They never change mid-level.
         landmarks: Vec<LandmarkState>,
+        /// Every tug's last scan, so a resynced client has them.
+        scans: Vec<ShipScan>,
     },
+    /// A tug's cutter scanned a face, or its scan was used up or dropped.
+    /// Sent when it changes; [`ServerMsg::Field`] carries them all.
+    Scan(ShipScan),
     /// World state as of `tick`. Sent every tick.
     Snapshot {
         tick: u32,
@@ -111,11 +136,33 @@ pub enum ServerMsg {
         players: Vec<PlayerState>,
         /// Every tug, crewed or not.
         ships: Vec<ShipState>,
-        /// Only asteroids that changed this tick. `remaining == 0` means it
-        /// was mined out and is gone.
+        /// Only asteroids that changed this tick (a block came off). Rocks
+        /// never go away; one with nothing left is worked out.
         asteroids: Vec<AsteroidState>,
+        /// Every freed block still in the field; their motion is in `entities`.
+        blocks: Vec<BlockState>,
+        /// What happened this tick, for effects and the HUD.
+        events: Vec<MiningEvent>,
         mission: MissionState,
     },
+}
+
+/// A cutter job request.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum CutterJob {
+    /// Read the face of `rock` nearest the cutting head: three blocks to choose from.
+    Scan { rock: EntityId },
+    /// Cut candidate `block` (0–2) out of the last scan of `rock`.
+    Kerf { rock: EntityId, block: u32 },
+    /// Despin a freed block. A cut moves on to despinning its block by itself.
+    Despin { block: EntityId },
+    /// Stop the job. A half-cut block is given up.
+    Stop,
+    /// Hand the beam to the auto-cutter (about 60% of a skilled cutter's
+    /// pace), or take it back.
+    Auto { on: bool },
 }
 
 /// Fixed numbers the client needs to draw the game. They don't change while connected.
@@ -128,11 +175,27 @@ pub struct Rules {
     pub cargo_capacity: f64,
     /// Tonnes of propellant in a tug's full tanks.
     pub propellant_capacity: f64,
-    /// Furthest the mining laser reaches, measured to the asteroid's surface.
-    pub mining_range: f64,
-    /// How far off the nose the laser turret swings (radians), measured to
-    /// the rock's nearest edge. Behind that, the tug has to turn first.
+    /// Furthest the beam reaches, from the cutting head to the spot.
+    pub beam_range: f64,
+    /// How far off the nose the laser turret swings (radians), measured from
+    /// the cutting head to the rock's nearest edge. Behind that, the tug has
+    /// to turn first.
     pub laser_arc: f64,
+    /// Where the beam leaves the tug, ship-local (metres, nose -Z, up +Y).
+    pub cutting_head: Vec3,
+    /// The cutter's ranges, for its controls.
+    pub cutter: CutterLimits,
+    /// Where a block is caught, over the open cargo deck, ship-local.
+    pub catch_point: Vec3,
+    /// A block is caught only within `catch_reach` of its surface, moving
+    /// slower than `catch_speed` relative to the tug, with its corners
+    /// turning slower than `catch_tip_speed`. m and m/s.
+    pub catch_reach: f64,
+    pub catch_speed: f64,
+    pub catch_tip_speed: f64,
+    /// While the beam fires, the tug holds station on fine-pointing thrust
+    /// alone: at most this acceleration, m/s².
+    pub fine_pointing_accel: f64,
     /// Centre of the mothership's delivery zone, in the mothership's local frame.
     pub dock_offset: Vec3,
     /// Radius of the delivery zone. Cargo unloads automatically inside it.
@@ -143,6 +206,21 @@ pub struct Rules {
     /// The nose follows the line of sight only while the thrust along it
     /// (thrust · aim, thrust at most 1) is above this.
     pub min_thrust_to_turn: f64,
+}
+
+/// What the cutter seat's controls can be set to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CutterLimits {
+    /// The head's rated power, MW.
+    pub power: f64,
+    /// Kerf sweep speed, m/s.
+    pub sweep: [f64; 2],
+    /// Spot diameter, m.
+    pub spot: [f64; 2],
+    /// Focus distance, m.
+    pub focus: [f64; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -157,6 +235,9 @@ pub struct EntityState {
     /// Main drive output: 0 = off, 1 = full thrust, more while boosting.
     /// Only thrust along the nose counts; jets make no plume.
     pub throttle: f64,
+    /// Angular velocity, rad/s about each world axis, for what tumbles
+    /// (blocks), so the client can carry the tumble on between snapshots.
+    pub spin: Option<Vec3>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -165,6 +246,8 @@ pub struct EntityState {
 pub enum EntityKind {
     Ship,
     Mothership,
+    /// A block cut free from a rock.
+    Block,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -226,10 +309,15 @@ pub struct ShipState {
     /// stop in a couple of seconds, so a heavier tug is slower. `None` with
     /// the assist off.
     pub speed_limit: Option<f64>,
-    /// Everything this tug has unloaded into the mothership this level.
+    /// What the hold's blocks count for on the board: standard tonnes, each
+    /// block's mass × grade ÷ its material's typical grade. `cargo` is their mass.
+    pub haul: Tonnes,
+    /// Everything this tug has unloaded into the mothership this level, in standard tonnes.
     pub delivered: Tonnes,
-    /// The asteroid being mined this tick, if the laser is actually cutting.
-    pub mining: Option<EntityId>,
+    /// The cutting laser: its job and gauges.
+    pub cutting: CutterState,
+    /// The free block nearest the cargo deck's catch point, within 100 m.
+    pub catch: Option<CatchState>,
     /// Stowed in the mothership's cargo bay: not drawn or flown. Empty tugs
     /// are always stowed, and everyone is during departure.
     pub docked: bool,
@@ -242,10 +330,261 @@ pub struct AsteroidState {
     pub id: EntityId,
     pub resource: Resource,
     pub position: Vec3,
-    /// Current radius; asteroids shrink as they're mined.
+    /// Fixed: cutting scars a rock rather than shrinking it.
     pub radius: f64,
-    /// Tonnes left to mine.
+    /// Workable tonnes left: the clean blocks still to cut.
     pub remaining: f64,
+    /// Workable tonnes it started with.
+    pub workable: f64,
+    /// Its real mass, t: what it would take to move it.
+    pub mass: f64,
+    /// It turns about this world axis at `spin_rate` rad/s. Its orientation is
+    /// a turn of `spin_angle` about the axis applied to `base_orientation`,
+    /// with `spin_angle` as of the tick of the message carrying it.
+    pub spin_axis: Vec3,
+    pub spin_rate: f64,
+    pub spin_angle: f64,
+    pub base_orientation: Quat,
+    /// Where blocks came off, in the rock's own (unturned) frame, oldest first.
+    pub cuts: Vec<CutMarkState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CutMarkState {
+    pub at: Vec3,
+    pub radius: f64,
+}
+
+/// A block cut free from a rock, drifting and tumbling until a tug catches it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BlockState {
+    pub id: EntityId,
+    pub resource: Resource,
+    /// t.
+    pub mass: f64,
+    /// Share of it that's the resource, 0–1.
+    pub grade: f64,
+    /// Half its size along its own axes, m.
+    pub half_extents: Vec3,
+    /// The rock it came from.
+    pub parent: EntityId,
+}
+
+/// One tug's scan of a face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ShipScan {
+    pub ship: EntityId,
+    pub scan: Option<ScanState>,
+}
+
+/// What a scan shows before anyone commits to a cut.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ScanState {
+    pub rock: EntityId,
+    pub resource: Resource,
+    /// How hard the face is to bring into its charge window with this head:
+    /// effusivity ÷ absorptance. Nickel-iron about 27,000 with the stock head.
+    pub resistance: f64,
+    /// Share of the face crossed by existing cracks, 0–1.
+    pub crack_density: f64,
+    /// Stored energy that throws pieces, 0–1.
+    pub instability: f64,
+    pub grade: f64,
+    /// Standoff to hold, m.
+    pub band: [f64; 2],
+    /// Whether this kit can bring the face into its window at all.
+    pub ready: bool,
+    pub blocks: Vec<BlockPlanState>,
+}
+
+/// A block a scan offers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BlockPlanState {
+    pub tonnes: f64,
+    pub grade: f64,
+    /// Seconds to free it at full power, in the window.
+    pub estimate: f64,
+    /// Standoff to hold, m: nearer the metal cliff if it crosses veins.
+    pub band: [f64; 2],
+    pub segments: Vec<SegmentState>,
+}
+
+/// One stretch of a cut line.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SegmentState {
+    /// m.
+    pub length: f64,
+    /// Follows an existing crack: quick.
+    pub crack: bool,
+    /// Crosses a metal vein: cuts like nickel-iron.
+    pub grain: bool,
+    /// Runs past a volatile pocket: overdrive here and it bursts.
+    pub pocket: bool,
+}
+
+/// What the cutter is doing, from its gauges. Every number is the simulation's own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CutterState {
+    pub mode: CutterMode,
+    /// The auto-cutter has the beam.
+    pub auto: bool,
+    /// The beam is on the spot this tick.
+    pub firing: bool,
+    /// Why the beam can't reach its spot, if it can't.
+    pub blocked: Option<Blocked>,
+    /// The rock being cut, or the block being despun.
+    pub target: Option<EntityId>,
+    /// Kerf Line: which of the scan's blocks is being cut.
+    pub block: Option<u32>,
+    /// Where the spot sits, world space.
+    pub spot_at: Option<Vec3>,
+    pub regime: Regime,
+    /// Surface temperature rise, K, and the window it has to sit in.
+    pub charge: f64,
+    pub window: [f64; 2],
+    /// Line energy, power ÷ sweep, J/m, and the band that puts the charge in
+    /// the window at this power and spot.
+    pub line_energy: f64,
+    pub line_band: [f64; 2],
+    /// Spot on the face, m, and the standoffs that keep it within √2 of focus.
+    pub spot: f64,
+    pub focal_band: [f64; 2],
+    /// From the cutting head to the spot, m, and the band to hold.
+    pub standoff: f64,
+    pub band: [f64; 2],
+    /// Share of the job done, 0–1.
+    pub progress: f64,
+    /// Kerf Line: the segment under the beam, of how many, and those glazed.
+    pub segment: [u32; 2],
+    pub glazed: Vec<u32>,
+    /// Kerf Line: share of firing time in the window.
+    pub quality: f64,
+    /// Despin: the block's spin, the part along the line of sight (out of
+    /// reach from here), and what one pulse at the current aim would leave, rad/s.
+    pub spin: f64,
+    pub axial_spin: f64,
+    pub spin_after_pulse: f64,
+    /// Despin: where the auto-cutter would aim, as an offset from the
+    /// block's centre, world axes. `None`: move round.
+    pub aim: Option<Vec3>,
+    /// The settings in force (the auto-cutter's while it has the beam).
+    pub power: f64,
+    pub sweep: f64,
+    pub spot_setting: f64,
+    pub focus: f64,
+    /// Kerf on a spinning rock: the acceleration holding station at this
+    /// standoff takes, m/s², against `Rules.fine_pointing_accel`. Above it,
+    /// the face comes round once a turn (a lathe cut).
+    pub station_accel: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CutterMode {
+    Idle,
+    Kerf,
+    Despin,
+}
+
+/// What the beam is doing to the face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Regime {
+    Off,
+    /// The spot is past the beam director's reach.
+    OutOfRange,
+    /// Under the window: the rock soaks the heat away.
+    Soak,
+    /// Metal melts but the spot is too dim to blow it out; it refreezes.
+    Dross,
+    /// In the window: ice cracks, stone spalls, metal melts and blows clear.
+    Window,
+    /// Over it on rock: a glaze seals the kerf.
+    Glaze,
+    /// Over it on metal: the plume stalls the cut and throws spatter.
+    Spatter,
+    /// Over it on ice: the surface boils explosively.
+    Steam,
+}
+
+/// Why the beam isn't on its spot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Blocked {
+    /// The rock's turn has carried the face away from the tug.
+    FaceTurnedAway,
+    OutOfRange,
+    /// Further off the nose than the turret swings.
+    OutOfArc,
+    /// The rock has nothing left to cut.
+    RockSpent,
+    /// The pilot is boosting: the beam can't hold its spot.
+    Unsteady,
+}
+
+/// The free block nearest a tug's catch point, and whether it would be caught.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CatchState {
+    pub block: EntityId,
+    pub check: CatchCheck,
+    /// m/s, against `Rules.catch_speed`.
+    pub relative_speed: f64,
+    /// Speed of its corners from its tumble, m/s, against `Rules.catch_tip_speed`.
+    pub tip_speed: f64,
+    /// From the catch point to its surface, m, against `Rules.catch_reach`.
+    pub distance: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CatchCheck {
+    Ready,
+    /// Heavier than the room left in the hold.
+    NoRoom,
+    OutOfReach,
+    TooFast,
+    Tumbling,
+}
+
+/// Something that happened at a rock this tick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum MiningEvent {
+    /// A stretch of kerf broke through.
+    SegmentCut { ship: EntityId, rock: EntityId, at: Vec3 },
+    /// Overdriving glazed the kerf: that stretch needs a bypass.
+    Glazed { ship: EntityId, rock: EntityId, at: Vec3 },
+    /// A block came free.
+    BlockFreed { ship: EntityId, rock: EntityId, block: EntityId, at: Vec3 },
+    /// The block's spin is down to what a tug can catch.
+    Despun { ship: EntityId, block: EntityId },
+    /// The block drifted out of the beam's reach before it was despun.
+    OutOfReach { ship: EntityId, block: EntityId },
+    /// A tug netted a block into its hold, at its catch point (`at`, world).
+    Caught { ship: EntityId, block: EntityId, at: Vec3 },
+    /// A block drifted out of the swarm and is gone.
+    Lost { block: EntityId },
 }
 
 /// A rubble-pile landmark: hundreds of metres across, not mined, but solid.
@@ -453,17 +792,30 @@ mod tests {
     fn decodes_client_messages() {
         assert_eq!(decode_text(r#"{"type":"ping","clientTime":12.5}"#).unwrap(), ClientMsg::Ping { client_time: 12.5 });
         assert_eq!(
-            decode_text(r#"{"type":"input","thrust":[0,0,-1],"aim":[0,0,-1],"boost":true,"mine":42}"#).unwrap(),
-            ClientMsg::Input {
-                thrust: Vec3([0.0, 0.0, -1.0]),
-                aim: Vec3([0.0, 0.0, -1.0]),
-                boost: true,
-                mine: Some(EntityId(42))
+            decode_text(r#"{"type":"input","thrust":[0,0,-1],"aim":[0,0,-1],"boost":true}"#).unwrap(),
+            ClientMsg::Input { thrust: Vec3([0.0, 0.0, -1.0]), aim: Vec3([0.0, 0.0, -1.0]), boost: true }
+        );
+        assert_eq!(
+            decode_text(
+                r#"{"type":"cutter","firing":true,"power":0.15,"sweep":2.0,"spot":0.1,"focus":50,"aim":[0,1,0]}"#
+            )
+            .unwrap(),
+            ClientMsg::Cutter {
+                firing: true,
+                power: 0.15,
+                sweep: 2.0,
+                spot: 0.1,
+                focus: 50.0,
+                aim: Vec3([0.0, 1.0, 0.0])
             }
         );
         assert_eq!(
-            decode_text(r#"{"type":"input","thrust":[0,0,0],"aim":[0,0,0],"boost":false,"mine":null}"#).unwrap(),
-            ClientMsg::Input { thrust: Vec3([0.0, 0.0, 0.0]), aim: Vec3([0.0, 0.0, 0.0]), boost: false, mine: None }
+            decode_text(r#"{"type":"cutterJob","job":{"kind":"kerf","rock":9,"block":2}}"#).unwrap(),
+            ClientMsg::CutterJob { job: CutterJob::Kerf { rock: EntityId(9), block: 2 } }
+        );
+        assert_eq!(
+            decode_text(r#"{"type":"cutterJob","job":{"kind":"stop"}}"#).unwrap(),
+            ClientMsg::CutterJob { job: CutterJob::Stop }
         );
         assert_eq!(decode_text(r#"{"type":"assist","on":false}"#).unwrap(), ClientMsg::Assist { on: false });
         assert_eq!(
@@ -487,8 +839,15 @@ mod tests {
                 max_players: 4,
                 cargo_capacity: 60.0,
                 propellant_capacity: 18.0,
-                mining_range: 80.0,
+                beam_range: 100.0,
                 laser_arc: 1.5,
+                cutting_head: Vec3([-4.5, -0.5, -9.0]),
+                cutter: CutterLimits { power: 0.15, sweep: [0.1, 200.0], spot: [0.0, 1.0], focus: [1.0, 100.0] },
+                catch_point: Vec3([2.5, 0.0, 0.0]),
+                catch_reach: 3.0,
+                catch_speed: 0.5,
+                catch_tip_speed: 0.25,
+                fine_pointing_accel: 0.15,
                 dock_offset: Vec3([0.0, 0.0, 10.0]),
                 dock_range: 40.0,
                 turn_rate: 4.0,
@@ -499,19 +858,31 @@ mod tests {
             encoded(&welcome),
             concat!(
                 r#"{"type":"welcome","protocolVersion":7,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
-                r#""cargoCapacity":60.0,"propellantCapacity":18.0,"miningRange":80.0,"laserArc":1.5,"#,
+                r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"laserArc":1.5,"#,
+                r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
+                r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
+                r#""catchPoint":[2.5,0.0,0.0],"catchReach":3.0,"catchSpeed":0.5,"catchTipSpeed":0.25,"#,
+                r#""finePointingAccel":0.15,"#,
                 r#""dockOffset":[0.0,0.0,10.0],"#,
                 r#""dockRange":40.0,"turnRate":4.0,"minThrustToTurn":0.05}}"#
             )
         );
 
         let field = ServerMsg::Field {
+            tick: 5,
             asteroids: vec![AsteroidState {
                 id: EntityId(9),
                 resource: Resource::Platinum,
                 position: Vec3([1.0, 2.0, 3.0]),
                 radius: 8.0,
                 remaining: 30.0,
+                workable: 40.0,
+                mass: 9000.0,
+                spin_axis: Vec3([0.0, 1.0, 0.0]),
+                spin_rate: 0.01,
+                spin_angle: 0.5,
+                base_orientation: Quat([0.0, 0.0, 0.0, 1.0]),
+                cuts: vec![CutMarkState { at: Vec3([0.0, 0.0, 8.0]), radius: 1.5 }],
             }],
             landmarks: vec![LandmarkState {
                 position: Vec3([4.0, 5.0, 6.0]),
@@ -527,18 +898,25 @@ mod tests {
                 },
                 seed: 11,
             }],
+            scans: vec![ShipScan { ship: EntityId(2), scan: None }],
         };
         assert_eq!(
             encoded(&field),
             concat!(
-                r#"{"type":"field","asteroids":[{"id":9,"resource":"platinum","position":[1.0,2.0,3.0],"#,
-                r#""radius":8.0,"remaining":30.0}],"landmarks":[{"position":[4.0,5.0,6.0],"radius":200.0,"#,
+                r#"{"type":"field","tick":5,"asteroids":[{"id":9,"resource":"platinum","position":[1.0,2.0,3.0],"#,
+                r#""radius":8.0,"remaining":30.0,"workable":40.0,"mass":9000.0,"spinAxis":[0.0,1.0,0.0],"#,
+                r#""spinRate":0.01,"spinAngle":0.5,"baseOrientation":[0.0,0.0,0.0,1.0],"#,
+                r#""cuts":[{"at":[0.0,0.0,8.0],"radius":1.5}]}],"landmarks":[{"position":[4.0,5.0,6.0],"radius":200.0,"#,
                 r#""orientation":[0.0,0.0,0.0,1.0],"shape":{"squash":0.9,"stretch":1.1,"profile":1.6,"#,
                 r#""lobes":[{"centre":[1.0,0.0,0.0],"radii":[0.5,0.5,0.5]}],"#,
                 r#""cuts":[{"normal":[0.0,1.0,0.0],"offset":0.8}],"#,
-                r#""craters":[{"centre":[0.0,0.0,1.0],"size":0.3,"depth":0.05}]},"seed":11}]}"#
+                r#""craters":[{"centre":[0.0,0.0,1.0],"size":0.3,"depth":0.05}]},"seed":11}],"#,
+                r#""scans":[{"ship":2,"scan":null}]}"#
             )
         );
+
+        let scan = ServerMsg::Scan(ShipScan { ship: EntityId(2), scan: None });
+        assert_eq!(encoded(&scan), r#"{"type":"scan","ship":2,"scan":null}"#);
 
         let snapshot = ServerMsg::Snapshot {
             tick: 3,
@@ -549,10 +927,13 @@ mod tests {
                 velocity: Vec3([0.0, 0.0, 0.0]),
                 orientation: Quat([0.0, 0.0, 0.0, 1.0]),
                 throttle: 0.0,
+                spin: None,
             }],
             players: vec![],
             ships: vec![],
             asteroids: vec![],
+            blocks: vec![],
+            events: vec![MiningEvent::Lost { block: EntityId(12) }],
             mission: MissionState {
                 phase: MissionPhase::Recall,
                 elapsed: 1.5,
@@ -566,8 +947,9 @@ mod tests {
             encoded(&snapshot),
             concat!(
                 r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"mothership","#,
-                r#""position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"throttle":0.0}],"#,
-                r#""players":[],"ships":[],"asteroids":[],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
+                r#""position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"throttle":0.0,"#,
+                r#""spin":null}],"players":[],"ships":[],"asteroids":[],"blocks":[],"#,
+                r#""events":[{"kind":"lost","block":12}],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
                 r#""required":{"ice":1.0,"iron":2.0,"platinum":3.0},"delivered":{"ice":0.0,"iron":0.0,"platinum":0.0},"#,
                 r#""propellantIssued":0.0}}"#
             )

@@ -3,32 +3,58 @@ import * as THREE from "three";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
+import type { CutterState } from "../net/protocol/CutterState";
+import type { Regime } from "../net/protocol/Regime";
 import type { Resource } from "../net/protocol/Resource";
 import type { ShipState } from "../net/protocol/ShipState";
-import {
-  beamGeometry,
-  beamMaterial,
-  glowSprite,
-  type GlowMaterial,
-  plumeGeometry,
-  plumeMaterial,
-} from "./glow";
+import { glowSprite, type GlowMaterial, plumeGeometry, plumeMaterial } from "./glow";
 import { driveAnchors, type Model, showTugNumber } from "./models";
 import type { Particles } from "./particles";
 
+/**
+ * Beyond this, another tug's cabin can't be made out through its glass, so
+ * its interior meshes (about 40% of the model) aren't drawn.
+ */
+const INTERIOR_RANGE = 300; // m
 const PLUME_RADIUS = 0.9; // m at the nozzle
 const PLUME_LENGTH = 20; // m at throttle 1
-const BEAM_RADIUS = 0.35; // m
-/** Sparks per second at the cutting point. */
-const SPARK_RATE = 70;
+/** Plume particles per second off the spot, in the window. */
+const PLUME_RATE = 70;
 
-export interface RockLookup {
+/**
+ * The spot and its plume in each regime. The cutting laser itself is
+ * invisible (docs/design/visual-identity.md): what shows is the spot it
+ * heats and what comes off the face. Too cold and the spot barely glows;
+ * overdriven, it blisters and throws far more.
+ */
+const SPOT: Record<Regime, { color: number; size: number; plume: number } | null> = {
+  off: null,
+  outOfRange: null,
+  soak: { color: 0xff8a4a, size: 1.4, plume: 0.12 },
+  dross: { color: 0xff5a2a, size: 2.2, plume: 0.25 },
+  window: { color: 0xfff1e0, size: 4, plume: 1 },
+  glaze: { color: 0xfff6c8, size: 2.8, plume: 0.35 },
+  spatter: { color: 0xffb066, size: 5, plume: 2 },
+  steam: { color: 0xeaf6ff, size: 6, plume: 2.2 },
+};
+
+/** What comes off each material under the beam. */
+const PLUME: Record<Resource, { color: number; speed: number; life: number; size: number }> = {
+  // Ice cracks and flashes to vapour.
+  ice: { color: 0xdff2ff, speed: 6, life: 1.6, size: 2.4 },
+  // Metal melts and blows clear as sparks.
+  iron: { color: 0xffa64d, speed: 22, life: 0.7, size: 0.6 },
+  // Stone spalls as grit, the veins sparking now and then.
+  platinum: { color: 0x9a8c7a, speed: 9, life: 1.2, size: 0.9 },
+};
+
+/** What the cutter is working on: a rock (with its drawn surface) or a freed block. */
+export interface TargetLookup {
   (id: EntityId):
     | {
         position: THREE.Vector3;
-        radius: number;
         resource: Resource;
-        /** Where a line from `from` toward the centre meets the rock's surface. */
+        /** Where a line from `from` toward the centre meets the drawn surface. */
         surface?(from: THREE.Vector3): THREE.Vector3 | undefined;
       }
     | undefined;
@@ -39,15 +65,14 @@ interface ShipVisual {
   readonly root: THREE.Group;
   /** The hull, hidden for the tug the local player sits in (the cockpit draws that). */
   body: THREE.Object3D;
+  /** The body's cabin meshes, drawn only up close. */
+  interior: THREE.Object3D[];
   /** One plume and glow per nozzle; the plumes share a material. */
   plumes: THREE.Mesh[];
   nozzleGlows: THREE.Sprite[];
   readonly plumeMaterial: GlowMaterial;
-  /** Mining beam, in world space (it spans ship to rock). */
-  readonly beam: THREE.Mesh;
-  readonly beamMaterial: GlowMaterial;
-  readonly impactGlow: THREE.Sprite;
-  laser: THREE.Vector3;
+  /** The cutter's spot, in world space. */
+  readonly spotGlow: THREE.Sprite;
   /** The tug whose hull number shows; -1 before the first sync. */
   tug: number;
   sparkDebt: number;
@@ -55,15 +80,15 @@ interface ShipVisual {
 
 /**
  * Draws the crew's tugs: the hull with its number, a drive plume per nozzle
- * scaled by throttle, and the mining beam with sparks where it cuts. The
- * local player's own tug keeps its plumes and beam but not its hull: the
+ * scaled by throttle, and the cutter's spot with what comes off the face.
+ * The local player's own tug keeps its plumes and spot but not its hull: the
  * cockpit draws that.
  */
 export class ShipRenderer {
   readonly group = new THREE.Group();
 
   private readonly visuals = new Map<EntityId, ShipVisual>();
-  /** Null until the tug model loads: the tugs draw only their plumes and beams. */
+  /** Null until the tug model loads: the tugs draw only their plumes and spots. */
   private model: Model | null = null;
   private readonly particles: Particles;
 
@@ -79,10 +104,11 @@ export class ShipRenderer {
   sync(
     ships: readonly EntityFrame[],
     states: ReadonlyMap<EntityId, ShipState>,
-    rocks: RockLookup,
+    targets: TargetLookup,
     time: number,
     dt: number,
     ownShip: EntityId | null,
+    viewer: THREE.Vector3,
   ): void {
     const seen = new Set<EntityId>();
     for (const ship of ships) {
@@ -105,19 +131,20 @@ export class ShipRenderer {
       visual.body.visible = ship.id !== ownShip;
       visual.root.position.copy(ship.position);
       visual.root.quaternion.copy(ship.orientation);
+      const close = ship.position.distanceTo(viewer) < INTERIOR_RANGE;
+      for (const part of visual.interior) part.visible = close;
 
       this.updatePlume(visual, docked ? 0 : ship.throttle, time);
-      this.updateBeam(visual, docked ? null : (state?.mining ?? null), rocks, time, dt);
+      this.updateSpot(visual, docked ? null : (state?.cutting ?? null), targets, dt);
     }
 
     for (const [id, visual] of this.visuals) {
       if (!seen.has(id)) {
-        this.group.remove(visual.root, visual.beam, visual.impactGlow);
+        this.group.remove(visual.root, visual.spotGlow);
         // Geometries and the glow texture are shared; the materials are this ship's own.
         visual.plumeMaterial.dispose();
-        visual.beamMaterial.dispose();
         for (const glow of visual.nozzleGlows) glow.material.dispose();
-        visual.impactGlow.material.dispose();
+        visual.spotGlow.material.dispose();
         this.visuals.delete(id);
       }
     }
@@ -125,38 +152,33 @@ export class ShipRenderer {
 
   private createVisual(): ShipVisual {
     const root = new THREE.Group();
-    const beamMat = beamMaterial(0xfff1e0, 0xff7a2e);
-    const beam = new THREE.Mesh(beamGeometry, beamMat);
-    beam.frustumCulled = false;
-    beam.visible = false;
-    const impactGlow = glowSprite(0xffb070);
-    impactGlow.visible = false;
+    const spotGlow = glowSprite(0xffb070);
+    spotGlow.visible = false;
 
     const visual: ShipVisual = {
       root,
       plumes: [],
       nozzleGlows: [],
       plumeMaterial: plumeMaterial(),
-      beam,
-      beamMaterial: beamMat,
-      impactGlow,
+      spotGlow,
       body: new THREE.Group(),
-      laser: new THREE.Vector3(),
+      interior: [],
       tug: -1,
       sparkDebt: 0,
     };
     this.setBody(visual);
-    this.group.add(root, beam, impactGlow);
+    this.group.add(root, spotGlow);
     return visual;
   }
 
-  /** Gives a ship the current model's body and puts a plume on each nozzle and the beam on the laser. */
+  /** Gives a ship the current model's body and puts a plume on each nozzle. */
   private setBody(visual: ShipVisual): void {
     visual.root.clear();
     const body = this.model?.scene.clone() ?? new THREE.Group();
     body.visible = visual.body.visible;
     showTugNumber(body, Math.max(visual.tug, 0));
     visual.body = body;
+    visual.interior = body.children.filter((child) => child.name.startsWith("Interior"));
     visual.root.add(body);
 
     for (const glow of visual.nozzleGlows) glow.material.dispose();
@@ -173,7 +195,6 @@ export class ShipRenderer {
       return glow;
     });
     visual.root.add(...visual.plumes, ...visual.nozzleGlows);
-    visual.laser.copy(this.model?.anchors.get("Laser") ?? new THREE.Vector3(0, 0, -9));
   }
 
   private updatePlume(visual: ShipVisual, throttle: number, time: number): void {
@@ -189,68 +210,69 @@ export class ShipRenderer {
     for (const glow of visual.nozzleGlows) glow.scale.setScalar(2.5 + 1.2 * Math.min(throttle, 3));
   }
 
-  private updateBeam(
+  /** The cutter's spot and plume: where the beam heats the face, or pulses a block. */
+  private updateSpot(
     visual: ShipVisual,
-    target: EntityId | null,
-    rocks: RockLookup,
-    time: number,
+    cutting: CutterState | null,
+    targets: TargetLookup,
     dt: number,
   ): void {
-    const rock = target === null ? undefined : rocks(target);
-    visual.beam.visible = visual.impactGlow.visible = rock !== undefined;
-    if (!rock) {
+    const look = cutting?.firing && cutting.spotAt ? SPOT[cutting.regime] : null;
+    const target = cutting?.target != null ? targets(cutting.target) : undefined;
+    visual.spotGlow.visible = look !== null && target !== undefined;
+    if (!look || !target || !cutting?.spotAt) {
       visual.sparkDebt = 0;
       return;
     }
 
-    const start = visual.laser
-      .clone()
-      .applyQuaternion(visual.root.quaternion)
-      .add(visual.root.position);
-    const toShip = start.clone().sub(rock.position);
-    const normal = toShip.clone().normalize();
-    const end =
-      rock.surface?.(start) ?? rock.position.clone().addScaledVector(normal, rock.radius * 0.9);
-    const length = start.distanceTo(end);
+    // On a rock the server's spot is on a sphere; draw it where that radial
+    // line meets the rock as drawn. On a block, where the pulse lands.
+    const spot = _spot.fromArray(cutting.spotAt);
+    if (cutting.mode === "despin") {
+      spot.add(_normal.fromArray(cutting.aim ?? [0, 0, 0]));
+    }
+    _normal.subVectors(spot, target.position).normalize();
+    const from = _from.copy(spot).addScaledVector(_normal, 10);
+    const surface = target.surface?.(from);
+    if (surface) spot.copy(surface);
 
-    visual.beam.position.copy(start);
-    visual.beam.quaternion.setFromUnitVectors(UNIT_Z, end.clone().sub(start).normalize());
-    const flicker = 1 + 0.2 * Math.sin(time * 90);
-    visual.beam.scale.set(BEAM_RADIUS * flicker, BEAM_RADIUS * flicker, length);
-    visual.beamMaterial.uniforms.uTime.value = time;
-    visual.beamMaterial.uniforms.uIntensity.value = 1.6;
+    const flicker = 1 + 0.15 * Math.sin(performance.now() * 0.04);
+    visual.spotGlow.position.copy(spot).addScaledVector(_normal, 0.3);
+    visual.spotGlow.scale.setScalar(look.size * flicker);
+    visual.spotGlow.material.color.set(look.color);
 
-    visual.impactGlow.position.copy(end).addScaledVector(normal, 0.5);
-    visual.impactGlow.scale.setScalar(7 + 2 * Math.sin(time * 40));
-
-    visual.sparkDebt += SPARK_RATE * dt;
+    const plume = PLUME[target.resource];
+    const steam = cutting.regime === "steam";
+    visual.sparkDebt += PLUME_RATE * look.plume * dt;
     const count = Math.floor(visual.sparkDebt);
-    if (count > 0) {
-      visual.sparkDebt -= count;
-      const info = RESOURCE_INFO[rock.resource];
-      // Ice flashes to vapour; metal throws hot sparks.
-      this.particles.burst(end, {
-        count,
-        color: rock.resource === "ice" ? 0xdff2ff : 0xffa64d,
-        speed: rock.resource === "ice" ? 9 : 22,
-        life: rock.resource === "ice" ? 1.4 : 0.7,
-        size: rock.resource === "ice" ? 2.2 : 0.7,
-        direction: normal,
+    if (count <= 0) return;
+    visual.sparkDebt -= count;
+    this.particles.burst(spot, {
+      count,
+      color: steam ? PLUME.ice.color : plume.color,
+      speed: plume.speed * (cutting.regime === "spatter" ? 1.6 : 1),
+      life: plume.life * (steam ? 1.5 : 1),
+      size: plume.size * (steam ? 1.6 : 1),
+      direction: _normal,
+      spread: 1,
+    });
+    if (target.resource === "platinum" && Math.random() < 0.3) {
+      this.particles.burst(spot, { ...PLUME.iron, count: 1, direction: _normal, spread: 1 });
+    } else if (Math.random() < 0.15) {
+      const info = RESOURCE_INFO[target.resource];
+      this.particles.burst(spot, {
+        count: 1,
+        color: info.color,
+        speed: 6,
+        life: 2,
+        size: 1.2,
+        direction: _normal,
         spread: 1,
       });
-      if (Math.random() < 0.25) {
-        this.particles.burst(end, {
-          count: 1,
-          color: info.color,
-          speed: 6,
-          life: 2,
-          size: 1.2,
-          direction: normal,
-          spread: 1,
-        });
-      }
     }
   }
 }
 
-const UNIT_Z = new THREE.Vector3(0, 0, 1);
+const _spot = new THREE.Vector3();
+const _normal = new THREE.Vector3();
+const _from = new THREE.Vector3();

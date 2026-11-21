@@ -5,22 +5,27 @@ import { Quaternion, Vector3 } from "three";
 
 import { Attitude } from "./game/attitude";
 import { controls, holder, otherSeat, SEATS } from "./game/crew";
+import { CutterInput, type CutterSettings, settingsChanged } from "./game/cutter";
 import { AsteroidField } from "./game/field";
 import { totalTonnes } from "./game/resources";
 import { type Frame, SnapshotBuffer } from "./game/snapshots";
 import { Look, MOUSE_SENSITIVITY } from "./game/look";
 import { pickTarget, type Target } from "./game/targeting";
-import { boostHeld, Keyboard, miningHeld, movementAxes } from "./input/keyboard";
+import { boostHeld, firingHeld, Keyboard, movementAxes } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
 import { Connection } from "./net/connection";
+import type { CutterJob } from "./net/protocol/CutterJob";
 import type { EntityId } from "./net/protocol/EntityId";
 import type { PlayerId } from "./net/protocol/PlayerId";
 import { PROTOCOL_VERSION } from "./net/protocol/ProtocolVersion";
+import type { Resource } from "./net/protocol/Resource";
 import type { Rules } from "./net/protocol/Rules";
+import type { ScanState } from "./net/protocol/ScanState";
 import type { Vec3 } from "./net/protocol/Vec3";
 import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
+import { CATCH_NEAR } from "./ui/cutting";
 import { buildMarkers } from "./ui/markers";
 import { bloomLevel, renderPixels } from "./ui/settings";
 import { Ui } from "./ui/state.svelte";
@@ -58,11 +63,27 @@ const look = new Look();
 const attitude = new Attitude();
 const snapshots = new SnapshotBuffer();
 const field = new AsteroidField();
+const cutter = new CutterInput();
+/** Each tug's last scan, by tug. */
+const scans = new Map<EntityId, ScanState | null>();
+/** What each freed block is made of, kept after it's caught so effects can colour it. */
+const blockResources = new Map<EntityId, Resource>();
+/** Mouse-wheel notches since the last frame (positive: focus further out). */
+let wheel = 0;
+view.canvas.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    wheel -= Math.sign(e.deltaY);
+  },
+  { passive: false },
+);
 
 let playerId: PlayerId | null = null;
 let rules: Rules | null = null;
 /** Don't send input faster than the server ticks; `welcome` says how fast that is. */
 let inputIntervalMs = 1000 / 30;
+let tickSeconds = 1 / 30;
 let full = false;
 /** Set while the server speaks a different protocol version; we don't play then. */
 let mismatch: { server: number; client: number } | null = null;
@@ -80,16 +101,18 @@ interface SentInput {
   thrust: Vec3;
   aim: Vec3;
   boost: boolean;
-  mine: EntityId | null;
 }
-const NO_INPUT: SentInput = { thrust: [0, 0, 0], aim: [0, 0, 0], boost: false, mine: null };
+const NO_INPUT: SentInput = { thrust: [0, 0, 0], aim: [0, 0, 0], boost: false };
 let lastInput = NO_INPUT;
 let lastInputAt = -Infinity;
+let lastCutter: CutterSettings | null = null;
+let lastCutterAt = -Infinity;
 
 /** Which controls the local player works this frame. */
 interface Control {
   /** Aboard a tug that's out of the bay. */
   flying: boolean;
+  /** The flight keys fly: sitting in the pilot seat. */
   pilot: boolean;
   cutter: boolean;
   /** Changes whenever the seat or what it controls does. */
@@ -121,10 +144,14 @@ const connection = new Connection(serverUrl(), {
         playerId = msg.playerId;
         rules = msg.rules;
         inputIntervalMs = 1000 / msg.tickRate;
+        tickSeconds = 1 / msg.tickRate;
         full = false;
         view.setRules(msg.rules);
         snapshots.reset(msg.tickRate);
         field.clear();
+        scans.clear();
+        blockResources.clear();
+        lastCutter = null;
         lastInput = NO_INPUT; // fresh seat on the server
         lastControlKey = "";
         lastSeatKey = "";
@@ -137,10 +164,15 @@ const connection = new Connection(serverUrl(), {
         connection.holdOff(FULL_RETRY_MS);
         break;
       case "field":
-        field.replace(msg.asteroids, msg.landmarks);
+        field.replace(msg.asteroids, msg.landmarks, msg.tick);
+        for (const { ship, scan } of msg.scans) scans.set(ship, scan);
+        break;
+      case "scan":
+        scans.set(msg.ship, msg.scan);
         break;
       case "snapshot":
-        field.update(msg.asteroids);
+        field.update(msg.asteroids, msg.tick);
+        for (const block of msg.blocks) blockResources.set(block.id, block.resource);
         snapshots.push(msg, performance.now());
         break;
     }
@@ -184,9 +216,8 @@ if (import.meta.env.DEV) {
  * A seat change makes the server drop what that seat was doing, so the new
  * state goes out straight away.
  */
-function sendInput(now: number, target: Target | null, control: Control): void {
+function sendInput(now: number, control: Control): void {
   const fly = control.flying && control.pilot;
-  const cut = control.flying && control.cutter;
   // Thrust is relative to where you look, not to the tug: W burns toward
   // your line of sight, and the nose swings round onto it.
   if (fly) movementAxes(keys, intent.thrust).applyQuaternion(look.gaze);
@@ -202,12 +233,10 @@ function sendInput(now: number, target: Target | null, control: Control): void {
     thrust: intent.thrust.toArray(),
     aim: intent.aim.toArray(),
     boost: fly && boostHeld(keys),
-    mine: cut && miningHeld(keys) && target?.inRange && target.inArc ? target.asteroid.id : null,
   };
   const same =
     !reseated &&
     input.boost === lastInput.boost &&
-    input.mine === lastInput.mine &&
     near(input.thrust, lastInput.thrust) &&
     near(input.aim, lastInput.aim);
   if (same) return;
@@ -218,15 +247,32 @@ function sendInput(now: number, target: Target | null, control: Control): void {
   }
 }
 
+/** Sends the cutter seat's settings when they change, at most once a tick. */
+function sendCutter(now: number): void {
+  const settings = cutter.settings();
+  if (lastCutter && !settingsChanged(settings, lastCutter)) return;
+  if (now - lastCutterAt < inputIntervalMs) return;
+  if (connection.send({ type: "cutter", ...settings })) {
+    lastCutter = settings;
+    lastCutterAt = now;
+  }
+}
+
 function near(a: Vec3, b: Vec3): boolean {
   return a.every((v, i) => Math.abs(v - b[i]!) < 1e-3);
 }
 
 let target: Target | null = null;
 let lastHudAt = -Infinity;
-const shipPosition = new Vector3();
+/** The own tug's cutting head, in world coordinates: range and arc are measured from it. */
+const cuttingHead = new Vector3();
 const aim = new Vector3();
 const nose = new Vector3();
+const eye = new Vector3();
+const blockAt = new Vector3();
+const captureAt = new Vector3();
+const spotAt = new Vector3();
+const aimMark = new Vector3();
 const serverAttitude = new Quaternion();
 
 view.start((dt, now) => {
@@ -242,6 +288,13 @@ view.start((dt, now) => {
   const switchSeat = keys.wasPressed("Tab");
   const changeTug = keys.wasPressed("KeyT");
   const toggleAssist = keys.wasPressed("KeyX");
+  const scanKey = keys.wasPressed("KeyF");
+  const pick = ["Digit1", "Digit2", "Digit3"].findIndex((code) => keys.wasPressed(code));
+  const toggleAuto = keys.wasPressed("KeyC");
+  const stopKey = keys.wasPressed("Backspace");
+  const despinKey = keys.wasPressed("KeyG");
+  const notches = wheel;
+  wheel = 0;
 
   const frame = snapshots.sample(now) ?? lastFrame;
   lastFrame = frame;
@@ -257,6 +310,10 @@ view.start((dt, now) => {
   const flying = myShip !== null && !myShip.docked && ownShip !== undefined;
   const canPilot = me !== null && myShip !== null && controls(myShip, me.id, "pilot");
   const canCut = me !== null && myShip !== null && controls(myShip, me.id, "cutter");
+  // The seat you sit in decides your keys: a solo player in the cutter seat
+  // cuts by hand while the flight computer holds the tug.
+  const flies = canPilot && me?.seat === "pilot";
+  const myScan = myShip ? (scans.get(myShip.id) ?? null) : null;
   const load = myShip ? totalTonnes(myShip.cargo) : 0;
   const hauling = rules !== null && load >= rules.cargoCapacity - 1e-6;
 
@@ -304,6 +361,7 @@ view.start((dt, now) => {
         me && ownShip ? { seat: me.seat, head: look.head, attitude: ownShip.orientation } : null,
       gaze: look.gaze,
       field,
+      tickSeconds,
       dockEmphasis: hauling || mission?.phase === "recall" ? 1 : load > 0 ? 0.5 : 0,
     },
     dt,
@@ -312,29 +370,60 @@ view.start((dt, now) => {
 
   target = null;
   if (flying && ownShip && myShip && rules) {
-    shipPosition.copy(ownShip.position);
+    cuttingHead
+      .fromArray(rules.cuttingHead)
+      .applyQuaternion(ownShip.orientation)
+      .add(ownShip.position);
     const laser = {
-      range: rules.miningRange,
+      range: rules.beamRange,
       arc: rules.laserArc,
       nose: nose.set(0, 0, -1).applyQuaternion(ownShip.orientation),
     };
+    // Hold on to the rock being cut; otherwise follow the line of sight.
+    const job = myShip.cutting.mode === "kerf" ? myShip.cutting.target : null;
     if (canCut) {
-      // Hold on to the rock only while the laser is cutting it; otherwise follow
-      // the line of sight, or a neighbouring rock would steal the next cut.
-      const cutting = miningHeld(keys) ? myShip.mining : null;
-      target = pickTarget(field, shipPosition, look.forward(aim), laser, cutting);
-    } else if (myShip.mining !== null) {
+      target = pickTarget(field, cuttingHead, look.forward(aim), laser, job);
+    } else if (job !== null) {
       // A pilot with a cutter aboard sees the rock being cut, and nothing else.
-      const cut = pickTarget(field, shipPosition, look.forward(aim), laser, myShip.mining);
-      target = cut?.asteroid.id === myShip.mining ? cut : null;
+      const cut = pickTarget(field, cuttingHead, look.forward(aim), laser, job);
+      target = cut?.asteroid.id === job ? cut : null;
     }
   }
-  sendInput(now, target, {
+  sendInput(now, {
     flying,
-    pilot: canPilot,
+    pilot: flies,
     cutter: canCut,
     key: me ? `${me.ship}:${me.seat}:${canPilot}:${canCut}` : "",
   });
+
+  // The cutter: scan, pick a block, and run the beam (or hand it to the auto-cutter).
+  if (myShip) cutter.follow(myShip.cutting);
+  if (flying && canCut && myShip && rules) {
+    const cutting = myShip.cutting;
+    const job = (j: CutterJob) => connection.send({ type: "cutterJob", job: j });
+    if (scanKey && target?.inRange && target.inArc) job({ kind: "scan", rock: target.asteroid.id });
+    const plan = pick >= 0 ? myScan?.blocks[pick] : undefined;
+    if (plan && myScan) job({ kind: "kerf", rock: myScan.rock, block: pick });
+    if (toggleAuto) job({ kind: "auto", on: !cutting.auto });
+    if (stopKey && cutting.mode !== "idle") job({ kind: "stop" });
+    if (despinKey && myShip.catch) job({ kind: "despin", block: myShip.catch.block });
+    if (!cutting.auto) {
+      if (me?.seat === "cutter") cutter.adjust(keys, dt, notches, rules.cutter);
+      cutter.firing = firingHeld(keys);
+      const block =
+        cutting.mode === "despin"
+          ? frame?.entities.find((e) => e.id === cutting.target)
+          : undefined;
+      if (block)
+        cutter.aimAlong(view.cameraWorld(eye), look.forward(aim), blockAt.copy(block.position));
+      sendCutter(now);
+    }
+  } else {
+    lastCutter = null;
+  }
+
+  const events = snapshots.takeEvents();
+  if (events.length > 0) view.playEvents(events, blockResources);
 
   let dock: { position: Vector3; distance: number } | null = null;
   if (mothership && rules && ownShip) {
@@ -348,9 +437,52 @@ view.start((dt, now) => {
     };
   }
 
+  // The cutter's marks: the free block nearest the deck (or the one being
+  // despun), the deck's catch point while it's near, the spot and the despin aim.
+  const cutting = flying ? (myShip?.cutting ?? null) : null;
+  const near = flying ? (myShip?.catch ?? null) : null;
+  const blockId = cutting?.mode === "despin" ? cutting.target : (near?.block ?? null);
+  const blockEntity = blockId !== null ? frame?.entities.find((e) => e.id === blockId) : undefined;
+  const blockState = blockId !== null ? frame?.blocks.find((b) => b.id === blockId) : undefined;
+  const watched = near?.block === blockId ? near : null;
   ui.markers = buildMarkers(view, {
     target,
-    cutting: target !== null && myShip?.mining === target.asteroid.id,
+    scanned: myScan?.rock ?? null,
+    cut:
+      cutting?.mode === "kerf" && cutting.target !== null
+        ? { rock: cutting.target, progress: cutting.progress }
+        : null,
+    block:
+      blockEntity && blockState && ownShip
+        ? {
+            position: blockEntity.position,
+            radius: Math.hypot(...blockState.halfExtents),
+            resource: blockState.resource,
+            mass: blockState.mass,
+            speed: blockEntity.velocity.distanceTo(ownShip.velocity),
+            distance: watched?.distance ?? null,
+            check: watched?.check ?? null,
+            despinning: cutting?.mode === "despin",
+          }
+        : null,
+    capture:
+      near && near.distance <= CATCH_NEAR && ownShip && rules
+        ? {
+            position: captureAt
+              .fromArray(rules.catchPoint)
+              .applyQuaternion(ownShip.orientation)
+              .add(ownShip.position),
+            ready: near.check === "ready",
+          }
+        : null,
+    spot:
+      cutting?.mode === "kerf" && cutting.spotAt
+        ? { position: spotAt.fromArray(cutting.spotAt), rock: cutting.target, live: cutting.firing }
+        : null,
+    despinAim:
+      cutting?.mode === "despin" && cutting.aim && blockEntity
+        ? aimMark.fromArray(cutting.aim).add(blockEntity.position)
+        : null,
     dock: flying ? dock : null,
     dockUrgent: hauling || mission?.phase === "recall",
     tugs: ships
@@ -374,6 +506,8 @@ view.start((dt, now) => {
     mission,
     speed: ownShip?.velocity.length() ?? 0,
     target,
+    seat: me?.seat ?? null,
+    scan: myScan,
     dockDistance: dock?.distance ?? null,
     renderSize: view.renderSize,
     nativeSize: view.nativeSize,

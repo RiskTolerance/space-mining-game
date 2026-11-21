@@ -1,8 +1,10 @@
 import { Quaternion, Vector3 } from "three";
 
+import type { BlockState } from "../net/protocol/BlockState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { EntityKind } from "../net/protocol/EntityKind";
 import type { EntityState } from "../net/protocol/EntityState";
+import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ServerMsg } from "../net/protocol/ServerMsg";
@@ -22,10 +24,20 @@ export interface EntityFrame {
 
 /** Everything to draw this frame. */
 export interface Frame {
+  /** The server tick being drawn, with a fraction: what rocks spin to. */
+  tick: number;
   entities: EntityFrame[];
   players: readonly PlayerState[];
   ships: readonly ShipState[];
+  /** The freed blocks' make-up; their motion is in `entities`. */
+  blocks: readonly BlockState[];
   mission: MissionState;
+}
+
+/** A snapshot's events, with the tick they happened on. */
+export interface TimedEvents {
+  tick: number;
+  events: readonly MiningEvent[];
 }
 
 /**
@@ -50,6 +62,7 @@ interface StoredSnapshot {
   entities: Map<EntityId, EntityState>;
   players: PlayerState[];
   ships: ShipState[];
+  blocks: BlockState[];
   mission: MissionState;
 }
 
@@ -63,14 +76,32 @@ interface StoredSnapshot {
  */
 export class SnapshotBuffer {
   private snapshots: StoredSnapshot[] = [];
+  /** Events not yet played: they wait for the delayed render clock to reach their tick. */
+  private pending: TimedEvents[] = [];
+  private lastRenderTick = -Infinity;
   private tickMs = 1000 / 30;
   /** Estimated (server time − local time) in ms. Null until the first snapshot. */
   private clockOffsetMs: number | null = null;
 
   reset(tickRate: number): void {
     this.snapshots = [];
+    this.pending = [];
+    this.lastRenderTick = -Infinity;
     this.tickMs = 1000 / tickRate;
     this.clockOffsetMs = null;
+  }
+
+  /**
+   * Events whose tick the render clock has reached since the last call, so
+   * effects line up with the delayed picture. Cosmetic: a client that missed
+   * a snapshot misses its events.
+   */
+  takeEvents(): MiningEvent[] {
+    const due: MiningEvent[] = [];
+    while (this.pending.length > 0 && this.pending[0]!.tick <= this.lastRenderTick) {
+      due.push(...this.pending.shift()!.events);
+    }
+    return due;
   }
 
   get latestTick(): number | null {
@@ -94,9 +125,12 @@ export class SnapshotBuffer {
       entities: new Map(msg.entities.map((e) => [e.id, e])),
       players: msg.players,
       ships: msg.ships,
+      blocks: msg.blocks,
       mission: msg.mission,
     });
     if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
+    if (msg.events.length > 0) this.pending.push({ tick: msg.tick, events: msg.events });
+    if (this.pending.length > MAX_SNAPSHOTS) this.pending.shift();
 
     const sample = msg.tick * this.tickMs - now;
     if (this.clockOffsetMs === null || Math.abs(sample - this.clockOffsetMs) > CLOCK_RESYNC_MS) {
@@ -110,6 +144,7 @@ export class SnapshotBuffer {
   sample(now: number): Frame | null {
     if (this.clockOffsetMs === null) return null;
     const renderTick = (now + this.clockOffsetMs - INTERPOLATION_DELAY_MS) / this.tickMs;
+    this.lastRenderTick = renderTick;
 
     // Newest snapshot at or before renderTick (or the oldest we have).
     let i = this.snapshots.length - 1;
@@ -143,14 +178,38 @@ export class SnapshotBuffer {
         kind: next.kind,
         position,
         velocity: new Vector3().fromArray(prev.velocity).lerp(target.fromArray(next.velocity), t),
-        orientation: new Quaternion()
-          .fromArray(prev.orientation)
-          .slerp(targetRot.fromArray(next.orientation), t),
+        orientation:
+          span > 0 || !next.spin
+            ? new Quaternion()
+                .fromArray(prev.orientation)
+                .slerp(targetRot.fromArray(next.orientation), t)
+            : tumble(next, ahead),
         throttle: prev.throttle + (next.throttle - prev.throttle) * t,
       });
     }
-    return { entities, players: to.players, ships: to.ships, mission: to.mission };
+    return {
+      tick: renderTick,
+      entities,
+      players: to.players,
+      ships: to.ships,
+      blocks: to.blocks,
+      mission: to.mission,
+    };
   }
+}
+
+const _spin = new Vector3();
+const _turn = new Quaternion();
+
+/** `entity`'s orientation carried on `seconds` by its spin, past its last snapshot. */
+function tumble(entity: EntityState, seconds: number): Quaternion {
+  const out = new Quaternion().fromArray(entity.orientation);
+  if (!entity.spin) return out;
+  _spin.fromArray(entity.spin);
+  const rate = _spin.length();
+  if (rate < 1e-9) return out;
+  _turn.setFromAxisAngle(_spin.divideScalar(rate), rate * seconds);
+  return out.premultiply(_turn);
 }
 
 /**

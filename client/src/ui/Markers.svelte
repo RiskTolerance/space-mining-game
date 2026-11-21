@@ -7,7 +7,13 @@
   const BRACKET_COLOR = {
     far: "var(--color-dim)",
     ready: "var(--color-ok)",
+    scanned: "var(--color-ok)",
     cutting: "var(--color-laser)",
+  } as const;
+  const BLOCK_COLOR = {
+    free: "var(--color-ink)",
+    despin: "var(--color-laser)",
+    ready: "var(--color-ok)",
   } as const;
 </script>
 
@@ -31,6 +37,77 @@
       <div class="text-xs tracking-[0.08em] text-(--res)">{b.label}</div>
       <div class="font-mono text-[11px] text-(--c)">{b.hint}</div>
     </div>
+  </div>
+{/if}
+
+{#if markers.block}
+  {@const b = markers.block}
+  <!-- A freed block: tighter corners than a rock's, with its drift and distance. -->
+  <div
+    class="absolute top-0 left-0 will-change-transform"
+    style:transform="translate({b.x - b.size / 2}px, {b.y - b.size / 2}px)"
+    style:width="{b.size}px"
+    style:height="{b.size}px"
+    style:--c={BLOCK_COLOR[b.state]}
+    style:--res={b.color}
+  >
+    <i class="absolute top-0 left-0 size-2 border-t-[1.5px] border-l-[1.5px] border-(--c)"></i>
+    <i class="absolute top-0 right-0 size-2 border-t-[1.5px] border-r-[1.5px] border-(--c)"></i>
+    <i class="absolute bottom-0 left-0 size-2 border-b-[1.5px] border-l-[1.5px] border-(--c)"></i>
+    <i class="absolute right-0 bottom-0 size-2 border-r-[1.5px] border-b-[1.5px] border-(--c)"></i>
+    <div
+      class="absolute bottom-[calc(100%+4px)] left-1/2 -translate-x-1/2 text-center whitespace-nowrap"
+    >
+      <div class="text-[11px] tracking-[0.08em] text-(--res)">{b.label}</div>
+      <div class="font-mono text-[10px] text-(--c)">{b.hint}</div>
+    </div>
+  </div>
+{/if}
+
+{#if markers.capture}
+  {@const c = markers.capture}
+  <!-- The deck's catch point: bring the block here. -->
+  <div
+    class="absolute top-0 left-0 will-change-transform"
+    style:transform="translate({c.x}px, {c.y}px)"
+    style:--c={c.ready ? "var(--color-ok)" : "var(--color-ink)"}
+  >
+    <div class="absolute -top-2 -left-2 size-4 border-[1.5px] border-dashed border-(--c)"></div>
+    <div class="absolute -top-px -left-[3px] h-0.5 w-1.5 bg-(--c)"></div>
+    <div
+      class="absolute top-3 left-0 -translate-x-1/2 text-[10px] tracking-[0.1em] whitespace-nowrap text-(--c) uppercase"
+    >
+      Deck
+    </div>
+  </div>
+{/if}
+
+{#if markers.spot}
+  {@const s = markers.spot}
+  <!-- The aiming dot: the laser is invisible, so this is where it lands. -->
+  <div
+    class={[
+      "absolute -top-1.5 -left-1.5 size-3 rounded-full border-[1.5px] will-change-transform",
+      s.live ? "border-laser shadow-[0_0_8px_var(--color-laser)]" : "border-dim",
+    ]}
+    style:transform="translate({s.x}px, {s.y}px)"
+  ></div>
+{/if}
+
+{#if markers.despinAim}
+  {@const a = markers.despinAim}
+  <!-- Where despin pulses should land: put the sight here. -->
+  <div
+    class="absolute top-0 left-0 will-change-transform"
+    style:transform="translate({a.x}px, {a.y}px)"
+  >
+    <div
+      class="absolute -top-[9px] -left-[9px] size-[18px] rounded-full border-[1.5px] border-laser"
+    ></div>
+    <i class="absolute -top-3.5 -left-px h-2 w-0.5 bg-laser"></i>
+    <i class="absolute top-1.5 -left-px h-2 w-0.5 bg-laser"></i>
+    <i class="absolute -top-px -left-3.5 h-0.5 w-2 bg-laser"></i>
+    <i class="absolute -top-px left-1.5 h-0.5 w-2 bg-laser"></i>
   </div>
 {/if}
 

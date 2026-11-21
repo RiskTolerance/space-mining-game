@@ -10,16 +10,16 @@ const SCAN_RANGE = 3500;
 
 export interface Target {
   asteroid: AsteroidState;
-  /** Metres from the ship to the rock's surface. */
+  /** Metres from the cutting head to the rock's surface. */
   distance: number;
   inRange: boolean;
   /** The laser turret can swing onto it from where the nose points. */
   inArc: boolean;
 }
 
-/** What the laser can reach from the tug, from the server's `Rules`. */
+/** What the laser can reach from the tug's cutting head, from the server's `Rules`. */
 export interface LaserReach {
-  /** Metres to the rock's surface. */
+  /** Metres from the cutting head to the rock's surface. */
   range: number;
   /** Radians off the nose, to the rock's nearest edge. */
   arc: number;
@@ -37,7 +37,7 @@ export interface LaserReach {
  */
 export function pickTarget(
   field: AsteroidField,
-  ship: Vector3,
+  head: Vector3,
   aim: Vector3,
   laser: LaserReach,
   current: EntityId | null,
@@ -47,14 +47,14 @@ export function pickTarget(
   let best: Target | null = null;
   let bestScore = Infinity;
 
-  for (const a of field.asteroids.values()) {
+  for (const { state: a } of field.asteroids.values()) {
     pos.fromArray(a.position);
-    const centreDistance = pos.distanceTo(ship);
+    const centreDistance = pos.distanceTo(head);
     const distance = Math.max(centreDistance - a.radius, 0);
     const inRange = distance <= laser.range;
     if (!inRange && distance > SCAN_RANGE) continue;
 
-    dir.subVectors(pos, ship).normalize();
+    dir.subVectors(pos, head).normalize();
     // Same test as the server: the angle off the nose to the rock's nearest edge.
     const inArc =
       centreDistance <= a.radius ||

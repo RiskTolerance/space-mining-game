@@ -60,7 +60,10 @@ export class GravelRenderer {
       position: l.position,
       radius: l.radius * landmarkExtent(l.shape),
     }));
-    this.layOut([...field.asteroids.values()], landmarks);
+    this.layOut(
+      [...field.asteroids.values()].map((r) => r.state),
+      landmarks,
+    );
   }
 
   private layOut(

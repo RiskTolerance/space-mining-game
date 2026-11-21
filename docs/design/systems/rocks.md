@@ -1,6 +1,6 @@
 # Rocks and blocks
 
-First draft, 2026-11-19, reworked the same day to the user's decisions. Code: `server/src/game/rocks.rs`, built only with `--features draft-rocks` and not yet wired into the world. It implements the rock-motion decision in [core-loop.md](../core-loop.md) §4 ("Two physics fixes the game needs"), the catch in §3–4, finite ice faces in §2 and swarm thinning during waits in §1. Numbers come from [asteroid-belts.md](../../research/asteroid-belts.md), [laser-mining-physics.md](../../research/laser-mining-physics.md) and [mining-gameplay.md](../../research/mining-gameplay.md) ("Despin and Catch").
+First draft, 2026-11-19, reworked the same day to the user's decisions. Code: `server/src/game/rocks.rs`, wired into the world on 2026-11-21 (see [In the game](#in-the-game-2026-11-21)). It implements the rock-motion decision in [core-loop.md](../core-loop.md) §4 ("Two physics fixes the game needs"), the catch in §3–4, finite ice faces in §2 and swarm thinning during waits in §1. Numbers come from [asteroid-belts.md](../../research/asteroid-belts.md), [laser-mining-physics.md](../../research/laser-mining-physics.md) and [mining-gameplay.md](../../research/mining-gameplay.md) ("Despin and Catch").
 
 ## What it models
 
@@ -58,7 +58,7 @@ First draft, 2026-11-19, reworked the same day to the user's decisions. Code: `s
 
 **Contracts with the other drafts.**
 
-- **Cutter.** Each draft keeps its own copy of the events (systems README, seam 5). The cutter's `Event::BlockFreed` maps onto `BlockFreed` field by field, with rock → parent, tonnes → mass and at → point. The world builds the cutter's `BlockView` from a `Block`, with `despin_aim(block.position − head, cutter.pulse_impulse(..))`. A test module built with both features (`seam_with_cutter`) runs the real cutter against this one: a sloppy cut, the release, despin at this aim, the catch and the stow, and a crazed face counted with `crack_face`. `--features draft-rocks` alone never needs the cutter.
+- **Cutter.** Each draft keeps its own copy of the events (systems README, seam 5). The cutter's `Event::BlockFreed` maps onto `BlockFreed` field by field, with rock → parent, tonnes → mass and at → point. The world builds the cutter's `BlockView` from a `Block`, with `despin_aim(block.position − head, cutter.pulse_impulse(..))`. A test module (`seam_with_cutter`) runs the real cutter against this one: a sloppy cut, the release, despin at this aim, the catch and the stow, and a crazed face counted with `crack_face`.
 - **Burn window.** Spread is the swarm's size relative to window open (1.0 at day 0, about 2.7 at the close), as the burn window computes it by day. The world calls `relay(spread before the wait, spread after)`.
 - **Harvesters.** A harvest site follows its rock's position after `relay`; the drones' trips get longer because the rocks really moved.
 
@@ -77,7 +77,7 @@ First draft, 2026-11-19, reworked the same day to the user's decisions. Code: `s
 
 **Open: the Meridian and a spreading swarm.** `relay` scales about the swarm's centre, 1,450 m out, so rocks on the Meridian's side move towards it. The nearest rocks (about 1 km from the centre) reach the Meridian at a spread of about 1.45, a quarter of the way through a window. The world has to keep the Meridian clear, for instance by having it stand off as the swarm grows (shift the whole field, or move the Meridian). That choice belongs with the world and the burn window.
 
-## Protocol (described, not implemented)
+## Protocol (as drafted; what landed is under In the game)
 
 - **`EntityKind::Block`** in the snapshot's entities, with position, velocity and orientation.
 - **`BlockState`** in every snapshot: `id`, `resource`, `mass`, `grade`, `halfExtents`, `angularVelocity` (to extrapolate the tumble between snapshots) and `towedBy` (rare, now that catches are stowed).
@@ -97,6 +97,16 @@ First draft, 2026-11-19, reworked the same day to the user's decisions. Code: `s
 
 `CATCH_TIP_SPEED` 0.25 m/s · `CATCH_REACH` 3 m · `RELEASE_KICK` 0.05 m/s · `STORED_STRESS_SPEED` 0.3 m/s · `CLEAN_SPIN` 0.02 and `SLOPPY_SPIN` 0.3 rad/s · `SHATTER_SPIN` 1.5 · `BLOCK_BOUNCE` 0.3 · `BLOCK_PROPORTIONS` 1 : 0.75 : 0.55 · `DESPIN_LEVER_SHARE` 0.8 · `DESPIN_MIN_SINE` 0.2 · `FINE_POINTING_ACCEL` 0.15 m/s² · `FACE_AREA` 1,700 m² · workable shares (ice 0.4%, Fe-Ni 0.06%, PGM 0.17% of dynamic mass) · per-resource spread (PGM 0.22, Fe-Ni 0.3, ice 0.45 of the semi-axes) · swarm 2 × 0.6 × 4 km centred 1,450 m out · `LOST_MARGIN` 1 km · `SIZE_SLOPE` 1.8.
 
+## In the game (2026-11-21)
+
+- **The field keeps today's layout** (`field.rs`). `parent_from` turns each of its rocks into a parent with the same position, radius and tonnage: a monolith with a density × volume mass, and a spin drawn from its own salted stream so the layout doesn't move. `generate_field`, the relay and swarm thinning wait for the burn window.
+- **Spin on the wire.** `AsteroidState` carries the spin axis, rate and base orientation, and the angle at the tick of the message. Every client turns the rocks itself, in step, and a snapshot lists only rocks that changed.
+- **Scars.** Each freed block leaves a `CutMark` in the rock's own frame (the last 8 are kept and sent in `AsteroidState.cuts`). The client draws a fresh, smoother face ringed by the glazed kerf, which glows on stone and metal while it cools (`client/src/render/scars.ts`).
+- **Collisions.** Freed blocks bounce off a tug's four hull boxes (`HULL_PARTS` in world.rs), which leave the cargo deck open, and off the Meridian's spine and the landmarks (`push_blocks_out`). Blocks don't collide with each other yet.
+- **The catch** is at the `Capture` anchor over the deck (`CATCH_POINT`): within 3 m, slower than 0.5 m/s, its corners slower than 0.25 m/s, and with room in the hold. Cargo fills by mass; the board's haul counts standard tonnes (`Material::standard_tonnes`), credited as cargo unloads.
+- **Fine-pointing** is the world's: while a tug's beam is on its spot, its thrust is capped at `FINE_POINTING_ACCEL`. Boosting lifts the cap and pauses the beam.
+- **Noticed in play:** a block comes free where the cutter's spot is, on the server's collision sphere. On a shard's thin side that's metres out from the rock as drawn (4.4 m against a 12.7 m sphere on one platinum rock), so the block starts a little way off its scar. The client draws the spot, the aiming dot and the scar on the drawn surface. Rocks colliding as spheres is already a known gap ([belt-rendering.md](../belt-rendering.md#rocks)).
+
 ## Decisions (2026-11-19)
 
 The user settled this note's open questions:
@@ -112,4 +122,4 @@ The user settled this note's open questions:
 9. **Gravel:** the client lays it out itself (`client/src/render/gravel.ts`, from the field it receives). A `gravelSeed` can replace that later. Done (nothing here).
 10. **Faces per ice rock follow surface area:** about one per 35 m patch, one or two on small rocks and up to six to eight on big ones. A cracked face yields no clean blocks; the other sides still do. Done: `faces_total`, `faces_left`, `crack_face`.
 
-**Ownership (seam 3):** rocks owns a freed block's release velocity and the despin aim. The cutter reports the cut (point, direction, push, sloppiness, stored stress, shatter) and reads `BlockView`. Done, and tested end to end with both features.
+**Ownership (seam 3):** rocks owns a freed block's release velocity and the despin aim. The cutter reports the cut (point, direction, push, sloppiness, stored stress, shatter) and reads `BlockView`. Done, and tested end to end (`seam_with_cutter`).

@@ -6,26 +6,24 @@
 //! client's outbound channel. No locks, and every state change happens at a
 //! tick boundary in arrival order.
 
+mod cutter;
 mod field;
+mod rocks;
 mod world;
 
 // First drafts of the systems still to come, one module each, written but not
 // yet wired into the world. Each builds only with its own feature, so a draft
 // in progress never breaks the default build: `cargo test -p server --features
-// draft-cutter`, or `--features drafts` for all of them. Design notes are in
-// docs/design/systems/.
+// draft-harvesters`, or `--features drafts` for all of them. Design notes are
+// in docs/design/systems/.
 #[cfg(feature = "draft-burn-window")]
 mod burn_window;
 #[cfg(feature = "draft-campaign")]
 mod campaign;
-#[cfg(feature = "draft-cutter")]
-mod cutter;
 #[cfg(feature = "draft-harvesters")]
 mod harvesters;
 #[cfg(feature = "draft-maintenance")]
 mod maintenance;
-#[cfg(feature = "draft-rocks")]
-mod rocks;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -37,7 +35,8 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::protocol::{self, EntityId, PlayerId, Seat, ServerMsg};
+use crate::protocol::{self, CutterJob, EntityId, PlayerId, Seat, ServerMsg};
+pub use cutter::Controls as CutterControls;
 pub use world::{Controls, WorldConfig};
 use world::{MAX_PLAYERS, World};
 
@@ -67,6 +66,14 @@ pub enum Command {
         player_id: PlayerId,
         ship: EntityId,
         seat: Seat,
+    },
+    Cutter {
+        player_id: PlayerId,
+        controls: CutterControls,
+    },
+    CutterJob {
+        player_id: PlayerId,
+        job: CutterJob,
     },
 }
 
@@ -127,8 +134,13 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
             }
         }
 
+        let scans = world.take_scans();
         if !clients.is_empty() {
             send_field(&mut clients, &world);
+            // A client that can't take a scan is flagged for the field, which carries them all.
+            for scan in &scans {
+                broadcast(&mut clients, &protocol::encode(scan));
+            }
             broadcast(&mut clients, &protocol::encode(&world.snapshot()));
         }
     }
@@ -169,6 +181,8 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
         }
         Command::Input { player_id, controls } => world.set_input(player_id, controls),
         Command::SetAssist { player_id, on } => world.set_assist(player_id, on),
+        Command::Cutter { player_id, controls } => world.set_cutter(player_id, controls),
+        Command::CutterJob { player_id, job } => world.cutter_job(player_id, job),
         Command::TakeSeat { player_id, ship, seat } => {
             let moved = world.take_seat(player_id, ship, seat);
             debug!(player = player_id.0, ship = ship.0, ?seat, moved, "seat change");

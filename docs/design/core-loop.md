@@ -391,14 +391,9 @@ In rough build order:
    - departure board and wait screen in `Ui`;
    - `ClientMsg::VoteWait` and `ClientMsg::VoteLeave`;
    - the Recall phase goes: the Meridian burns with everyone aboard.
-5. **Rocks:**
-   - a dynamic mass alongside workable tonnage;
-   - face maps (cracks, grains) generated from the seed on both sides, so they never cross the wire;
-   - per-rock cut state on the server.
-6. **Cutter:**
-   - `ClientMsg::Cutter { spot, power, speed, focus }` from the cutter seat;
-   - a canvas panel on the laser camera feed for Kerf Line.
-7. **Blocks:** a `Chunk` entity with linear and angular velocity, ablation impulses and a capture test.
+5. **Rocks** (done 2026-11-21, ahead of the burn window): a dynamic mass alongside workable tonnage, spin turned in step on every client, scars where blocks came off, and worked-out rocks that stay. Face maps cross the wire in the scan (a few kilobytes, sent only when it changes) rather than being generated on both sides. See [rocks.md](systems/rocks.md).
+6. **Cutter** (done 2026-11-21, but Crazing waits for the water line): `ClientMsg::Cutter` from the cutter seat and `ClientMsg::CutterJob`, with the auto-cutter for a tug's lone crew. The panels are Svelte HUD panels for now; the laser camera's canvas comes with the cockpit's screens. See [cutter.md](systems/cutter.md).
+7. **Blocks** (done 2026-11-21): `EntityKind::Block` with spin, pushed by the cutter's impulses, despun and caught on the cargo deck.
 8. **Harvesters:** prepared faces feed the refinery, and the water line integrates the refinery's throughput.
 9. **Maintenance:** `ShipSystems` and the fault director (maintenance note).
 10. **Campaign:** upgrade and spares state saved between stages, plus a stage generator per belt region.

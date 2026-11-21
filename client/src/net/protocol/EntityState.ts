@@ -9,4 +9,9 @@ export type EntityState = { id: EntityId, kind: EntityKind, position: Vec3, velo
  * Main drive output: 0 = off, 1 = full thrust, more while boosting.
  * Only thrust along the nose counts; jets make no plume.
  */
-throttle: number, };
+throttle: number, 
+/**
+ * Angular velocity, rad/s about each world axis, for what tumbles
+ * (blocks), so the client can carry the tumble on between snapshots.
+ */
+spin: Vec3 | null, };

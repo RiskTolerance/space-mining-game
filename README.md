@@ -14,7 +14,7 @@ Near-future hard sci-fi: no aliens, no energy weapons, ships built like flying s
 | Nickel-iron | Rusty rocks, through the middle       | Structural metal for repairs      |
 | Platinum    | Dark rocks with bright veins, deepest | Drive and electronics parts; rare |
 
-The pilot flies the tug to a rock and the cutter holds **Space** to cut it with the mining laser (it has to be within 80 m). Alone in a tug, you do both. Fill the tug's 60 t hold, and fly back into the delivery zone off the Meridian's starboard cargo bay, where cargo unloads and the tanks refill automatically. Nothing in space slows you down, so the tug's flight computer does: it holds the velocity you steer for and brakes to a stop when you let go. It also caps your speed at what full thrust can stop in under two seconds. Every burn, braking included, spends propellant. The tug's whole mass (hull, propellant and cargo) sets how hard it accelerates, so a full hold makes it sluggish and slower. Press **X** to switch the computer off for raw thrust where momentum carries. Run the tanks dry and cold-gas thrusters will only crawl you home. When every quota is met the crew is recalled: fly into the bay (or wait for the 90 s timer to reel you in), the Meridian lights its drive and burns out of the belt, and after a summary the next belt is generated.
+Mining is cut and capture. The pilot brings the tug within 100 m of a rock and holds it there while the cutter scans the face (**F**) and picks one of three blocks (**1–3**). The beam runs along the block's cut line, and the cutter's job is to keep the face's charge in the material's window with the beam's power, sweep, spot and focus. Too cold and the face soaks the heat away; too hot and stone glazes, metal spatters and ice boils. Nickel-iron also needs a tight, bright spot, so past about 43 m the stock head can't cut it at all. The laser is invisible: what shows is its spot and what comes off the face. When the last segment goes, the block breaks free, drifting and tumbling. The cutter despins it with pulses aimed off its centre, and the pilot catches it on the open cargo deck, slowly and with its corners barely turning. A sloppy cut frees a tumbler, and a block whose spin lies along the beam can't be despun from where you are, so the pilot has to move round it. Rocks spin, so a cut pauses while its face is turned away. They never shrink either: each block leaves a scar. Alone in a tug you fly while the auto-cutter cuts and despins (at about 60% of a skilled hand's pace); take the cutter seat (**Tab**) to cut by hand while the flight computer holds the tug. The quotas count standard tonnes: a block's mass scaled by its grade against the material's typical grade, so a rich block counts for more than it weighs. Fill the tug's 60 t hold, and fly back into the delivery zone off the Meridian's starboard cargo bay, where cargo unloads and the tanks refill automatically. Nothing in space slows you down, so the tug's flight computer does: it holds the velocity you steer for and brakes to a stop when you let go. It also caps your speed at what full thrust can stop in under two seconds. Every burn, braking included, spends propellant. The tug's whole mass (hull, propellant and cargo) sets how hard it accelerates, so a full hold makes it sluggish and slower. Press **X** to switch the computer off for raw thrust where momentum carries. Run the tanks dry and cold-gas thrusters will only crawl you home. When every quota is met the crew is recalled: fly into the bay (or wait for the 90 s timer to reel you in), the Meridian lights its drive and burns out of the belt, and after a summary the next belt is generated.
 
 ## Getting started
 
@@ -34,7 +34,16 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 | **Q / E**   | Thrust down / up                                                               |
 | **Shift**   | Burn harder (3× thrust and speed limit, 3× propellant a second)                |
 | **X**       | Flight assist on/off (off: raw thrust, no braking, no limit)                   |
-| **Space**   | Mine the targeted rock (the one nearest your line of sight)                    |
+| **F**       | Scan the rock you're looking at (cutter)                                       |
+| **1 2 3**   | Pick a scanned block and start the cut (cutter)                                |
+| **Space**   | Fire the beam; on a freed block, despin pulses where you look (cutter)         |
+| **C**       | Auto-cutter on/off (on by default when you're alone in a tug)                  |
+| **G**       | Despin the free block nearest the deck (cutter)                                |
+| **⌫**       | Stop the cut (cutter)                                                          |
+| **W / S**   | In the cutter seat: beam power                                                 |
+| **A / D**   | In the cutter seat: sweep speed                                                |
+| **Q / E**   | In the cutter seat: spot size (Q tighter)                                      |
+| Wheel       | In the cutter seat: focus distance                                             |
 | **Tab**     | Switch seats in your tug (swaps with whoever sits there)                       |
 | **T**       | Change tug: take a free seat in the other one, at the Meridian                 |
 | `` ` ``     | Debug overlay                                                                  |
@@ -70,15 +79,19 @@ server/src/
   net.rs           one reader + writer task per WebSocket
   protocol.rs      every wire message; the source of truth for both sides
   game/mod.rs      fixed-tick game loop; owns all state; crew cap, field resync
-  game/world.rs    tugs and seats, mining, cargo, the mothership and the mission phases
+  game/world.rs    tugs and seats, the cutter on each tug, cargo, the mothership and the mission phases
+  game/rocks.rs    spinning rocks, scars, freed blocks: their flight, despin aim and catch
+  game/cutter.rs   the beam: scan, Kerf Line, Despin, the charge window and the auto-cutter
   game/field.rs    seeded asteroid belt generation
 client/src/
   main.ts          wires everything together; targeting and input sending
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
-  game/            snapshot interpolation, asteroid field store, targeting, crew seats, resource names/colours
+  game/            snapshot interpolation, asteroid field store, targeting, crew seats, the cutter's
+                   settings, resource names/colours
   render/view.ts   renderer, first-person camera, floating origin, frame timing
-  render/          ships, mothership, procedural asteroids, drive plumes, particles, backdrop
-  input/           keyboard → thrust, burn, mine
+  render/          ships, mothership, procedural asteroids and their scars, freed blocks, drive
+                   plumes, the cutter's spot and plume, particles, backdrop
+  input/           keyboard → thrust, burn, the cutter
   ui/              Svelte HUD: App.svelte and its panels, the marker layer,
                    state.svelte.ts (the game → UI bridge), markers.ts (screen projection)
 assets/            Blender sources for the glTF models in client/public/models
@@ -97,7 +110,8 @@ View ◄─ SnapshotBuffer ◄── Snapshot ◄── ws ── net.rs writer 
 
 - **The game loop owns everything.** It runs in one task at 30 Hz. Connections send it `Command`s over a channel and never touch state directly, so there are no locks and every change lands on a tick boundary.
 - **Snapshots are full state, every tick,** except for asteroids. Each snapshot is serialized once and fanned out to all clients. A slow client misses snapshots rather than holding up the tick.
-- **The asteroid field is sent once, then as changes.** Rocks don't move, so a client gets the whole field (`Field`) when it joins and when a level starts, and each snapshot lists only the rocks mined that tick. A client that misses a snapshot is flagged and sent the whole field again, so it can't drift out of step.
+- **The asteroid field is sent once, then as changes.** Rocks don't drift, so a client gets the whole field (`Field`) when it joins and when a level starts, and each snapshot lists only the rocks that changed that tick (a block cut free, a new scar). Each rock turns at a fixed rate from an angle given at a tick, so every client turns it in step without updates. A client that misses a snapshot is flagged and sent the whole field again, so it can't drift out of step.
+- **Freed blocks are entities,** in every snapshot with their spin. **Scans** go out only when they change (`Scan`, and in `Field` for a resync), since a scan is a few kilobytes. **Mining events** (a segment cut, a block freed, a catch) ride in the snapshot of their tick and play on the client's delayed clock; they're for effects only, so a client that misses one loses nothing.
 - **The client renders the past.** It estimates the server clock from snapshot arrival times and draws about 100 ms behind it, interpolating between the two surrounding snapshots. There's no client-side prediction yet, so your own ship answers your input after a round trip plus that 100 ms delay; locally, the delay is most of it.
 - **The UI only reads.** The game loop stays imperative. Each frame `main.ts` writes plain snapshots into one reactive `Ui` object (`ui/state.svelte.ts`): HUD data about ten times a second, marker positions every frame. Svelte components render from that and nothing else, so they never import three.js or the network code, and the game never touches the DOM.
 - **Floating origin.** The view draws everything relative to your ship, so world coordinates can get very large without losing float precision on the GPU. The server uses `f64` throughout.
@@ -137,6 +151,6 @@ The client relies on these names:
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `tug.glb` | `DrivePort`, `DriveStarboard` (nozzle exits, a plume each), `Laser` (cutting head), `EyePilot`, `EyeCutter` (seated eyes), `CabinLight` | `Numeral01`, `Numeral02` (one shows per tug); transparent materials are glass; emission is capped |
 
-The tug also carries `Drive`, `Dock`, `Capture`, `StowAft` and `StowForward` for later. The local player's own tug is drawn whole in the cockpit pass (`render/cockpit.ts`), so its interior is part of the model.
+The tug also carries `Drive`, `Dock`, `Capture` (the server's `CATCH_POINT`), `StowAft` and `StowForward` for later. The local player's own tug is drawn whole in the cockpit pass (`render/cockpit.ts`), so its interior is part of the model.
 
-The server doesn't load models. Its shapes are matched by hand: the Meridian's collision capsule (radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) to the whitebox, and the bay berths (`STOWED_OFFSET`, `BERTH_SPACING`) to the Sidecar's 20.3 m length. A tug still collides as a 6 m sphere (`SHIP_RADIUS`), well inside the Sidecar's 20.3 × 13.0 m, so rocks can reach into its ends.
+The server doesn't load models. Its shapes are matched by hand: the Meridian's collision capsule (radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) to the whitebox, and the bay berths (`STOWED_OFFSET`, `BERTH_SPACING`) to the Sidecar's 20.3 m length. A tug collides with rocks as a box round the Sidecar's hull (`HULL_BOX_CENTRE`, `HULL_BOX_HALF`) and with freed blocks as four boxes that leave the cargo deck open (`HULL_PARTS`). Blocks are caught at the `Capture` anchor over the deck (`CATCH_POINT`), and the laser's range and arc are measured from its cutting head (`CUTTING_HEAD`); both go to the client in `Rules`. Keep them all in step with the model.

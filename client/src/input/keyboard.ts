@@ -43,7 +43,7 @@ export class Keyboard {
   }
 }
 
-const GAME_KEYS = new Set(["Space", "Tab"]);
+const GAME_KEYS = new Set(["Space", "Tab", "Backspace"]);
 
 /**
  * Camera-relative movement in three.js camera space (x = right, y = up,
@@ -59,6 +59,7 @@ export function boostHeld(keys: Keyboard): boolean {
   return keys.isHeld("ShiftLeft", "ShiftRight");
 }
 
-export function miningHeld(keys: Keyboard): boolean {
+/** The cutter's trigger: the beam on a cut, or despin pulses. */
+export function firingHeld(keys: Keyboard): boolean {
   return keys.isHeld("Space");
 }

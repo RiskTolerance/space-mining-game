@@ -22,22 +22,34 @@
 //!
 //! Tugs never swing round to brake. Jets on every face, forward-facing
 //! braking thrusters included, push a tug any way without turning it, and
-//! the laser sits in a nose turret that aims itself anywhere within
-//! `LASER_ARC` of the nose (no further, or it would fire through the hull).
-//! The nose only follows the pilot's line of sight while they thrust forward
-//! along it. A flip-and-burn, or a swing onto a rock the cutter picked, would
-//! throw a first-person crew about.
+//! the beam director under the cab's chin swings anywhere within `LASER_ARC`
+//! of the nose (no further, or it would fire through the hull). The nose only
+//! follows the pilot's line of sight while they thrust forward along it. A
+//! flip-and-burn, or a swing onto a rock the cutter picked, would throw a
+//! first-person crew about.
+//!
+//! Mining is cut and capture (docs/design/systems/cutter.md and rocks.md).
+//! The cutter scans a rock's face and picks a block; the beam cuts it free
+//! along a Kerf Line while the pilot holds the standoff; the block drifts
+//! off tumbling, the cutter despins it with pulses, and the pilot catches it
+//! on the open cargo deck, which stows it in the hold. Rocks spin and never
+//! shrink. `cutter.rs` runs the beam and `rocks.rs` the rocks and blocks;
+//! this module anchors the cut to the turning rock, routes their events and
+//! keeps the hold.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::FRAC_PI_2;
 
 use glam::{DMat3, DQuat, DVec3};
 
-use super::field;
+use super::cutter::{self, BlockView, Conditions, Cutter, Face, Head, Job, Material, Mode};
+use super::field::{self, Rng};
+use super::rocks::{self, Catch, HullBox, ParentRock, RockEvent, Rocks, TugView};
 use crate::protocol::{
-    AsteroidState, EntityId, EntityKind, EntityState, LandmarkCrater, LandmarkCut, LandmarkLobe, LandmarkShape,
-    LandmarkState, MissionPhase, MissionState, PlayerId, PlayerState, Resource, Rules, Seat, ServerMsg, ShipState,
-    Tonnes, Vec3,
+    AsteroidState, BlockPlanState, BlockState, Blocked, CatchCheck, CatchState, CutMarkState, CutterJob, CutterLimits,
+    CutterMode, CutterState, EntityId, EntityKind, EntityState, LandmarkCrater, LandmarkCut, LandmarkLobe,
+    LandmarkShape, LandmarkState, MiningEvent, MissionPhase, MissionState, PlayerId, PlayerState, Regime, Resource,
+    Rules, ScanState, Seat, SegmentState, ServerMsg, ShipScan, ShipState, Tonnes, Vec3,
 };
 
 /// Two seats in each tug.
@@ -53,7 +65,28 @@ const STOP_TIME: f64 = 5.0 / 3.0; // s
 const TURN_RATE: f64 = 4.0; // 1/s, how quickly a ship swings onto its new heading
 /// Forward stick (thrust along the pilot's aim) needed before the nose follows the aim.
 const MIN_THRUST_TO_TURN: f64 = 0.05;
-const SHIP_RADIUS: f64 = 6.0; // m, for collisions
+/// The tug's hull for collisions: a box round the Sidecar (tug.glb), ship-local
+/// (nose -Z, up +Y). The tug's origin is on the thrust axis mid-deck, so the
+/// box sits off it: the crew module is to port and the drives aft.
+const HULL_BOX_CENTRE: DVec3 = DVec3::new(-0.61, 0.68, 1.22);
+const HULL_BOX_HALF: DVec3 = DVec3::new(6.48, 2.64, 10.14);
+/// The box's furthest corner from the tug's origin.
+const HULL_REACH: f64 = 13.8;
+/// The hull as freed blocks meet it: four boxes round the crew module, the
+/// forward frame, the aft housing and the deck slab, measured from tug.glb.
+/// Unlike the one box above, they leave the open cargo deck clear, so a block
+/// can come aboard to be caught.
+static HULL_PARTS: [HullBox; 4] = [
+    HullBox { centre: DVec3::new(-4.65, 0.75, 1.1), half: DVec3::new(2.45, 2.57, 10.25) },
+    HullBox { centre: DVec3::new(0.9, -0.59, -5.84), half: DVec3::new(3.09, 1.21, 1.99) },
+    HullBox { centre: DVec3::new(1.84, 0.38, 7.51), half: DVec3::new(4.03, 2.32, 3.85) },
+    HullBox { centre: DVec3::new(0.15, -1.51, -0.07), half: DVec3::new(2.34, 0.45, 3.67) },
+];
+/// Where the beam leaves the tug: the cutting head under the cab's chin (the
+/// `Laser` anchor in tug.glb), ship-local. Range and arc are measured from here.
+const CUTTING_HEAD: DVec3 = DVec3::new(-4.53, -0.51, -9.13);
+/// Where a block is caught: over the open cargo deck (the `Capture` anchor).
+const CATCH_POINT: DVec3 = DVec3::new(2.45, -0.1, -0.14);
 const BOUNCE: f64 = 0.3; // share of impact speed kept when hitting something
 
 // Mass and propellant. Tugs burn hydrogen and oxygen made from mined water.
@@ -71,25 +104,24 @@ const REFUEL_RATE: f64 = 6.0;
 
 // Mining and hauling.
 const CARGO_CAPACITY: f64 = 60.0; // t
-const MINING_RANGE: f64 = 80.0; // m from the asteroid's surface
-/// How far off the nose the laser turret swings, to a rock's nearest edge.
-/// Any further round and the beam would cross the tug's own hull.
+/// How far off the nose the beam director swings, to the spot. Any further
+/// round and the beam would cross the tug's own hull.
 const LASER_ARC: f64 = 100.0 * std::f64::consts::PI / 180.0; // rad
+/// The beam needs the face this far above the tug's horizon, as the sine of
+/// the angle (5°): any lower and it grazes off.
+const MIN_FACE_SINE: f64 = 0.087;
+/// The smallest block a scan offers: the rocks' minimum, before ice's shatter loss.
+const MIN_SCAN_TONNES: f64 = rocks::MIN_BLOCK_MASS / 0.85;
 const DELIVERY_RATE: f64 = 30.0; // t/s unloaded inside the delivery zone
-/// Mined-down rocks shrink with their mass, but never below this share of their radius.
-const MIN_ROCK_SCALE: f64 = 0.35;
+/// The catch readout follows the nearest free block within this, m.
+const CATCH_WATCH_RANGE: f64 = 100.0;
+/// Rocks' spins and faces draw from their own streams, so neither moves a rock.
+const SPIN_SALT: u64 = 0x7370_696E;
+const FACE_SALT: u64 = 0x6661_6365;
 
 /// serde_json writes NaN and infinity as `null`, which the client doesn't expect.
 fn all_finite(values: impl IntoIterator<Item = f64>) -> bool {
     values.into_iter().all(f64::is_finite)
-}
-
-fn mining_rate(resource: Resource) -> f64 {
-    match resource {
-        Resource::Ice => 8.0,
-        Resource::Iron => 5.0,
-        Resource::Platinum => 2.5,
-    }
 }
 
 // Mothership. Its hull is treated as a capsule along local Z for collisions.
@@ -122,7 +154,6 @@ pub struct Controls {
     /// World-space unit vector along the pilot's line of sight, or zero.
     pub aim: Vec3,
     pub boost: bool,
-    pub mine: Option<EntityId>,
 }
 
 pub struct WorldConfig {
@@ -141,11 +172,16 @@ pub struct World {
     players: BTreeMap<PlayerId, Player>,
     /// The tugs, in tug-number order. They live as long as the world.
     ships: BTreeMap<EntityId, Ship>,
-    asteroids: BTreeMap<EntityId, Asteroid>,
+    /// Parent rocks and freed blocks.
+    rocks: Rocks,
     /// Rubble piles: solid, never mined, fixed for the level.
     landmarks: Vec<field::Landmark>,
-    /// Asteroids touched this tick, reported in the snapshot.
-    changed: Vec<AsteroidState>,
+    /// Rocks a block came off this tick, reported in the snapshot.
+    changed: BTreeSet<EntityId>,
+    /// This tick's mining events, reported in the snapshot.
+    events: Vec<MiningEvent>,
+    /// Tugs whose scan changed, to send.
+    scans_changed: BTreeSet<EntityId>,
     mission: Mission,
     /// Seconds since the last player left; `None` while anyone is connected.
     empty_for: Option<f64>,
@@ -187,21 +223,44 @@ struct Ship {
     cargo: Tonnes,
     /// Tonnes left in the tanks.
     propellant: f64,
+    /// Standard tonnes the hold counts for on the board (see `ShipState::haul`);
+    /// `cargo` is the blocks' mass.
+    haul: Tonnes,
     delivered: Tonnes,
-    /// What the cutter wants to mine.
-    mine_target: Option<EntityId>,
-    /// What the laser actually cut this tick.
-    mining: Option<EntityId>,
+    laser: Cutter,
+    /// The face the cutter last scanned.
+    scan: Option<ScanSite>,
+    /// Where the kerf under way is cutting.
+    job_site: Option<JobSite>,
+    /// Kerf segments glazed on the cut under way.
+    glazed: Vec<u32>,
+    /// The beam was on its spot last tick: station-keeping is held to
+    /// fine-pointing this tick.
+    beam_on: bool,
+    /// Why the beam couldn't reach its spot last tick.
+    blocked: Option<Blocked>,
+    /// Where the spot sat last tick.
+    spot: Option<DVec3>,
     /// Stowed in the cargo bay: carried by the mothership, not flown.
     docked: bool,
 }
 
-struct Asteroid {
-    resource: Resource,
-    position: DVec3,
-    full_radius: f64,
-    full_tonnes: f64,
-    remaining: f64,
+/// Where a kerf is cut: the rock, the face's centre in the rock's unturned
+/// frame, and which of the scan's blocks.
+#[derive(Clone, Copy)]
+struct JobSite {
+    rock: EntityId,
+    anchor: DVec3,
+    block: u32,
+}
+
+/// A face the cutter has read, and where it is.
+struct ScanSite {
+    rock: EntityId,
+    face: Face,
+    scan: cutter::Scan,
+    /// The face's centre, in the rock's unturned frame.
+    anchor: DVec3,
 }
 
 struct Mission {
@@ -213,35 +272,62 @@ struct Mission {
     propellant_issued: f64,
 }
 
-impl Asteroid {
-    /// Whether a tug at `position` can reach this rock with the laser,
-    /// measured to its surface. Aiming and cutting both use it.
-    fn in_cutting_range(&self, position: DVec3) -> bool {
-        position.distance(self.position) - self.radius() <= MINING_RANGE
+fn asteroid_state(id: EntityId, rock: &ParentRock) -> AsteroidState {
+    AsteroidState {
+        id,
+        resource: rock.resource.unwrap_or(Resource::Ice),
+        position: rock.position.into(),
+        radius: rock.radius,
+        remaining: rock.remaining,
+        workable: rock.workable,
+        mass: rock.mass,
+        spin_axis: rock.spin_axis.into(),
+        spin_rate: rock.spin_rate,
+        spin_angle: rock.spin_angle,
+        base_orientation: rock.base_orientation.into(),
+        cuts: rock.cuts.iter().map(|c| CutMarkState { at: c.at.into(), radius: c.radius }).collect(),
     }
+}
 
-    /// Whether the laser turret on a tug at `position`, nose along `nose`,
-    /// can swing onto some part of this rock.
-    fn in_laser_arc(&self, position: DVec3, nose: DVec3) -> bool {
-        let to_centre = self.position - position;
-        let distance = to_centre.length();
-        let radius = self.radius();
-        distance <= radius || nose.angle_between(to_centre) - (radius / distance).asin() <= LASER_ARC
+fn scan_state(site: &ScanSite) -> ScanState {
+    let scan = &site.scan;
+    ScanState {
+        rock: site.rock,
+        resource: scan.material.resource().unwrap_or(Resource::Ice),
+        resistance: scan.resistance,
+        crack_density: scan.crack_density,
+        instability: scan.instability,
+        grade: scan.grade,
+        band: [scan.band.0, scan.band.1],
+        ready: scan.kit == cutter::Verdict::Ready,
+        blocks: scan
+            .blocks
+            .iter()
+            .map(|b| BlockPlanState {
+                tonnes: b.tonnes,
+                grade: b.grade,
+                estimate: b.estimate,
+                band: [b.band.0, b.band.1],
+                segments: b
+                    .segments
+                    .iter()
+                    .map(|s| SegmentState { length: s.length, crack: s.crack, grain: s.grain, pocket: s.pocket })
+                    .collect(),
+            })
+            .collect(),
     }
+}
 
-    fn radius(&self) -> f64 {
-        let share = (self.remaining / self.full_tonnes).clamp(0.0, 1.0);
-        self.full_radius * share.cbrt().max(MIN_ROCK_SCALE)
-    }
-
-    fn state(&self, id: EntityId) -> AsteroidState {
-        AsteroidState {
-            id,
-            resource: self.resource,
-            position: self.position.into(),
-            radius: self.radius(),
-            remaining: self.remaining,
-        }
+fn regime(regime: cutter::Regime) -> Regime {
+    match regime {
+        cutter::Regime::Off => Regime::Off,
+        cutter::Regime::OutOfRange => Regime::OutOfRange,
+        cutter::Regime::Soak => Regime::Soak,
+        cutter::Regime::Dross => Regime::Dross,
+        cutter::Regime::Window => Regime::Window,
+        cutter::Regime::Glaze => Regime::Glaze,
+        cutter::Regime::Spatter => Regime::Spatter,
+        cutter::Regime::Steam => Regime::Steam,
     }
 }
 
@@ -261,14 +347,44 @@ impl Ship {
             throttle: 0.0,
             cargo: Tonnes::default(),
             propellant: PROPELLANT_CAPACITY,
+            haul: Tonnes::default(),
             delivered: Tonnes::default(),
-            mine_target: None,
-            mining: None,
+            laser: Cutter::new(Head::STOCK),
+            scan: None,
+            job_site: None,
+            glazed: Vec::new(),
+            beam_on: false,
+            blocked: None,
+            spot: None,
             docked: true,
         }
     }
 
+    /// One player works both seats: the auto-cutter takes the beam by default.
+    fn solo(&self) -> bool {
+        self.pilot.is_none() != self.cutter.is_none()
+    }
+
+    /// Hands the beam to the auto-cutter or takes it back, from rest.
+    fn set_auto(&mut self, on: bool) {
+        self.laser.auto = on;
+        self.laser.set_controls(cutter::Controls { firing: false, ..*self.laser.controls() });
+    }
+
+    /// Drops the cut under way, keeping the scan.
+    fn stop_cutting(&mut self) {
+        self.laser.take_job();
+        self.job_site = None;
+        self.glazed.clear();
+        self.laser.set_controls(cutter::Controls { firing: false, ..*self.laser.controls() });
+    }
+
     /// Hull, propellant and cargo, in tonnes.
+    /// The cutting head's position in the world.
+    fn head(&self) -> DVec3 {
+        self.position + self.orientation * CUTTING_HEAD
+    }
+
     fn mass(&self) -> f64 {
         DRY_MASS + self.propellant + self.cargo.total()
     }
@@ -350,7 +466,8 @@ impl Ship {
                 self.boost = false;
                 self.assist = true;
             }
-            Seat::Cutter => self.mine_target = None,
+            // The job carries on; the beam starts from rest under its new hands.
+            Seat::Cutter => self.laser.set_controls(cutter::Controls { firing: false, ..*self.laser.controls() }),
         }
     }
 
@@ -366,9 +483,61 @@ impl Ship {
             propellant_home: self.propellant_home(dock),
             assist: self.assist,
             speed_limit: self.speed_limit(),
+            haul: self.haul,
             delivered: self.delivered,
-            mining: self.mining,
+            cutting: self.cutter_state(),
+            catch: None,
             docked: self.docked,
+        }
+    }
+
+    fn cutter_state(&self) -> CutterState {
+        let r = self.laser.readout();
+        let c = self.laser.controls();
+        let job = self.laser.job();
+        let target = match job {
+            Job::Kerf(_) => self.job_site.map(|site| site.rock),
+            Job::Despin(despin) => Some(despin.block()),
+            _ => None,
+        };
+        let block = match job {
+            Job::Kerf(_) => self.job_site.map(|site| site.block),
+            _ => None,
+        };
+        CutterState {
+            mode: match r.mode {
+                Mode::Idle | Mode::Crazing => CutterMode::Idle,
+                Mode::Kerf => CutterMode::Kerf,
+                Mode::Despin => CutterMode::Despin,
+            },
+            auto: self.laser.auto,
+            firing: self.beam_on,
+            blocked: self.blocked,
+            target,
+            block,
+            spot_at: self.spot.map(Into::into),
+            regime: regime(r.regime),
+            charge: r.charge,
+            window: [r.window.0, r.window.1],
+            line_energy: r.line_energy,
+            line_band: [r.line_band.0, r.line_band.1],
+            spot: r.spot,
+            focal_band: [r.focal_band.0, r.focal_band.1],
+            standoff: r.standoff,
+            band: [r.band.0, r.band.1],
+            progress: r.progress,
+            segment: [r.segment.0 as u32, r.segment.1 as u32],
+            glazed: self.glazed.clone(),
+            quality: r.quality,
+            spin: r.spin,
+            axial_spin: r.axial_spin,
+            spin_after_pulse: r.spin_after_pulse,
+            aim: r.aim.map(Into::into),
+            power: c.power,
+            sweep: c.sweep,
+            spot_setting: c.spot,
+            focus: c.focus,
+            station_accel: 0.0,
         }
     }
 }
@@ -438,9 +607,11 @@ impl World {
             },
             players: BTreeMap::new(),
             ships: BTreeMap::new(),
-            asteroids: BTreeMap::new(),
+            rocks: Rocks::new(rocks::swarm_around(&[])),
             landmarks: Vec::new(),
-            changed: Vec::new(),
+            changed: BTreeSet::new(),
+            events: Vec::new(),
+            scans_changed: BTreeSet::new(),
             mission: Mission::new(Tonnes::default()),
             empty_for: Some(0.0),
             field_reset: false,
@@ -459,8 +630,20 @@ impl World {
             max_players: MAX_PLAYERS,
             cargo_capacity: CARGO_CAPACITY,
             propellant_capacity: PROPELLANT_CAPACITY,
-            mining_range: MINING_RANGE,
+            beam_range: cutter::BEAM_RANGE,
             laser_arc: LASER_ARC,
+            cutting_head: CUTTING_HEAD.into(),
+            cutter: CutterLimits {
+                power: Head::STOCK.power,
+                sweep: [cutter::MIN_SWEEP, cutter::MAX_SWEEP],
+                spot: [cutter::MIN_SPOT, cutter::MAX_SPOT],
+                focus: [cutter::MIN_STANDOFF, cutter::BEAM_RANGE],
+            },
+            catch_point: CATCH_POINT.into(),
+            catch_reach: rocks::CATCH_REACH,
+            catch_speed: rocks::CATCH_SPEED,
+            catch_tip_speed: rocks::CATCH_TIP_SPEED,
+            fine_pointing_accel: rocks::FINE_POINTING_ACCEL,
             dock_offset: DOCK_OFFSET.into(),
             dock_range: DOCK_RANGE,
             turn_rate: TURN_RATE,
@@ -556,9 +739,72 @@ impl World {
             }
             ship.boost = controls.boost;
         }
-        if ship.controls(player, Seat::Cutter) {
-            ship.mine_target = controls.mine;
+    }
+
+    /// The cutter seat's settings, from whoever works it. The auto-cutter
+    /// overrides them while it has the beam.
+    pub fn set_cutter(&mut self, player: PlayerId, controls: cutter::Controls) {
+        let Some(p) = self.players.get(&player) else { return };
+        let Some(ship) = self.ships.get_mut(&p.ship) else { return };
+        if ship.controls(player, Seat::Cutter) && !ship.laser.auto {
+            ship.laser.set_controls(controls);
         }
+    }
+
+    /// A cutter job request from whoever works the cutter seat. Anything that
+    /// doesn't fit (a rock out of reach, a stale scan) is ignored.
+    pub fn cutter_job(&mut self, player: PlayerId, job: CutterJob) {
+        let Some(p) = self.players.get(&player) else { return };
+        let ship_id = p.ship;
+        let Some(ship) = self.ships.get_mut(&ship_id) else { return };
+        if !ship.controls(player, Seat::Cutter) || ship.docked {
+            return;
+        }
+        match job {
+            CutterJob::Scan { rock } => {
+                let Some(parent) = self.rocks.parent(rock) else { return };
+                if let Some(site) = scan_face(ship, rock, parent) {
+                    ship.scan = Some(site);
+                    self.scans_changed.insert(ship_id);
+                }
+            }
+            CutterJob::Kerf { rock, block } => {
+                let Some(site) = ship.scan.as_ref().filter(|s| s.rock == rock) else { return };
+                let Some(plan) = site.scan.blocks.get(block as usize).cloned() else { return };
+                let Some(parent) = self.rocks.parent(rock) else { return };
+                if parent.remaining + 1e-9 < plan.tonnes.min(MIN_SCAN_TONNES) {
+                    return;
+                }
+                let (face, anchor) = (site.face, site.anchor);
+                ship.stop_cutting();
+                if ship.laser.start_kerf(rock, &face, plan).is_err() {
+                    return;
+                }
+                ship.job_site = Some(JobSite { rock, anchor, block });
+                // A hand on the beam starts from the auto-cutter's settings and nudges.
+                let target = parent.position + parent.orientation() * anchor;
+                if let Some(start) = ship.laser.auto_controls(&Conditions::clean(ship.head(), target)) {
+                    ship.laser.set_controls(cutter::Controls { firing: false, ..start });
+                }
+            }
+            CutterJob::Despin { block } => {
+                if self.rocks.block(block).is_some_and(|b| b.towed_by.is_none()) {
+                    ship.stop_cutting();
+                    ship.laser.start_despin(block);
+                }
+            }
+            CutterJob::Stop => ship.stop_cutting(),
+            CutterJob::Auto { on } => ship.set_auto(on),
+        }
+    }
+
+    /// Scans to send this tick: each tug whose scan changed.
+    pub fn take_scans(&mut self) -> Vec<ServerMsg> {
+        std::mem::take(&mut self.scans_changed)
+            .into_iter()
+            .filter_map(|id| self.ships.get(&id).map(|ship| (id, ship)))
+            .map(|(id, ship)| ServerMsg::Scan(ShipScan { ship: id, scan: ship.scan.as_ref().map(scan_state) }))
+            .collect()
     }
 
     /// Turns the flight computer on or off, if `player` flies their tug.
@@ -578,6 +824,7 @@ impl World {
     pub fn step(&mut self, dt: f64) {
         self.tick = self.tick.wrapping_add(1);
         self.changed.clear();
+        self.events.clear();
 
         if let Some(empty) = &mut self.empty_for {
             *empty += dt;
@@ -589,7 +836,8 @@ impl World {
         }
 
         self.fly_ships(dt);
-        self.mine(dt);
+        self.cut(dt);
+        self.move_rocks(dt);
         self.unload(dt);
         self.refuel(dt);
         self.advance_mission(dt);
@@ -605,6 +853,7 @@ impl World {
             velocity: ms.velocity.into(),
             orientation: ms.orientation.into(),
             throttle: ms.throttle,
+            spin: None,
         }];
         entities.extend(self.ships.iter().map(|(&id, ship)| EntityState {
             id,
@@ -613,12 +862,45 @@ impl World {
             velocity: ship.velocity.into(),
             orientation: ship.orientation.into(),
             throttle: ship.throttle,
+            spin: None,
         }));
+        entities.extend(self.rocks.blocks().map(|(id, block)| EntityState {
+            id,
+            kind: EntityKind::Block,
+            position: block.position.into(),
+            velocity: block.velocity.into(),
+            orientation: block.orientation.into(),
+            throttle: 0.0,
+            spin: Some(block.angular_velocity().into()),
+        }));
+        let blocks = self
+            .rocks
+            .blocks()
+            .map(|(id, b)| BlockState {
+                id,
+                resource: b.resource,
+                mass: b.mass,
+                grade: b.grade,
+                half_extents: b.half_extents.into(),
+                parent: b.parent,
+            })
+            .collect();
 
         let players =
             self.players.iter().map(|(&id, p)| PlayerState { id, slot: p.slot, ship: p.ship, seat: p.seat }).collect();
         let dock = self.mothership.dock_centre();
-        let ships = self.ships.iter().map(|(&id, ship)| ship.state(id, dock)).collect();
+        let ships = self
+            .ships
+            .iter()
+            .map(|(&id, ship)| {
+                let mut state = ship.state(id, dock);
+                state.catch = self.catch_state(id, ship);
+                if let Some(parent) = ship.job_site.and_then(|site| self.rocks.parent(site.rock)) {
+                    state.cutting.station_accel = parent.station_accel(ship.laser.readout().standoff);
+                }
+                state
+            })
+            .collect();
 
         debug_assert!(
             entities.iter().all(|e| {
@@ -633,7 +915,13 @@ impl World {
             entities,
             players,
             ships,
-            asteroids: self.changed.clone(),
+            asteroids: self
+                .changed
+                .iter()
+                .filter_map(|&id| self.rocks.parent(id).map(|rock| asteroid_state(id, rock)))
+                .collect(),
+            blocks,
+            events: self.events.clone(),
             mission: MissionState {
                 phase: m.phase,
                 elapsed: m.elapsed,
@@ -648,8 +936,19 @@ impl World {
     /// Every asteroid, for a client that needs the whole field.
     pub fn field(&self) -> ServerMsg {
         ServerMsg::Field {
-            asteroids: self.asteroids.iter().map(|(&id, a)| a.state(id)).collect(),
+            tick: self.tick,
+            asteroids: self
+                .rocks
+                .parents()
+                .filter(|(_, rock)| rock.resource.is_some())
+                .map(|(id, rock)| asteroid_state(id, rock))
+                .collect(),
             landmarks: self.landmarks.iter().map(landmark_state).collect(),
+            scans: self
+                .ships
+                .iter()
+                .map(|(&id, ship)| ShipScan { ship: id, scan: ship.scan.as_ref().map(scan_state) })
+                .collect(),
         }
     }
 
@@ -666,6 +965,8 @@ impl World {
         let Some(tug) = self.ships.get_mut(&ship) else { return };
         let was_empty = !tug.is_crewed();
         *tug.seat_mut(seat) = Some(player);
+        let solo = tug.solo();
+        tug.set_auto(solo);
         if was_empty && tug.docked && launch {
             (tug.position, tug.orientation) = self.mothership.launch_point(tug.tug);
             tug.velocity = DVec3::ZERO;
@@ -684,6 +985,8 @@ impl World {
         if tug.seat(seat) == Some(player) {
             *tug.seat_mut(seat) = None;
             tug.clear_controls(seat);
+            let solo = tug.solo();
+            tug.set_auto(solo);
         }
         if !tug.is_crewed() && alongside {
             tug.docked = true;
@@ -695,22 +998,16 @@ impl World {
         let seed = self.seed;
         self.seed = self.seed.wrapping_add(1);
 
-        self.asteroids.clear();
         let rocks = field::generate(seed);
         self.landmarks = field::landmarks(seed, &rocks);
-        for rock in rocks {
+        self.rocks = Rocks::new(rocks::swarm_around(&rocks));
+        let mut spin = Rng::new(seed ^ SPIN_SALT);
+        for rock in &rocks {
             let id = self.allocate_id();
-            self.asteroids.insert(
-                id,
-                Asteroid {
-                    resource: rock.resource,
-                    position: rock.position,
-                    full_radius: rock.radius,
-                    full_tonnes: rock.tonnes,
-                    remaining: rock.tonnes,
-                },
-            );
+            self.rocks.add_parent(id, rocks::parent_from(rock, &mut spin));
         }
+        self.events.clear();
+        self.changed.clear();
 
         let ms = &mut self.mothership;
         ms.position = DVec3::ZERO;
@@ -728,10 +1025,14 @@ impl World {
 
         for ship in self.ships.values_mut() {
             ship.cargo = Tonnes::default();
+            ship.haul = Tonnes::default();
             ship.propellant = PROPELLANT_CAPACITY;
             ship.delivered = Tonnes::default();
-            ship.mine_target = None;
-            ship.mining = None;
+            ship.stop_cutting();
+            ship.scan = None;
+            ship.beam_on = false;
+            ship.blocked = None;
+            ship.spot = None;
             ship.thrust = DVec3::ZERO;
             ship.boost = false;
             ship.throttle = 0.0;
@@ -745,6 +1046,7 @@ impl World {
         if self.players.is_empty() {
             self.empty_for = Some(0.0);
         }
+        self.scans_changed.extend(self.ships.keys().copied());
         self.field_reset = true;
     }
 
@@ -762,6 +1064,12 @@ impl World {
                 Some(limit) => ((ship.thrust * limit - ship.velocity) * mass / dt).clamp_length_max(max_force),
                 None => ship.thrust * max_force,
             };
+            // While the beam is on its spot, harder jet firing would shake it
+            // off: the tug holds station on fine-pointing thrust alone. A boost
+            // pauses the beam instead.
+            if ship.beam_on && !ship.boost {
+                force = force.clamp_length_max(rocks::FINE_POINTING_ACCEL * mass);
+            }
             let on_main_drive = ship.propellant > 0.0;
             if on_main_drive {
                 let burn = force.length() / EXHAUST_SPEED * dt;
@@ -787,53 +1095,259 @@ impl World {
                 ship.orientation = ship.orientation.slerp(facing, turn).normalize();
             }
 
-            for rock in self.asteroids.values() {
-                push_out(ship, rock.position, rock.radius() + SHIP_RADIUS);
+            for (_, rock) in self.rocks.parents() {
+                push_out(ship, rock.position, rock.radius);
             }
             for landmark in &self.landmarks {
                 push_out_of_landmark(ship, landmark);
             }
-            let spine = self.mothership.spine_point(ship.position);
-            push_out(ship, spine, HULL_RADIUS + SHIP_RADIUS);
+            let spine = self.mothership.spine_point(ship.hull_centre());
+            push_out(ship, spine, HULL_RADIUS);
         }
     }
 
-    fn mine(&mut self, dt: f64) {
-        let mut touched = BTreeSet::new();
-        for ship in self.ships.values_mut() {
-            ship.mining = None;
+    /// Runs each crewed tug's cutter for a tick. The cut is anchored to its
+    /// face on the turning rock, and the beam only reaches it while the face
+    /// is turned towards the tug, in range and in the arc, and the pilot isn't
+    /// boosting. Otherwise the cutter still steps, with no power, so its gauges
+    /// stay live and a despin can end. Events are routed afterwards, since a
+    /// freed block needs an id.
+    fn cut(&mut self, dt: f64) {
+        let mut routed = Vec::new();
+        for (&id, ship) in &mut self.ships {
+            if ship.docked || !ship.is_crewed() {
+                if *ship.laser.job() != Job::Idle {
+                    ship.stop_cutting();
+                }
+                (ship.beam_on, ship.blocked, ship.spot) = (false, None, None);
+                continue;
+            }
+            let head = ship.head();
+            let nose = ship.orientation * DVec3::NEG_Z;
+            let reach = |target: DVec3| -> Option<Blocked> {
+                if (target - head).length() > cutter::BEAM_RANGE {
+                    Some(Blocked::OutOfRange)
+                } else if nose.angle_between(target - head) > LASER_ARC {
+                    Some(Blocked::OutOfArc)
+                } else {
+                    None
+                }
+            };
+            let (target, blocked, view) = match ship.laser.job() {
+                Job::Kerf(_) => {
+                    let Some(JobSite { rock: rock_id, anchor, .. }) = ship.job_site else {
+                        ship.stop_cutting();
+                        continue;
+                    };
+                    let Some(rock) = self.rocks.parent(rock_id) else {
+                        ship.stop_cutting();
+                        continue;
+                    };
+                    let target = rock.position + rock.orientation() * anchor;
+                    let normal = (target - rock.position).normalize_or_zero();
+                    let blocked = if rock.remaining <= 0.0 {
+                        Some(Blocked::RockSpent)
+                    } else if (head - target).normalize_or_zero().dot(normal) < MIN_FACE_SINE {
+                        Some(Blocked::FaceTurnedAway)
+                    } else {
+                        reach(target)
+                    };
+                    (target, blocked, None)
+                }
+                Job::Despin(despin) => match self.rocks.block(despin.block()) {
+                    Some(block) => {
+                        let target = block.position;
+                        let at = Conditions::clean(head, target);
+                        let material = Material::from(block.resource);
+                        let impulse = ship.laser.pulse_impulse(material, &at);
+                        let view = BlockView {
+                            id: despin.block(),
+                            material,
+                            position: block.position,
+                            spin: block.angular_velocity(),
+                            radius: block.radius(),
+                            tonnes: block.mass,
+                            despin_aim: block.despin_aim(block.position - head, impulse),
+                        };
+                        let arc = (nose.angle_between(target - head) > LASER_ARC).then_some(Blocked::OutOfArc);
+                        (target, arc, Some(view))
+                    }
+                    // Caught or lost: stepping with no block ends the job.
+                    None => (head + nose, None, None),
+                },
+                _ => (head + nose * 50.0, None, None),
+            };
+            let blocked = if ship.boost && *ship.laser.job() != Job::Idle { Some(Blocked::Unsteady) } else { blocked };
+            let mut at = Conditions::clean(head, target);
+            if blocked.is_some() {
+                at.power_cap = 0.0;
+            }
+            let events = ship.laser.step(dt, &at, view.as_ref());
+            let r = ship.laser.readout();
+            ship.beam_on =
+                r.mode != Mode::Idle && !matches!(r.regime, cutter::Regime::Off | cutter::Regime::OutOfRange);
+            ship.blocked = blocked;
+            ship.spot = (r.mode != Mode::Idle).then_some(target);
+            if *ship.laser.job() == Job::Idle {
+                ship.job_site = None;
+            }
+            routed.extend(events.into_iter().map(|event| (id, event)));
+        }
+
+        for (ship_id, event) in routed {
+            match event {
+                cutter::Event::BlockFreed {
+                    rock,
+                    tonnes,
+                    grade,
+                    at,
+                    direction,
+                    push,
+                    sloppiness,
+                    instability,
+                    shattered,
+                    ..
+                } => {
+                    let block = self.allocate_id();
+                    let freed = rocks::BlockFreed {
+                        parent: rock,
+                        mass: tonnes.min(rocks::MAX_BLOCK_MASS),
+                        grade,
+                        point: at,
+                        direction,
+                        push,
+                        sloppiness,
+                        instability,
+                        shattered,
+                    };
+                    let ship = self.ships.get_mut(&ship_id).expect("routed from a ship");
+                    ship.glazed.clear();
+                    if !self.rocks.free_block(block, &freed) {
+                        ship.blocked = Some(Blocked::RockSpent);
+                        continue;
+                    }
+                    ship.laser.start_despin(block);
+                    self.changed.insert(rock);
+                    self.events.push(MiningEvent::BlockFreed { ship: ship_id, rock, block, at: at.into() });
+                    // The face is used up: every tug's scan of this rock is stale.
+                    for (&id, other) in &mut self.ships {
+                        if other.scan.as_ref().is_some_and(|s| s.rock == rock) {
+                            other.scan = None;
+                            self.scans_changed.insert(id);
+                        }
+                    }
+                }
+                cutter::Event::Push { target, at, direction, impulse } => {
+                    self.rocks.push(&rocks::Push { target, point: at, direction, impulse });
+                }
+                cutter::Event::SegmentCut { rock, .. } => {
+                    let at = self.ships[&ship_id].spot.unwrap_or_default();
+                    self.events.push(MiningEvent::SegmentCut { ship: ship_id, rock, at: at.into() });
+                }
+                cutter::Event::Glazed { rock, segment } => {
+                    let ship = self.ships.get_mut(&ship_id).expect("routed from a ship");
+                    ship.glazed.push(segment as u32);
+                    let at = ship.spot.unwrap_or_default();
+                    self.events.push(MiningEvent::Glazed { ship: ship_id, rock, at: at.into() });
+                }
+                cutter::Event::Despun { block } => self.events.push(MiningEvent::Despun { ship: ship_id, block }),
+                cutter::Event::OutOfReach { block } => {
+                    self.events.push(MiningEvent::OutOfReach { ship: ship_id, block });
+                }
+                // Heat, fouling, ejecta and current spikes wait for maintenance.
+                _ => {}
+            }
+        }
+    }
+
+    /// Turns the rocks, flies the free blocks, bumps them off the tugs, the
+    /// Meridian and the landmarks, and stows what the tugs catch.
+    fn move_rocks(&mut self, dt: f64) {
+        let mut views = Vec::new();
+        for (&id, ship) in &mut self.ships {
             if ship.docked {
                 continue;
             }
-            let Some(target) = ship.mine_target else { continue };
-            let Some(rock) = self.asteroids.get_mut(&target) else { continue };
-            let space = CARGO_CAPACITY - ship.cargo.total();
-            let nose = ship.orientation * DVec3::NEG_Z;
-            // A rock the other tug finished off this tick has nothing left to cut.
-            if space <= 1e-9
-                || rock.remaining <= 0.0
-                || !rock.in_cutting_range(ship.position)
-                || !rock.in_laser_arc(ship.position, nose)
-            {
-                continue;
-            }
-            let cut = (mining_rate(rock.resource) * dt).min(rock.remaining).min(space);
-            rock.remaining -= cut;
-            if rock.remaining < 1e-6 {
-                rock.remaining = 0.0;
-            }
-            ship.cargo[rock.resource] += cut;
-            ship.mining = Some(target);
-            touched.insert(target);
+            let towed = self.rocks.towed_mass(id);
+            let view = TugView {
+                id,
+                position: ship.position,
+                velocity: ship.velocity,
+                mass: ship.mass() + towed,
+                orientation: ship.orientation,
+                hull: &HULL_PARTS,
+                catch_point: ship.position + ship.orientation * CATCH_POINT,
+                hold_space: CARGO_CAPACITY - ship.cargo.total() - towed,
+            };
+            ship.velocity += self.rocks.collide_tug(&view);
+            views.push(TugView { velocity: ship.velocity, ..view });
+        }
+        let ms = &self.mothership;
+        self.rocks.push_blocks_out(|p| Some((ms.spine_point(p), HULL_RADIUS, ms.velocity)));
+        for landmark in &self.landmarks {
+            self.rocks.push_blocks_out(|p| {
+                (p.distance(landmark.position) < landmark.reach + 10.0)
+                    .then(|| (landmark.position, landmark_radius_towards(landmark, p), DVec3::ZERO))
+            });
         }
 
-        for id in touched {
-            let state = self.asteroids[&id].state(id);
-            if state.remaining <= 0.0 {
-                self.asteroids.remove(&id);
+        for event in self.rocks.step(dt, &views) {
+            match event {
+                RockEvent::Caught(caught) => {
+                    self.rocks.take(caught.block);
+                    let Some(ship) = self.ships.get_mut(&caught.tug) else { continue };
+                    ship.velocity += caught.tug_velocity_change;
+                    ship.cargo[caught.resource] += caught.mass;
+                    ship.haul[caught.resource] +=
+                        Material::from(caught.resource).standard_tonnes(caught.mass, caught.grade);
+                    let at = ship.position + ship.orientation * CATCH_POINT;
+                    self.events.push(MiningEvent::Caught { ship: caught.tug, block: caught.block, at: at.into() });
+                }
+                RockEvent::Lost(lost) => self.events.push(MiningEvent::Lost { block: lost.block }),
+                RockEvent::Recovered(_) => {}
             }
-            self.changed.push(state);
         }
+    }
+
+    /// The free block nearest `ship`'s catch point, and whether it would be caught.
+    fn catch_state(&self, id: EntityId, ship: &Ship) -> Option<CatchState> {
+        if ship.docked {
+            return None;
+        }
+        let catch_point = ship.position + ship.orientation * CATCH_POINT;
+        let towed = self.rocks.towed_mass(id);
+        let view = TugView {
+            id,
+            position: ship.position,
+            velocity: ship.velocity,
+            mass: ship.mass() + towed,
+            orientation: ship.orientation,
+            hull: &HULL_PARTS,
+            catch_point,
+            hold_space: CARGO_CAPACITY - ship.cargo.total() - towed,
+        };
+        let (block_id, block) =
+            self.rocks.blocks().filter(|(_, b)| b.towed_by.is_none()).min_by(|(_, a), (_, b)| {
+                a.position.distance(catch_point).total_cmp(&b.position.distance(catch_point))
+            })?;
+        let distance = (block.position.distance(catch_point) - block.radius()).max(0.0);
+        if distance > CATCH_WATCH_RANGE {
+            return None;
+        }
+        let check = match block.catch_check(&view) {
+            Catch::Ready | Catch::Towed => CatchCheck::Ready,
+            Catch::NoRoom => CatchCheck::NoRoom,
+            Catch::OutOfReach => CatchCheck::OutOfReach,
+            Catch::TooFast => CatchCheck::TooFast,
+            Catch::Tumbling => CatchCheck::Tumbling,
+        };
+        Some(CatchState {
+            block: block_id,
+            check,
+            relative_speed: (block.velocity - ship.velocity).length(),
+            tip_speed: block.tip_speed(),
+            distance,
+        })
     }
 
     /// Empties holds into the mothership: tugs in the delivery zone, and
@@ -850,9 +1364,18 @@ impl World {
             let mut budget = DELIVERY_RATE * dt;
             for r in Resource::ALL {
                 let moved = ship.cargo[r].min(budget);
+                if moved <= 0.0 {
+                    continue;
+                }
+                // The board counts standard tonnes, unloaded in step with the mass.
+                let counted = ship.haul[r] * moved / ship.cargo[r];
                 ship.cargo[r] -= moved;
-                ship.delivered[r] += moved;
-                self.mission.delivered[r] += moved;
+                ship.haul[r] -= counted;
+                if ship.cargo[r] <= 1e-9 {
+                    (ship.cargo[r], ship.haul[r]) = (0.0, 0.0);
+                }
+                ship.delivered[r] += counted;
+                self.mission.delivered[r] += counted;
                 budget -= moved;
             }
         }
@@ -902,10 +1425,11 @@ impl World {
                     for ship in self.ships.values_mut() {
                         ship.docked = true;
                         for r in Resource::ALL {
-                            ship.delivered[r] += ship.cargo[r];
-                            m.delivered[r] += ship.cargo[r];
+                            ship.delivered[r] += ship.haul[r];
+                            m.delivered[r] += ship.haul[r];
                         }
                         ship.cargo = Tonnes::default();
+                        ship.haul = Tonnes::default();
                     }
                     m.phase = MissionPhase::Departing;
                     m.timer = Some(DEPART_TIME);
@@ -949,9 +1473,35 @@ impl World {
             ship.thrust = DVec3::ZERO;
             ship.boost = false;
             ship.throttle = 0.0;
-            ship.mine_target = None;
         }
     }
+}
+
+/// Reads the face of `rock` nearest `ship`'s cutting head, if the beam can
+/// reach it: three blocks to choose from, none heavier than the rock has left.
+fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSite> {
+    let resource = rock.resource?;
+    let head = ship.head();
+    let outward = (head - rock.position).try_normalize()?;
+    let nose = ship.orientation * DVec3::NEG_Z;
+    let spot = rock.position + outward * rock.radius;
+    if spot.distance(head) > cutter::BEAM_RANGE || nose.angle_between(spot - head) > LASER_ARC {
+        return None;
+    }
+    let material = Material::from(resource);
+    // Each block taken bares a fresh face.
+    let seed = Rng::new(FACE_SALT ^ (u64::from(rock_id.0) << 20) ^ u64::from(rock.blocks_taken)).next_u64();
+    let face = Face::typical(material, seed);
+    let mut scan = ship.laser.scan(&face);
+    let left = rock.remaining;
+    scan.blocks.retain(|_| left >= MIN_SCAN_TONNES);
+    for plan in &mut scan.blocks {
+        if plan.tonnes > left {
+            let segments = plan.segments.clone();
+            *plan = ship.laser.plan(material, left.floor().max(MIN_SCAN_TONNES), face.grade, segments);
+        }
+    }
+    Some(ScanSite { rock: rock_id, face, scan, anchor: rock.orientation().inverse() * (outward * rock.radius) })
 }
 
 /// Rotation whose -Z points along `forward`, keeping roll close to `current`
@@ -966,40 +1516,65 @@ fn look_rotation(forward: DVec3, current: DQuat) -> Option<DQuat> {
     Some(DQuat::from_mat3(&DMat3::from_cols(right, up, -f)))
 }
 
-/// Pushes `ship` out of a sphere and removes most of its speed into it.
-fn push_out(ship: &mut Ship, centre: DVec3, min_distance: f64) {
-    let offset = ship.position - centre;
-    let distance = offset.length();
-    if distance >= min_distance {
+impl Ship {
+    /// The middle of the hull box, in the world.
+    fn hull_centre(&self) -> DVec3 {
+        self.position + self.orientation * HULL_BOX_CENTRE
+    }
+
+    /// How far the hull box clears a sphere (negative when they overlap), and
+    /// the world direction that moves the tug straight away from it.
+    fn hull_clearance(&self, centre: DVec3, radius: f64) -> (f64, DVec3) {
+        // The sphere's centre in the box's frame.
+        let c = self.orientation.inverse() * (centre - self.position) - HULL_BOX_CENTRE;
+        let gap = c - c.clamp(-HULL_BOX_HALF, HULL_BOX_HALF);
+        let distance = gap.length();
+        if distance > 1e-9 {
+            return (distance - radius, self.orientation * (-gap / distance));
+        }
+        // The centre is inside the box: out through the nearest face.
+        let room = HULL_BOX_HALF - c.abs();
+        let axis = if room.x <= room.y && room.x <= room.z {
+            DVec3::X
+        } else if room.y <= room.z {
+            DVec3::Y
+        } else {
+            DVec3::Z
+        };
+        let side = if c.dot(axis) >= 0.0 { 1.0 } else { -1.0 };
+        (-(room.dot(axis) + radius), self.orientation * (-axis * side))
+    }
+}
+
+/// Pushes `ship`'s hull out of a sphere and removes most of its speed into it.
+fn push_out(ship: &mut Ship, centre: DVec3, radius: f64) {
+    if ship.position.distance(centre) >= radius + HULL_REACH {
         return;
     }
-    let normal = offset.try_normalize().unwrap_or(DVec3::Y);
-    ship.position = centre + normal * min_distance;
+    let (clearance, normal) = ship.hull_clearance(centre, radius);
+    if clearance >= 0.0 {
+        return;
+    }
+    ship.position -= normal * clearance;
     let into = ship.velocity.dot(normal);
     if into < 0.0 {
         ship.velocity -= normal * into * (1.0 + BOUNCE);
     }
 }
 
-/// Pushes `ship` straight out from a landmark's centre until it clears the
-/// surface by its own radius, and removes most of its speed into it.
+/// Pushes `ship` out of a landmark, taken as a sphere as tall as its surface
+/// towards the hull, and removes most of its speed into it.
 fn push_out_of_landmark(ship: &mut Ship, landmark: &field::Landmark) {
-    let offset = ship.position - landmark.position;
-    if offset.length() >= landmark.reach + SHIP_RADIUS {
+    if ship.position.distance(landmark.position) >= landmark.reach + HULL_REACH {
         return;
     }
-    let local = landmark.orientation.inverse() * offset;
-    let dir = local.try_normalize().unwrap_or(DVec3::Y);
-    let clear = landmark.radius * landmark.surface(dir) + SHIP_RADIUS;
-    if local.length() >= clear {
-        return;
-    }
-    let normal = landmark.orientation * dir;
-    ship.position = landmark.position + normal * clear;
-    let into = ship.velocity.dot(normal);
-    if into < 0.0 {
-        ship.velocity -= normal * into * (1.0 + BOUNCE);
-    }
+    push_out(ship, landmark.position, landmark_radius_towards(landmark, ship.hull_centre()));
+}
+
+/// The landmark's surface height in the direction of `point`.
+fn landmark_radius_towards(landmark: &field::Landmark, point: DVec3) -> f64 {
+    let local = landmark.orientation.inverse() * (point - landmark.position);
+    landmark.radius * landmark.surface(local.try_normalize().unwrap_or(DVec3::Y))
 }
 
 fn landmark_state(landmark: &field::Landmark) -> LandmarkState {
@@ -1072,14 +1647,14 @@ mod tests {
 
     /// Controls with the flight computer on.
     /// Input from a pilot looking where they thrust.
-    fn input(thrust: Vec3, boost: bool, mine: Option<EntityId>) -> Controls {
+    fn input(thrust: Vec3, boost: bool) -> Controls {
         let aim = Vec3(DVec3::from(thrust).normalize_or_zero().to_array());
-        Controls { thrust, aim, boost, mine }
+        Controls { thrust, aim, boost }
     }
 
     /// Thrust `thrust` while looking along `aim`.
     fn aimed(thrust: DVec3, aim: DVec3) -> Controls {
-        Controls { thrust: Vec3(thrust.to_array()), aim: Vec3(aim.to_array()), boost: false, mine: None }
+        Controls { thrust: Vec3(thrust.to_array()), aim: Vec3(aim.to_array()), boost: false }
     }
 
     fn steps(world: &mut World, seconds: f64) {
@@ -1088,35 +1663,64 @@ mod tests {
         }
     }
 
-    /// The asteroid of `resource` nearest the mothership.
+    /// The rock of `resource` nearest the mothership.
     fn nearest_rock(world: &World, resource: Resource) -> EntityId {
-        *world
-            .asteroids
-            .iter()
-            .filter(|(_, a)| a.resource == resource)
+        world
+            .rocks
+            .parents()
+            .filter(|(_, r)| r.resource == Some(resource))
             .min_by(|(_, a), (_, b)| a.position.length().total_cmp(&b.position.length()))
             .unwrap()
             .0
     }
 
-    /// The asteroid of `resource` holding the most.
-    fn biggest_rock(world: &World, resource: Resource) -> EntityId {
-        *world
-            .asteroids
-            .iter()
-            .filter(|(_, a)| a.resource == resource)
-            .max_by(|(_, a), (_, b)| a.remaining.total_cmp(&b.remaining))
-            .unwrap()
-            .0
+    /// Holds `rock` still, so its face stays put through a test.
+    fn hold_still(world: &mut World, rock: EntityId) {
+        world.rocks.parent_mut(rock).unwrap().spin_rate = 1e-9;
     }
 
-    /// Parks `player`'s tug just off `rock`'s surface.
-    fn park_at(world: &mut World, player: PlayerId, rock: EntityId) {
-        let a = &world.asteroids[&rock];
-        let spot = a.position - DVec3::X * (a.radius() + 20.0);
+    /// Puts `player`'s tug at rest with its cutting head `standoff` m off
+    /// `rock`'s surface on the mothership's side, nose on the rock.
+    fn face_rock(world: &mut World, player: PlayerId, rock: EntityId, standoff: f64) {
+        let r = world.rocks.parent(rock).unwrap();
+        let head = r.position - DVec3::X * (r.radius + standoff);
         let ship = ship_mut(world, player);
-        ship.position = spot;
+        ship.orientation = look_rotation(DVec3::X, DQuat::IDENTITY).unwrap();
+        ship.position = head - ship.orientation * CUTTING_HEAD;
         ship.velocity = DVec3::ZERO;
+    }
+
+    /// Fills `player`'s hold with `load` of typical grade: mass and haul alike.
+    fn load(world: &mut World, player: PlayerId, load: Tonnes) {
+        let ship = ship_mut(world, player);
+        ship.cargo = load;
+        ship.haul = load;
+    }
+
+    /// Steps until `done`, for at most `seconds`. Returns whether it happened.
+    fn step_until(world: &mut World, seconds: f64, done: impl Fn(&World) -> bool) -> bool {
+        for _ in 0..(seconds / DT).round() as usize {
+            world.step(DT);
+            if done(world) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// `player` scans `rock` and cuts its first block with whatever has the beam.
+    fn start_cut(world: &mut World, player: PlayerId, rock: EntityId) {
+        world.cutter_job(player, CutterJob::Scan { rock });
+        assert!(ship(world, player).scan.is_some(), "the scan should reach the rock");
+        world.cutter_job(player, CutterJob::Kerf { rock, block: 0 });
+        assert!(matches!(ship(world, player).laser.job(), Job::Kerf(_)));
+    }
+
+    /// Cuts a block off `rock` with `player`'s auto-cutter and returns it.
+    fn cut_block(world: &mut World, player: PlayerId, rock: EntityId) -> EntityId {
+        start_cut(world, player, rock);
+        assert!(step_until(world, 180.0, |w| w.rocks.blocks().count() > 0), "no block came free");
+        world.rocks.blocks().next().unwrap().0
     }
 
     fn park_at_dock(world: &mut World, player: PlayerId) {
@@ -1132,7 +1736,7 @@ mod tests {
         world.add_player(P1);
         let start = ship(&world, P1).position;
 
-        world.set_input(P1, input(Vec3([0.0, 0.0, 1.0]), false, None));
+        world.set_input(P1, input(Vec3([0.0, 0.0, 1.0]), false));
         steps(&mut world, 1.0);
 
         let s = ship(&world, P1);
@@ -1164,59 +1768,54 @@ mod tests {
         let tug = ship_mut(&mut world, P1);
         tug.position = landmark.position + pole * landmark.radius * landmark.surface(DVec3::Y) * 0.95;
         tug.velocity = -pole * 20.0;
-        world.set_input(P1, input(Vec3([0.0; 3]), false, None));
+        world.set_input(P1, input(Vec3([0.0; 3]), false));
         world.step(DT);
 
         let s = ship(&world, P1);
-        let local = landmark.orientation.inverse() * (s.position - landmark.position);
-        let surface = landmark.radius * landmark.surface(local.normalize());
-        assert!(local.length() >= surface + SHIP_RADIUS - 1e-6, "the tug is {} m inside", surface - local.length());
+        let surface = landmark_radius_towards(&landmark, s.hull_centre());
+        let (clearance, _) = s.hull_clearance(landmark.position, surface);
+        assert!(clearance >= -1e-6, "the hull is {} m inside", -clearance);
         assert!(s.velocity.dot(pole) >= 0.0, "it should be heading back out");
     }
 
     #[test]
     fn cutting_never_turns_the_tug() {
         let mut world = world();
-        world.add_player(P1); // alone, so P1 works both seats
-        let rock = nearest_rock(&world, Resource::Iron);
-        let centre = world.asteroids[&rock].position;
-        let reach = world.asteroids[&rock].radius() + MINING_RANGE * 0.5;
-        // Hold station with the rock square off the tug's side.
-        let tug = ship_mut(&mut world, P1);
-        let ahead = tug.orientation * DVec3::NEG_Z;
-        tug.position = centre + ahead.any_orthonormal_vector() * reach;
-        tug.velocity = DVec3::ZERO;
-
-        world.set_input(P1, input(Vec3([0.0; 3]), false, Some(rock)));
+        world.add_player(P1); // alone, so the auto-cutter has the beam
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        let ahead = ship(&world, P1).orientation * DVec3::NEG_Z;
+        start_cut(&mut world, P1, rock);
         steps(&mut world, 2.0);
         let s = ship(&world, P1);
-        assert_eq!(s.mining, Some(rock), "the laser should be cutting");
+        assert!(s.beam_on, "the beam should be on its spot ({:?})", s.blocked);
         assert!((s.orientation * DVec3::NEG_Z).dot(ahead) > 0.999_999, "cutting turned the tug");
     }
 
     #[test]
-    fn the_laser_turret_cant_reach_behind_the_tug() {
+    fn the_beam_cant_reach_behind_the_tug() {
         let mut world = world();
         world.add_player(P1);
         let rock = nearest_rock(&world, Resource::Iron);
-        let centre = world.asteroids[&rock].position;
-        let reach = world.asteroids[&rock].radius() + MINING_RANGE * 0.5;
-        // In range, but with the rock dead astern.
+        hold_still(&mut world, rock);
+        let r = world.rocks.parent(rock).unwrap();
+        let (centre, radius) = (r.position, r.radius);
+        // The rock dead astern, its surface 40 m behind the drives.
         let tug = ship_mut(&mut world, P1);
-        let ahead = tug.orientation * DVec3::NEG_Z;
-        tug.position = centre + ahead * reach;
+        tug.orientation = look_rotation(DVec3::NEG_X, DQuat::IDENTITY).unwrap();
+        tug.position = centre - DVec3::X * (radius + 52.0);
         tug.velocity = DVec3::ZERO;
-
-        world.set_input(P1, input(Vec3([0.0; 3]), false, Some(rock)));
-        steps(&mut world, 1.0);
-        assert_eq!(ship(&world, P1).mining, None, "the beam would cross the hull");
+        world.cutter_job(P1, CutterJob::Scan { rock });
+        assert!(ship(&world, P1).scan.is_none(), "the beam would cross the hull");
 
         // The pilot looks at the rock and nudges forward: the nose comes round.
-        world.set_input(P1, aimed(-ahead * 0.2, -ahead));
+        world.set_input(P1, aimed(DVec3::X * 0.1, DVec3::X));
+        steps(&mut world, 1.5);
+        world.set_input(P1, input(Vec3([0.0; 3]), false));
         steps(&mut world, 1.0);
-        world.set_input(P1, input(Vec3([0.0; 3]), false, Some(rock)));
-        steps(&mut world, 0.5);
-        assert_eq!(ship(&world, P1).mining, Some(rock), "facing the rock, the turret reaches it");
+        world.cutter_job(P1, CutterJob::Scan { rock });
+        assert!(ship(&world, P1).scan.is_some(), "facing the rock, the beam reaches it");
     }
 
     #[test]
@@ -1259,7 +1858,7 @@ mod tests {
             let mut world = world();
             world.add_player(P1);
             ship_mut(&mut world, P1).cargo.iron = cargo;
-            world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), boost, None));
+            world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), boost));
             steps(&mut world, 1.0);
             ship(&world, P1).velocity.length()
         };
@@ -1272,10 +1871,10 @@ mod tests {
         let mut world = world();
         world.add_player(P1);
 
-        world.set_input(P1, input(Vec3([10.0, 0.0, 0.0]), false, None));
+        world.set_input(P1, input(Vec3([10.0, 0.0, 0.0]), false));
         assert!((ship(&world, P1).thrust.length() - 1.0).abs() < 1e-9);
 
-        world.set_input(P1, input(Vec3([f64::NAN, 0.0, 0.0]), false, None));
+        world.set_input(P1, input(Vec3([f64::NAN, 0.0, 0.0]), false));
         assert!(ship(&world, P1).thrust.is_finite(), "NaN input must be ignored");
     }
 
@@ -1310,25 +1909,33 @@ mod tests {
     }
 
     #[test]
-    fn the_pilot_flies_and_the_cutter_mines() {
+    fn the_pilot_flies_and_the_cutter_cuts() {
         let mut world = world();
         world.add_player(P1);
         world.add_player(P2);
-        let rock = biggest_rock(&world, Resource::Ice);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
 
-        world.set_input(P2, input(Vec3([1.0, 0.0, 0.0]), true, Some(rock)));
-        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), false, None));
+        world.set_input(P2, input(Vec3([1.0, 0.0, 0.0]), true));
+        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), false));
         let s = ship(&world, P1);
         assert_eq!(s.thrust, DVec3::Y, "only the pilot's thrust counts");
         assert!(!s.boost);
-        assert_eq!(s.mine_target, Some(rock), "the pilot's input doesn't clear the cutter's target");
+        assert!(!s.laser.auto, "a crewed cutter seat cuts by hand");
 
-        // Alone in the tug, the remaining player works both seats.
+        world.cutter_job(P1, CutterJob::Scan { rock });
+        assert!(ship(&world, P1).scan.is_none(), "only the cutter seat scans");
+        world.cutter_job(P2, CutterJob::Scan { rock });
+        assert!(ship(&world, P1).scan.is_some());
+
+        // Alone in the tug, the remaining player works both seats, and the
+        // auto-cutter takes the beam.
         world.remove_player(P1);
         assert_eq!(ship(&world, P2).thrust, DVec3::ZERO, "the departing pilot's thrust is dropped");
-        world.set_input(P2, input(Vec3([1.0, 0.0, 0.0]), true, None));
-        let s = ship(&world, P2);
-        assert_eq!((s.thrust, s.boost, s.mine_target), (DVec3::X, true, None));
+        assert!(ship(&world, P2).laser.auto);
+        world.cutter_job(P2, CutterJob::Auto { on: false });
+        assert!(!ship(&world, P2).laser.auto, "and the cutter can take it back");
     }
 
     #[test]
@@ -1372,7 +1979,7 @@ mod tests {
         assert!(world.ships[&tug].assist, "the cutter can't switch it off");
         world.set_assist(P1, false);
         assert!(!world.ships[&tug].assist);
-        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), false, None));
+        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), false));
         assert!(!world.ships[&tug].assist, "flying doesn't switch it back on");
 
         assert!(world.take_seat(P2, tug, Seat::Pilot));
@@ -1385,7 +1992,7 @@ mod tests {
         world.add_player(P1);
         let tug = tug_of(&world, P1);
         park_at_dock(&mut world, P1);
-        ship_mut(&mut world, P1).cargo = Tonnes { ice: 12.0, iron: 0.0, platinum: 0.0 };
+        load(&mut world, P1, Tonnes { ice: 12.0, iron: 0.0, platinum: 0.0 });
 
         world.remove_player(P1);
         assert!(world.ships[&tug].docked);
@@ -1435,10 +2042,11 @@ mod tests {
         two_solo_tugs(&mut world);
         let abandoned = tug_of(&world, P2);
         ship_mut(&mut world, P2).position = DVec3::new(2000.0, 0.0, 0.0);
-        ship_mut(&mut world, P2).cargo = Tonnes { ice: 0.0, iron: 7.0, platinum: 0.0 };
+        load(&mut world, P2, Tonnes { ice: 0.0, iron: 7.0, platinum: 0.0 });
         world.remove_player(P2);
 
-        ship_mut(&mut world, P1).cargo = world.mission.required;
+        let required = world.mission.required;
+        load(&mut world, P1, required);
         park_at_dock(&mut world, P1);
         steps(&mut world, 1.0);
         assert_eq!(world.mission.phase, MissionPhase::Departing, "the empty tug doesn't hold up the burn");
@@ -1449,21 +2057,43 @@ mod tests {
     }
 
     #[test]
-    fn two_tugs_finishing_one_rock_share_what_was_left() {
+    fn a_scan_offers_only_what_the_rock_has_left() {
         let mut world = world();
-        two_solo_tugs(&mut world);
-        let rock = nearest_rock(&world, Resource::Iron);
-        world.asteroids.get_mut(&rock).unwrap().remaining = 0.05;
-        for p in [P1, P2] {
-            park_at(&mut world, p, rock);
-            world.set_input(p, input(Vec3([0.0; 3]), false, Some(rock)));
-        }
+        world.add_player(P1);
+        let rock = nearest_rock(&world, Resource::Platinum);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 40.0);
+        world.rocks.parent_mut(rock).unwrap().remaining = 12.0;
+        world.cutter_job(P1, CutterJob::Scan { rock });
+        let scan = &ship(&world, P1).scan.as_ref().unwrap().scan;
+        assert!(!scan.blocks.is_empty());
+        assert!(scan.blocks.iter().all(|b| (MIN_SCAN_TONNES..=12.0).contains(&b.tonnes)), "{:?}", scan.blocks);
+
+        world.rocks.parent_mut(rock).unwrap().remaining = 0.5;
+        world.cutter_job(P1, CutterJob::Scan { rock });
+        assert!(ship(&world, P1).scan.as_ref().unwrap().scan.blocks.is_empty(), "nothing left to offer");
+        world.cutter_job(P1, CutterJob::Kerf { rock, block: 0 });
+        assert_eq!(*ship(&world, P1).laser.job(), Job::Idle);
+    }
+
+    #[test]
+    fn rocks_are_kept_off_the_whole_hull_not_just_its_middle() {
+        let mut world = world();
+        world.add_player(P1);
+        let rock = nearest_rock(&world, Resource::Ice);
+        let (centre, radius) = (world.rocks.parent(rock).unwrap().position, world.rocks.parent(rock).unwrap().radius);
+        // The crew module reaches 7.1 m to port: drift sideways into the rock.
+        let s = ship_mut(&mut world, P1);
+        let port = s.orientation * DVec3::NEG_X;
+        s.position = centre - port * (radius + 6.5);
+        s.velocity = port * 2.0;
+        world.set_input(P1, input(Vec3([0.0; 3]), false));
         world.step(DT);
-        let cut: f64 = world.ships.values().map(|s| s.cargo.iron).sum();
-        assert!((cut - 0.05).abs() < 1e-9, "mass is conserved: {cut}");
-        assert_eq!(world.ships.values().filter(|s| s.mining == Some(rock)).count(), 1, "only one cut it");
-        assert!(!world.asteroids.contains_key(&rock));
-        assert_eq!(world.changed.iter().filter(|a| a.id == rock).count(), 1, "reported gone once");
+
+        let s = ship(&world, P1);
+        let gap = (centre - s.position).dot(port) - radius;
+        assert!(gap >= 7.09 - 1e-6, "the rock is {:.2} m into the crew module", 7.09 - gap);
+        assert!(s.velocity.dot(port) <= 0.0, "it should be heading away");
     }
 
     #[test]
@@ -1471,78 +2101,211 @@ mod tests {
         let mut world = world();
         world.add_player(P1);
         let rock = nearest_rock(&world, Resource::Ice);
-        let (centre, radius) = (world.asteroids[&rock].position, world.asteroids[&rock].radius());
+        let (centre, radius) = (world.rocks.parent(rock).unwrap().position, world.rocks.parent(rock).unwrap().radius);
 
         let s = ship_mut(&mut world, P1);
         s.position = centre - DVec3::X * (radius + 10.0);
-        world.set_input(P1, input(Vec3([1.0, 0.0, 0.0]), true, None));
+        world.set_input(P1, input(Vec3([1.0, 0.0, 0.0]), true));
         steps(&mut world, 2.0);
         let s = ship(&world, P1);
-        assert!(s.position.distance(centre) >= radius + SHIP_RADIUS - 1e-6, "ship went inside a rock");
+        assert!(s.hull_clearance(centre, radius).0 >= -1e-6, "ship went inside a rock");
 
         let s = ship_mut(&mut world, P1);
         s.position = DVec3::new(-100.0, 0.0, 0.0);
-        world.set_input(P1, input(Vec3([1.0, 0.0, 0.0]), true, None));
+        world.set_input(P1, input(Vec3([1.0, 0.0, 0.0]), true));
         steps(&mut world, 3.0);
-        assert!(ship(&world, P1).position.x <= -(HULL_RADIUS + SHIP_RADIUS) + 1e-6, "ship went through the hull");
+        let s = ship(&world, P1);
+        let spine = world.mothership.spine_point(s.hull_centre());
+        assert!(s.hull_clearance(spine, HULL_RADIUS).0 >= -1e-6, "ship went through the hull");
+        assert!(s.position.x < 0.0, "ship went through the hull");
     }
 
     #[test]
-    fn mining_fills_the_hold_only_in_range_and_up_to_capacity() {
+    fn a_cut_frees_a_block_and_scars_the_rock_without_shrinking_it() {
         let mut world = world();
         world.add_player(P1);
-        let rock = biggest_rock(&world, Resource::Ice);
-        let before = world.asteroids[&rock].remaining;
-        assert!(before > CARGO_CAPACITY);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        let r = world.rocks.parent(rock).unwrap();
+        let (before, radius) = (r.remaining, r.radius);
 
-        // Out of range: nothing happens.
-        world.set_input(P1, input(Vec3([0.0; 3]), false, Some(rock)));
-        world.step(DT);
-        assert_eq!(ship(&world, P1).mining, None);
-        assert_eq!(ship(&world, P1).cargo.total(), 0.0);
+        // Out of reach, a scan sees nothing.
+        let far = ship(&world, P1).position - DVec3::X * 200.0;
+        ship_mut(&mut world, P1).position = far;
+        world.cutter_job(P1, CutterJob::Scan { rock });
+        assert!(ship(&world, P1).scan.is_none());
 
-        park_at(&mut world, P1, rock);
-        world.step(DT);
-        let snapshot_changes = world.changed.len();
-        assert_eq!(ship(&world, P1).mining, Some(rock));
-        assert_eq!(snapshot_changes, 1, "the mined rock is reported");
-        assert!(ship(&world, P1).cargo.ice > 0.0);
-        assert!(world.asteroids[&rock].remaining < before);
-
-        steps(&mut world, 30.0);
-        let cargo = ship(&world, P1).cargo;
-        assert!((cargo.total() - CARGO_CAPACITY).abs() < 1e-6, "hold should be exactly full, has {cargo:?}");
-        assert_eq!(ship(&world, P1).mining, None, "a full hold stops the laser");
-        let mined = before - world.asteroids.get(&rock).map_or(0.0, |a| a.remaining);
-        assert!((mined - cargo.ice).abs() < 1e-6, "mass is conserved");
+        face_rock(&mut world, P1, rock, 50.0);
+        let block = cut_block(&mut world, P1, rock);
+        assert!(world.changed.contains(&rock), "the cut rock is reported");
+        assert!(world.events.iter().any(|e| matches!(e, MiningEvent::BlockFreed { .. })));
+        let r = world.rocks.parent(rock).unwrap();
+        let b = world.rocks.block(block).unwrap();
+        assert!((before - r.remaining - b.mass).abs() < 1e-6, "mass is conserved");
+        assert_eq!(r.radius, radius, "rocks don't shrink");
+        assert_eq!(r.cuts.len(), 1, "it's scarred where the block came off");
+        assert!(ship(&world, P1).scan.is_none(), "the face is used up");
+        assert!(matches!(ship(&world, P1).laser.job(), Job::Despin(_)), "the cutter moves on to despinning it");
     }
 
     #[test]
-    fn a_mined_out_rock_disappears() {
+    fn a_worked_out_rock_stays() {
         let mut world = world();
         world.add_player(P1);
-        let rock = nearest_rock(&world, Resource::Platinum);
-        world.asteroids.get_mut(&rock).unwrap().remaining = 1.0;
-        park_at(&mut world, P1, rock);
-        world.set_input(P1, input(Vec3([0.0; 3]), false, Some(rock)));
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        world.rocks.parent_mut(rock).unwrap().remaining = 3.0;
+        cut_block(&mut world, P1, rock);
+        let r = world.rocks.parent(rock).expect("rocks never go");
+        assert!(r.remaining < 1.0, "{} t left", r.remaining);
+        let ServerMsg::Field { asteroids, .. } = world.field() else { unreachable!() };
+        assert!(asteroids.iter().any(|a| a.id == rock), "still in the field");
+    }
+
+    #[test]
+    fn field_rocks_keep_their_place_and_tonnage_and_spin() {
+        let world = World::new(WorldConfig { seed: 3, quota_scale: 1.0 });
+        let generated = field::generate(3);
+        let parents: Vec<_> = world.rocks.parents().map(|(_, r)| r).collect();
+        assert_eq!(parents.len(), generated.len());
+        for (rock, parent) in generated.iter().zip(parents) {
+            assert_eq!((parent.position, parent.radius, parent.remaining), (rock.position, rock.radius, rock.tonnes));
+            assert!(parent.spin_rate > 0.0 && parent.mass > 100.0 * rock.tonnes);
+        }
+    }
+
+    #[test]
+    fn a_kerf_on_a_turning_rock_pauses_while_its_face_is_away() {
+        let mut world = world();
+        world.add_player(P1);
+        let rock = nearest_rock(&world, Resource::Ice);
+        face_rock(&mut world, P1, rock, 50.0);
+        let r = world.rocks.parent_mut(rock).unwrap();
+        (r.spin_axis, r.spin_rate) = (DVec3::Y, 0.4);
+        start_cut(&mut world, P1, rock);
+        world.step(DT);
+        assert!(ship(&world, P1).beam_on, "the face starts towards the tug");
+
+        let away = |w: &World| ship(w, P1).blocked == Some(Blocked::FaceTurnedAway);
+        assert!(step_until(&mut world, 10.0, away), "the face turns away");
+        let progress = ship(&world, P1).laser.readout().progress;
         steps(&mut world, 1.0);
+        assert!(away(&world) && !ship(&world, P1).beam_on);
+        assert_eq!(ship(&world, P1).laser.readout().progress, progress, "no cutting while it's away");
+        assert!(step_until(&mut world, 20.0, |w| ship(w, P1).beam_on), "it comes round again");
+        steps(&mut world, 1.0);
+        assert!(ship(&world, P1).laser.readout().progress > progress, "and the cut carries on");
+    }
 
-        assert!(!world.asteroids.contains_key(&rock));
-        assert!((ship(&world, P1).cargo.platinum - 1.0).abs() < 1e-9);
+    #[test]
+    fn a_caught_block_fills_the_hold_by_mass_and_the_haul_by_grade() {
+        let mut world = world();
+        two_solo_tugs(&mut world);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        let block = cut_block(&mut world, P1, rock);
+
+        // Calm it, carry it clear of the rock, and bring P2's deck to it.
+        let b = world.rocks.block_mut(block).unwrap();
+        b.angular_momentum = DVec3::ZERO;
+        b.position -= DVec3::X * 15.0;
+        let (at, velocity, mass, grade) = (b.position, b.velocity, b.mass, b.grade);
+        let tug = ship_mut(&mut world, P2);
+        tug.orientation = DQuat::IDENTITY;
+        tug.position = at - CATCH_POINT;
+        tug.velocity = velocity;
+        tug.cargo = Tonnes { ice: CARGO_CAPACITY - 0.5, ..Tonnes::default() };
+        world.step(DT);
+        assert!(world.rocks.block(block).is_some(), "no room: no catch");
+        assert_eq!(world.catch_state(tug_of(&world, P2), ship(&world, P2)).unwrap().check, CatchCheck::NoRoom);
+
+        let tug = ship_mut(&mut world, P2);
+        tug.cargo = Tonnes::default();
+        tug.velocity = velocity;
+        world.step(DT);
+        assert!(world.rocks.block(block).is_none(), "caught and stowed");
+        let s = ship(&world, P2);
+        assert!((s.cargo.ice - mass).abs() < 1e-9);
+        assert!((s.haul.ice - Material::Ice.standard_tonnes(mass, grade)).abs() < 1e-9);
+        assert!(world.events.iter().any(|e| matches!(e, MiningEvent::Caught { .. })));
+        world.step(DT);
+        assert_eq!(*ship(&world, P1).laser.job(), Job::Idle, "P1's despin ends with its block gone");
+    }
+
+    #[test]
+    fn fine_pointing_holds_the_tug_while_the_beam_fires_and_boost_lets_go() {
+        let mut world = world();
+        world.add_player(P1);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        start_cut(&mut world, P1, rock);
+        steps(&mut world, 0.5);
+        assert!(ship(&world, P1).beam_on);
+
+        world.set_input(P1, aimed(DVec3::Y, DVec3::X));
+        steps(&mut world, 1.0);
+        let speed = ship(&world, P1).velocity.length();
+        assert!(speed <= rocks::FINE_POINTING_ACCEL * 1.0 + 1e-6, "{speed} m/s in a second");
+
+        world.set_input(P1, Controls { boost: true, ..aimed(DVec3::Y, DVec3::X) });
+        steps(&mut world, 0.5);
+        let s = ship(&world, P1);
+        assert_eq!(s.blocked, Some(Blocked::Unsteady));
+        assert!(s.velocity.length() > 5.0, "boost lifts the cap and pauses the beam");
+    }
+
+    #[test]
+    fn a_seat_handover_starts_the_beam_from_rest() {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        start_cut(&mut world, P2, rock);
+        let firing = cutter::Controls { firing: true, ..*ship(&world, P2).laser.controls() };
+        world.set_cutter(P2, firing);
+        assert!(ship(&world, P2).laser.controls().firing);
+        assert!(world.take_seat(P1, tug_of(&world, P1), Seat::Cutter));
+        assert!(!ship(&world, P1).laser.controls().firing, "the new hands start from rest");
+        assert!(matches!(ship(&world, P1).laser.job(), Job::Kerf(_)), "the cut carries on");
+    }
+
+    #[test]
+    fn uncrewed_tugs_dont_cut() {
+        let mut world = world();
+        world.add_player(P1);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 50.0);
+        let tug = tug_of(&world, P1);
+        start_cut(&mut world, P1, rock);
+        world.remove_player(P1);
+        world.step(DT);
+        assert_eq!(*world.ships[&tug].laser.job(), Job::Idle);
+        assert!(!world.ships[&tug].beam_on);
     }
 
     #[test]
     fn cargo_unloads_at_the_dock_and_counts_toward_the_quota() {
         let mut world = world();
         world.add_player(P1);
-        ship_mut(&mut world, P1).cargo = Tonnes { ice: 20.0, iron: 10.0, platinum: 5.0 };
+        // A rich ice block counts for more than its mass.
+        let s = ship_mut(&mut world, P1);
+        s.cargo = Tonnes { ice: 20.0, iron: 10.0, platinum: 5.0 };
+        s.haul = Tonnes { ice: 25.0, iron: 10.0, platinum: 5.0 };
 
         park_at_dock(&mut world, P1);
         steps(&mut world, 2.0);
 
         let s = ship(&world, P1);
         assert_eq!(s.cargo.total(), 0.0);
-        assert_eq!(s.delivered, Tonnes { ice: 20.0, iron: 10.0, platinum: 5.0 });
+        assert_eq!(s.haul.total(), 0.0);
+        assert!((s.delivered.ice - 25.0).abs() < 1e-9 && (s.delivered.iron - 10.0).abs() < 1e-9);
         assert_eq!(world.mission.delivered, s.delivered);
         assert_eq!(world.mission.phase, MissionPhase::Mining);
     }
@@ -1553,9 +2316,9 @@ mod tests {
         two_solo_tugs(&mut world);
         let required = world.mission.required;
         world.take_field_reset();
-        let first_rock = *world.asteroids.keys().next().unwrap();
+        let first_rock = world.rocks.parents().next().unwrap().0;
 
-        ship_mut(&mut world, P1).cargo = required;
+        load(&mut world, P1, required);
         park_at_dock(&mut world, P1);
         ship_mut(&mut world, P2).position = DVec3::new(-300.0, 0.0, 0.0);
         steps(&mut world, 1.0);
@@ -1577,7 +2340,7 @@ mod tests {
         steps(&mut world, COMPLETE_TIME + 0.1);
         assert_eq!(world.mission.phase, MissionPhase::Mining);
         assert!(world.take_field_reset(), "a new level sends a new field");
-        assert!(!world.asteroids.contains_key(&first_rock), "the new field has new ids");
+        assert!(world.rocks.parent(first_rock).is_none(), "the new field has new ids");
         assert_eq!(world.mothership.position, DVec3::ZERO);
         assert!(!ship(&world, P1).docked, "crewed tugs launch again");
         assert_eq!(ship(&world, P1).delivered, Tonnes::default());
@@ -1587,11 +2350,12 @@ mod tests {
     fn recall_times_out_and_reels_everyone_in() {
         let mut world = World::new(WorldConfig { seed: 1, quota_scale: 0.01 });
         two_solo_tugs(&mut world);
-        ship_mut(&mut world, P1).cargo = world.mission.required;
+        let required = world.mission.required;
+        load(&mut world, P1, required);
         park_at_dock(&mut world, P1);
         ship_mut(&mut world, P2).position = DVec3::new(2000.0, 0.0, 0.0);
 
-        ship_mut(&mut world, P2).cargo = Tonnes { ice: 10.0, iron: 0.0, platinum: 0.0 };
+        load(&mut world, P2, Tonnes { ice: 10.0, iron: 0.0, platinum: 0.0 });
 
         steps(&mut world, RECALL_TIME + 1.5);
         assert_eq!(world.mission.phase, MissionPhase::Departing);
@@ -1604,20 +2368,21 @@ mod tests {
     fn the_last_tug_aboard_delivers_its_whole_hold() {
         let mut world = World::new(WorldConfig { seed: 1, quota_scale: 0.01 });
         two_solo_tugs(&mut world);
-        ship_mut(&mut world, P1).cargo = world.mission.required;
+        let required = world.mission.required;
+        load(&mut world, P1, required);
         park_at_dock(&mut world, P1);
         ship_mut(&mut world, P2).position = DVec3::new(-300.0, 0.0, 0.0);
         steps(&mut world, 1.0);
         assert_eq!(world.mission.phase, MissionPhase::Recall);
 
-        let load = Tonnes { ice: 20.0, iron: 15.0, platinum: 5.0 };
-        ship_mut(&mut world, P2).cargo = load;
+        let hold = Tonnes { ice: 20.0, iron: 15.0, platinum: 5.0 };
+        load(&mut world, P2, hold);
         park_at_dock(&mut world, P2);
         world.step(DT);
         assert_eq!(world.mission.phase, MissionPhase::Departing, "the burn starts the tick it docks");
 
         assert!(world.ships.values().all(|s| s.cargo == Tonnes::default()), "every hold is emptied");
-        assert!((ship(&world, P2).delivered.total() - load.total()).abs() < 1e-9);
+        assert!((ship(&world, P2).delivered.total() - hold.total()).abs() < 1e-9);
         let by_tug: f64 = world.ships.values().map(|s| s.delivered.total()).sum();
         assert!((world.mission.delivered.total() - by_tug).abs() < 1e-9, "the tally matches the tugs'");
     }
@@ -1644,7 +2409,7 @@ mod tests {
     fn burn_for_a_second(world: &mut World, player: PlayerId, boost: bool) {
         ship_mut(world, player).position = DVec3::new(-1500.0, 0.0, 0.0);
         ship_mut(world, player).velocity = DVec3::ZERO;
-        world.set_input(player, input(Vec3([0.0, 1.0, 0.0]), boost, None));
+        world.set_input(player, input(Vec3([0.0, 1.0, 0.0]), boost));
         steps(world, 1.0);
     }
 
@@ -1685,7 +2450,7 @@ mod tests {
         let sip = 0.001; // t: less than one tick at full boost burns
         ship_mut(&mut world, P1).propellant = sip;
         let mass = ship(&world, P1).mass();
-        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), true, None));
+        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), true));
         world.step(DT);
         let s = ship(&world, P1);
         assert_eq!(s.propellant, 0.0);
@@ -1704,7 +2469,7 @@ mod tests {
         ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
         ship_mut(&mut world, P1).propellant = 0.0;
         ship_mut(&mut world, P1).velocity = DVec3::new(0.0, 45.0, 0.0);
-        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), false, None));
+        world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), false));
         steps(&mut world, 2.0);
         assert!(ship(&world, P1).velocity.y > 44.0, "holding course on cold gas doesn't brake the coast");
     }
@@ -1755,7 +2520,7 @@ mod tests {
         let before = ship(&world, P1).propellant;
         assert!(moving > 20.0);
 
-        world.set_input(P1, input(Vec3([0.0; 3]), false, None));
+        world.set_input(P1, input(Vec3([0.0; 3]), false));
         steps(&mut world, 2.0);
         let s = ship(&world, P1);
         assert!(s.velocity.length() < 1e-6, "the computer should have stopped the tug, still at {}", s.velocity);
@@ -1771,7 +2536,7 @@ mod tests {
             world.add_player(P1);
             ship_mut(&mut world, P1).cargo.iron = cargo;
             ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
-            world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), boost, None));
+            world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), boost));
             steps(&mut world, 6.0);
             let s = ship(&world, P1);
             (s.velocity.length(), s.speed_limit().unwrap())
@@ -1790,7 +2555,7 @@ mod tests {
         world.add_player(P1);
         ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
         world.set_assist(P1, false);
-        let raw = |thrust: [f64; 3]| input(Vec3(thrust), false, None);
+        let raw = |thrust: [f64; 3]| input(Vec3(thrust), false);
 
         world.set_input(P1, raw([0.0, 1.0, 0.0]));
         steps(&mut world, 1.0);

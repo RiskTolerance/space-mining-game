@@ -237,7 +237,24 @@ pub struct ParentRock {
     pub base_orientation: DQuat,
     /// Spin angle about the axis now, rad, `0..TAU`.
     pub spin_angle: f64,
+    /// Where blocks came off, oldest first, in the rock's own (unturned)
+    /// frame: the scars the client draws. Only the last [`MAX_CUT_MARKS`] are kept.
+    pub cuts: Vec<CutMark>,
+    /// Blocks freed from it so far. A fresh scan reads a fresh face.
+    pub blocks_taken: u32,
 }
+
+/// The scar where a block came off a parent rock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CutMark {
+    /// Centre of the cut, on the surface, in the rock's unturned frame, m.
+    pub at: DVec3,
+    /// Roughly how far the scar reaches from its centre, m.
+    pub radius: f64,
+}
+
+/// Scars a rock keeps; older ones are forgotten.
+pub const MAX_CUT_MARKS: usize = 8;
 
 /// How a tug works a spinning rock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,6 +375,8 @@ pub struct Block {
     pub angular_momentum: DVec3,
     /// The tug carrying it, once caught.
     pub towed_by: Option<EntityId>,
+    /// The rock it was cut from.
+    pub parent: EntityId,
 }
 
 /// Why a tug can or can't catch a block right now, for the HUD.
@@ -412,6 +431,7 @@ impl Block {
             orientation: DQuat::from_rotation_arc(DVec3::Z, normal),
             angular_momentum: DVec3::ZERO,
             towed_by: None,
+            parent: freed.parent,
         };
         block.angular_momentum = block.momentum_for(parent.angular_velocity() + axis * tumble);
         block
@@ -534,12 +554,45 @@ pub struct TugView {
     pub velocity: DVec3,
     /// Whole mass, t, including any towed blocks.
     pub mass: f64,
-    /// Collision radius, m.
-    pub radius: f64,
+    pub orientation: DQuat,
+    /// The hull for blocks to bump into, as boxes in the tug's frame. It
+    /// leaves the cargo deck open, so a block can come aboard to be caught.
+    pub hull: &'static [HullBox],
     /// Mouth of the catch cone, world space.
     pub catch_point: DVec3,
     /// Tonnes of room left in the hold, with towed blocks already counted.
     pub hold_space: f64,
+}
+
+/// One axis-aligned box of a tug's hull, in the tug's frame, m.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullBox {
+    pub centre: DVec3,
+    pub half: DVec3,
+}
+
+impl HullBox {
+    /// How far a sphere at `point` (tug frame) of `radius` clears this box
+    /// (negative when they overlap), and the tug-frame direction that moves
+    /// the sphere straight out.
+    fn clearance(&self, point: DVec3, radius: f64) -> (f64, DVec3) {
+        let c = point - self.centre;
+        let gap = c - c.clamp(-self.half, self.half);
+        let distance = gap.length();
+        if distance > 1e-9 {
+            return (distance - radius, gap / distance);
+        }
+        let room = self.half - c.abs();
+        let axis = if room.x <= room.y && room.x <= room.z {
+            DVec3::X
+        } else if room.y <= room.z {
+            DVec3::Y
+        } else {
+            DVec3::Z
+        };
+        let side = if c.dot(axis) >= 0.0 { 1.0 } else { -1.0 };
+        (-(room.dot(axis) + radius), axis * side)
+    }
 }
 
 // Events in, from the cutter. Each draft keeps its own copy of the events the
@@ -709,8 +762,27 @@ impl Rocks {
             parent.remaining = 0.0;
         }
         parent.mass -= mass;
-        self.blocks.insert(id, Block::freed(id, parent, resource, freed, mass));
+        let block = Block::freed(id, parent, resource, freed, mass);
+        let at = parent.orientation().inverse() * (freed.point - parent.position);
+        let at = at.try_normalize().map_or(at, |dir| dir * parent.radius);
+        parent.cuts.push(CutMark { at, radius: block.half_extents.x * 1.5 });
+        if parent.cuts.len() > MAX_CUT_MARKS {
+            parent.cuts.remove(0);
+        }
+        parent.blocks_taken += 1;
+        self.blocks.insert(id, block);
         true
+    }
+
+    /// A parent to change from outside (tests set up rocks with it).
+    pub fn parent_mut(&mut self, id: EntityId) -> Option<&mut ParentRock> {
+        self.parents.get_mut(&id)
+    }
+
+    /// A block to change from outside, for tests.
+    #[cfg(test)]
+    pub fn block_mut(&mut self, id: EntityId) -> Option<&mut Block> {
+        self.blocks.get_mut(&id)
     }
 
     /// Counts a face cracked on `rock`, when the cutter's `FaceCracked`
@@ -781,27 +853,51 @@ impl Rocks {
         true
     }
 
-    /// Pushes free blocks out of a tug and shares momentum along the contact
-    /// normal, as two spheres. Returns the change to the tug's velocity; the
+    /// Pushes free blocks out of a tug's hull boxes and shares momentum along
+    /// the contact normal. Returns the change to the tug's velocity; the
     /// blocks are moved here. Call it after flying each tug.
     pub fn collide_tug(&mut self, tug: &TugView) -> DVec3 {
         let mut tug_dv = DVec3::ZERO;
+        let to_tug = tug.orientation.inverse();
         for block in self.blocks.values_mut().filter(|b| b.towed_by.is_none()) {
-            let offset = tug.position - block.position;
-            let min_distance = tug.radius + block.radius();
-            if offset.length() >= min_distance {
-                continue;
-            }
-            let normal = offset.try_normalize().unwrap_or(DVec3::Y); // block → tug
-            block.position = tug.position - normal * min_distance;
-            let into = (tug.velocity + tug_dv - block.velocity).dot(normal);
-            if into < 0.0 {
-                let impulse = -(1.0 + BLOCK_BOUNCE) * into / (1.0 / tug.mass + 1.0 / block.mass);
-                tug_dv += normal * impulse / tug.mass;
-                block.velocity -= normal * impulse / block.mass;
+            for part in tug.hull {
+                let local = to_tug * (block.position - tug.position);
+                let (clearance, out) = part.clearance(local, block.radius());
+                if clearance >= 0.0 {
+                    continue;
+                }
+                let normal = tug.orientation * -out; // block → tug
+                block.position -= normal * -clearance;
+                let into = (tug.velocity + tug_dv - block.velocity).dot(normal);
+                if into < 0.0 {
+                    let impulse = -(1.0 + BLOCK_BOUNCE) * into / (1.0 / tug.mass + 1.0 / block.mass);
+                    tug_dv += normal * impulse / tug.mass;
+                    block.velocity -= normal * impulse / block.mass;
+                }
             }
         }
         tug_dv
+    }
+
+    /// Pushes free blocks out of something round that doesn't move with them
+    /// (the Meridian's hull, a landmark), and bounces them off it. `sphere`
+    /// gives, for a block's position, the sphere to keep it out of (centre,
+    /// radius, surface velocity), or `None` where there's nothing near.
+    pub fn push_blocks_out(&mut self, sphere: impl Fn(DVec3) -> Option<(DVec3, f64, DVec3)>) {
+        for block in self.blocks.values_mut().filter(|b| b.towed_by.is_none()) {
+            let Some((centre, radius, velocity)) = sphere(block.position) else { continue };
+            let offset = block.position - centre;
+            let min_distance = radius + block.radius();
+            if offset.length() >= min_distance {
+                continue;
+            }
+            let normal = offset.try_normalize().unwrap_or(DVec3::Y);
+            block.position = centre + normal * min_distance;
+            let into = (block.velocity - velocity).dot(normal);
+            if into < 0.0 {
+                block.velocity -= normal * into * (1.0 + BLOCK_BOUNCE);
+            }
+        }
     }
 
     /// Advances one tick: parents turn, free blocks fly and bounce off parents
@@ -938,6 +1034,47 @@ pub fn generate_field(seed: u64) -> Field {
     Field { swarm: SWARM, rocks }
 }
 
+/// A parent rock for one of field.rs's rocks, as it lies: same place, size
+/// and workable tonnage, so the belt looks and balances as before (decided
+/// 2026-11-21: keep today's layout). It gains what the drafts add: a dynamic
+/// mass of density × volume, and a spin about a random axis with a period
+/// drawn as [`generate_field`] draws a monolith's. `rng` should be its own
+/// stream, so these draws never move a rock.
+pub fn parent_from(rock: &super::field::Rock, rng: &mut Rng) -> ParentRock {
+    ParentRock {
+        class: RockClass::Monolith,
+        resource: Some(rock.resource),
+        position: rock.position,
+        radius: rock.radius,
+        mass: density(rock.resource) * sphere_volume(rock.radius),
+        workable: rock.tonnes,
+        remaining: rock.tonnes,
+        faces_cracked: 0,
+        spin_axis: random_unit(rng),
+        spin_rate: TAU / log_uniform(rng, MONOLITH_PERIOD),
+        base_orientation: random_orientation(rng),
+        spin_angle: rng.range(0.0, TAU),
+        cuts: Vec::new(),
+        blocks_taken: 0,
+    }
+}
+
+/// The smallest axis-aligned ellipsoid round `rocks` that holds their whole
+/// bounding box: the swarm for a field.rs layout. It sets how far a free
+/// block can drift before it's lost.
+pub fn swarm_around(rocks: &[super::field::Rock]) -> Swarm {
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for rock in rocks {
+        lo = lo.min(rock.position - DVec3::splat(rock.radius));
+        hi = hi.max(rock.position + DVec3::splat(rock.radius));
+    }
+    if rocks.is_empty() {
+        return SWARM;
+    }
+    // An ellipsoid through a box's corners has semi-axes √3 × its half-sizes.
+    Swarm { centre: (lo + hi) / 2.0, semi_axes: (hi - lo) / 2.0 * 3.0_f64.sqrt() }
+}
+
 /// Gravel for `seed`, spread through `swarm`.
 pub fn generate_gravel(seed: u64, swarm: &Swarm) -> Vec<Gravel> {
     let mut rng = Rng::new(seed ^ GRAVEL_SALT);
@@ -985,6 +1122,8 @@ fn place_landmarks(rng: &mut Rng, rocks: &mut Vec<ParentRock>) {
             spin_rate: TAU / period,
             base_orientation: random_orientation(rng),
             spin_angle: rng.range(0.0, TAU),
+            cuts: Vec::new(),
+            blocks_taken: 0,
         });
     }
 }
@@ -1015,6 +1154,8 @@ fn place_monoliths(rng: &mut Rng, kind: &Kind, rocks: &mut Vec<ParentRock>) {
             spin_rate: TAU / log_uniform(rng, MONOLITH_PERIOD),
             base_orientation: random_orientation(rng),
             spin_angle: rng.range(0.0, TAU),
+            cuts: Vec::new(),
+            blocks_taken: 0,
         });
         placed += 1;
     }
@@ -1094,6 +1235,8 @@ mod tests {
             spin_rate,
             base_orientation: DQuat::IDENTITY,
             spin_angle: 0.0,
+            cuts: Vec::new(),
+            blocks_taken: 0,
         }
     }
 
@@ -1141,6 +1284,7 @@ mod tests {
             orientation: DQuat::IDENTITY,
             angular_momentum: DVec3::ZERO,
             towed_by: None,
+            parent: PARENT,
         }
     }
 
@@ -1151,8 +1295,20 @@ mod tests {
         rocks
     }
 
+    /// A tug that's one 12 m cube.
+    const TEST_HULL: [HullBox; 1] = [HullBox { centre: DVec3::ZERO, half: DVec3::splat(6.0) }];
+
     fn tug_at(position: DVec3, velocity: DVec3) -> TugView {
-        TugView { id: TUG, position, velocity, mass: 50.0, radius: 6.0, catch_point: position, hold_space: 60.0 }
+        TugView {
+            id: TUG,
+            position,
+            velocity,
+            mass: 50.0,
+            orientation: DQuat::IDENTITY,
+            hull: &TEST_HULL,
+            catch_point: position,
+            hold_space: 60.0,
+        }
     }
 
     fn close(a: DVec3, b: DVec3) -> bool {
@@ -1196,7 +1352,7 @@ mod tests {
         assert!(close(before, after), "momentum {before} became {after}");
         let tug_after = tug.velocity.x + tug_dv.x;
         assert!(b.velocity.x < tug_after && tug_after < 0.0, "the tug slows and the block is shoved ahead of it");
-        assert!(b.position.distance(tug.position) >= tug.radius + b.radius() - 1e-9, "no overlap left");
+        assert!(TEST_HULL[0].clearance(b.position - tug.position, b.radius()).0 >= -1e-9, "no overlap left");
     }
 
     #[test]
@@ -1593,7 +1749,7 @@ mod tests {
 /// The seam with the cutter (systems README, seam 3), built only when both
 /// drafts are. Each keeps its own copy of the events they exchange, so these
 /// check that the copies agree end to end, the way world.rs will route them.
-#[cfg(all(test, feature = "draft-cutter"))]
+#[cfg(test)]
 mod seam_with_cutter {
     use super::super::cutter::{BlockView, Conditions, Controls, Cutter, Event, Face, Head, Job, Material, Segment};
     use super::*;
@@ -1652,6 +1808,8 @@ mod seam_with_cutter {
             spin_rate: TAU / 1800.0,
             base_orientation: DQuat::IDENTITY,
             spin_angle: 0.0,
+            cuts: Vec::new(),
+            blocks_taken: 0,
         }
     }
 
@@ -1693,7 +1851,8 @@ mod seam_with_cutter {
             position: b.position + DVec3::X * 8.0,
             velocity: b.velocity,
             mass: 50.0,
-            radius: 6.0,
+            orientation: DQuat::IDENTITY,
+            hull: &[],
             catch_point: b.position + DVec3::X * 2.0,
             hold_space: 60.0,
         };

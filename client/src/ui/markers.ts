@@ -3,13 +3,37 @@ import type { Vector3 } from "three";
 import { tugName } from "../game/crew";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Target } from "../game/targeting";
+import type { EntityId } from "../net/protocol/EntityId";
+import type { Resource } from "../net/protocol/Resource";
 import type { ScreenPoint, View } from "../render/view";
-import type { MarkerView } from "./state.svelte";
+import type { CatchCheck, MarkerView } from "./state.svelte";
 
 export interface MarkerInput {
   target: Target | null;
-  /** Whether the laser is cutting the target right now. */
-  cutting: boolean;
+  /** The rock our tug last scanned. */
+  scanned: EntityId | null;
+  /** The cut under way: which rock, and how far along (0–1). */
+  cut: { rock: EntityId; progress: number } | null;
+  /** The free block nearest the deck, or the one being despun. */
+  block: {
+    position: Vector3;
+    /** Its bounding radius, m. */
+    radius: number;
+    resource: Resource;
+    mass: number;
+    /** Relative to our tug, m/s. */
+    speed: number;
+    /** From the deck's catch point, m, and whether it would be caught. */
+    distance: number | null;
+    check: CatchCheck | null;
+    despinning: boolean;
+  } | null;
+  /** Where the deck catches a block (world), while one is near. */
+  capture: { position: Vector3; ready: boolean } | null;
+  /** Where the beam's spot sits on the cut (world, on the rock's bounding sphere). */
+  spot: { position: Vector3; rock: EntityId | null; live: boolean } | null;
+  /** Where despin pulses should land (world). */
+  despinAim: Vector3 | null;
   /** Delivery zone centre (world) and how far the ship is from its edge. */
   dock: { position: Vector3; distance: number } | null;
   /** Make the dock marker loud: hold full, or the crew is recalled. */
@@ -24,13 +48,20 @@ const EDGE_MARGIN_Y = 48;
 
 /**
  * Projects the markers into screen space for the Markers component: the
- * bracket on the targeted rock, the waypoint to the mothership's cargo bay
- * and tags on the other tug.
+ * bracket on the targeted rock, the cutter's marks (the spot, a free block,
+ * the deck's catch point, the despin aim), the waypoint to the mothership's
+ * cargo bay and tags on the other tug.
  */
 export function buildMarkers(view: View, input: MarkerInput): MarkerView {
   const { innerWidth: w, innerHeight: h } = window;
   return {
     bracket: bracket(view, input),
+    block: block(view, input),
+    capture: input.capture
+      ? { ...clampToEdge(view.project(input.capture.position), w, h), ready: input.capture.ready }
+      : null,
+    spot: spot(view, input),
+    despinAim: onScreen(view, input.despinAim),
     waypoint: input.dock
       ? {
           ...clampToEdge(view.project(input.dock.position), w, h),
@@ -45,26 +76,77 @@ export function buildMarkers(view: View, input: MarkerInput): MarkerView {
   };
 }
 
-function bracket(view: View, { target, cutting }: MarkerInput): MarkerView["bracket"] {
+function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView["bracket"] {
   if (!target) return null;
   const rock = view.rock(target.asteroid.id);
   if (!rock) return null;
   const p = view.project(rock.position);
   if (p.behind) return null;
   const info = RESOURCE_INFO[target.asteroid.resource];
+  const cutting = cut?.rock === target.asteroid.id;
+  const ready = target.inRange && target.inArc;
+  const where = target.inRange
+    ? `${formatDistance(target.distance)} · ${target.inArc ? "in range" : "turn to cut"}`
+    : formatDistance(target.distance);
   return {
     x: p.x,
     y: p.y,
     size: Math.max(view.projectedRadius(rock.position, rock.radius) * 2.3, 34),
     color: info.color,
-    state: cutting ? "cutting" : target.inRange && target.inArc ? "ready" : "far",
+    state: cutting
+      ? "cutting"
+      : ready
+        ? scanned === target.asteroid.id
+          ? "scanned"
+          : "ready"
+        : "far",
     label: `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`,
     hint: cutting
-      ? "cutting"
-      : target.inRange
-        ? `${formatDistance(target.distance)} · ${target.inArc ? "in range" : "turn to cut"}`
-        : formatDistance(target.distance),
+      ? `cutting · ${Math.round(cut.progress * 100)}%`
+      : ready && scanned === target.asteroid.id
+        ? `${formatDistance(target.distance)} · scanned`
+        : where,
   };
+}
+
+function block(view: View, { block: b }: MarkerInput): MarkerView["block"] {
+  if (!b) return null;
+  const p = view.project(b.position);
+  if (p.behind) return null;
+  const info = RESOURCE_INFO[b.resource];
+  return {
+    x: p.x,
+    y: p.y,
+    size: Math.max(view.projectedRadius(b.position, b.radius) * 2.2, 26),
+    color: info.color,
+    state: b.despinning ? "despin" : b.check === "ready" ? "ready" : "free",
+    label: `${info.name} block · ${formatTonnes(b.mass)} t`,
+    hint:
+      b.distance === null
+        ? `${b.speed.toFixed(2)} m/s`
+        : `${b.speed.toFixed(2)} m/s · ${formatDistance(b.distance)}`,
+  };
+}
+
+/** The aiming dot: the cutting laser itself is invisible, so this is where it lands. */
+function spot(view: View, { spot: s }: MarkerInput): MarkerView["spot"] {
+  if (!s) return null;
+  // The server's spot is on the rock's bounding sphere; draw it where that
+  // radial line meets the rock as drawn.
+  let at = s.position;
+  const rock = s.rock !== null ? view.rock(s.rock) : undefined;
+  if (rock) {
+    const out = s.position.clone().sub(rock.position).normalize();
+    at = rock.surface(s.position.clone().addScaledVector(out, 10)) ?? at;
+  }
+  const p = onScreen(view, at);
+  return p ? { ...p, live: s.live } : null;
+}
+
+function onScreen(view: View, world: Vector3 | null): { x: number; y: number } | null {
+  if (!world) return null;
+  const p = view.project(world);
+  return p.behind ? null : { x: p.x, y: p.y };
 }
 
 function tags(view: View, { tugs }: MarkerInput): MarkerView["tags"] {

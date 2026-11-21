@@ -15,7 +15,7 @@ use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, warn};
 
 use crate::AppState;
-use crate::game::{Command, Controls};
+use crate::game::{Command, Controls, CutterControls};
 use crate::protocol::{self, ClientMsg, ServerMsg};
 
 /// Client messages are tiny; anything bigger is a bug or abuse. Capping the
@@ -116,8 +116,15 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                     // Answered here rather than in the game loop so RTT excludes tick latency.
                     let _ = outbound.try_send(protocol::encode(&ServerMsg::Pong { client_time }));
                 }
-                Ok(ClientMsg::Input { thrust, aim, boost, mine }) => {
-                    game.send(Command::Input { player_id, controls: Controls { thrust, aim, boost, mine } }).await;
+                Ok(ClientMsg::Input { thrust, aim, boost }) => {
+                    game.send(Command::Input { player_id, controls: Controls { thrust, aim, boost } }).await;
+                }
+                Ok(ClientMsg::Cutter { firing, power, sweep, spot, focus, aim }) => {
+                    let controls = CutterControls { firing, power, sweep, spot, focus, aim: aim.into(), cell: (0, 0) };
+                    game.send(Command::Cutter { player_id, controls }).await;
+                }
+                Ok(ClientMsg::CutterJob { job }) => {
+                    game.send(Command::CutterJob { player_id, job }).await;
                 }
                 Ok(ClientMsg::Assist { on }) => {
                     game.send(Command::SetAssist { player_id, on }).await;

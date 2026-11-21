@@ -33,7 +33,8 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - the cutting head, where the beam starts;
   - the seated eyes, 1.45 m above the deck (0.87 m above the cushion; the study used 1.51 m, which is 0.93 m). From there the console's coaming meets the forward view 29° below the horizon, just above the windscreen's lower edge at 31°;
   - the cabin light;
-  - the docking port, the capture point and the two stow positions, for later.
+  - the capture point over the cargo deck, where blocks are caught (the server's `CATCH_POINT`);
+  - the docking port and the two stow positions, for later.
 - Materials are the study's flat colours, without its noise and bump. Material and texture work waits until the model is final.
 
 These changed from the study:
@@ -72,10 +73,16 @@ It confirmed:
 - **Your own tug** is drawn whole in the cockpit pass (`client/src/render/cockpit.ts`), not just the cab. From the seats you see the bumper, the cargo deck and the radiators through the glass. The cockpit's sun shadows cover the whole tug, so the window frames' shadows sweep across the cab as the tug turns. It draws straight onto the screen after the world's composite and costs about 0.3 ms at 1080p on the development machine. It used to have a multisampled target of its own, which cost about 3 ms (see the performance notes in [belt-rendering.md](belt-rendering.md)).
 - **The bay.** The two berths are now 25 m apart (`BERTH_SPACING` in `server/src/game/world.rs`), so two Sidecars fit nose to tail with about 4.7 m between them. The whitebox Meridian's berth markings follow.
 
+## Collisions and the cutting head
+
+- **Hull box.** The server treats a tug as a box round its hull, 13.0 × 5.3 × 20.3 m, centred off the tug's origin (`HULL_BOX_CENTRE`, `HULL_BOX_HALF` in `server/src/game/world.rs`). Rocks are spheres against it, found by the closest point on the box. The Meridian is a sphere at the closest point of its spine, and a landmark is a sphere as tall as its surface towards the tug. Before this it was a 6 m sphere, so rocks could reach 5 m into the crew module and the drives.
+- **Cutting head.** The laser's range and arc are measured from the cutting head under the cab's chin (`CUTTING_HEAD`, the `Laser` anchor). It's sent to the client in `Rules`, so the HUD's distances agree with the server's.
+- **Freed blocks** collide with four boxes instead (`HULL_PARTS`): the crew module, the forward frame, the aft housing and the deck slab. They leave the space over the deck open, so a block can settle onto the capture point (`CATCH_POINT`, the `Capture` anchor), which is sent to the client in `Rules` for the deck marker.
+- **Interiors at range.** Other tugs draw their interior only within 300 m (`INTERIOR_RANGE` in `client/src/render/ships.ts`).
+
 ## Known gaps
 
-- The server still treats a tug as a 6 m sphere (`SHIP_RADIUS`). Rocks can reach into its ends, and a rock that pokes in front of the cab is drawn behind it, because the cockpit pass draws over the world.
-- The cutting head sits under the crew module, 4.5 m to port of the thrust axis. The server measures mining range and the laser's arc from the tug's origin.
+- The hull box fills the open space over the cargo deck, so a rock can stop up to 4.5 m above the deck there. Blocks use the four open-deck boxes; rocks could too.
+- From either seat the cargo deck is behind and to the right, out of view, so a catch is flown on the HUD's catch cue and the edge-pinned deck marker. External camera feeds (cockpit note, stage 3) would show it.
 - Looking back over your shoulder (past about 110°), the seat backs fill much of the view. The eye doesn't move as the head turns.
-- Other tugs draw their interior at any range. Hiding the `Interior · …` meshes beyond a few hundred metres would save 42% of their triangles and 17 draw calls each.
 - The screens are dark glass until the game draws them.

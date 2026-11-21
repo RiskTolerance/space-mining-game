@@ -1,6 +1,6 @@
 # Cutter
 
-First draft, 2026-11-19, reworked the same day to the user's decisions. Code: `server/src/game/cutter.rs`, built only with `--features draft-cutter` and not yet wired into the world. It implements [core-loop.md](../core-loop.md) §3 (the cutter seat) and §4 (mining), with the hazards of §5 and the cutter upgrades of §6. Numbers come from [laser-mining-physics.md](../../research/laser-mining-physics.md), tagged as that note tags them, and the modes come from [mining-gameplay.md](../../research/mining-gameplay.md).
+First draft, 2026-11-19, reworked the same day to the user's decisions. Code: `server/src/game/cutter.rs`, wired into the world on 2026-11-21 (see [In the game](#in-the-game-2026-11-21)). It implements [core-loop.md](../core-loop.md) §3 (the cutter seat) and §4 (mining), with the hazards of §5 and the cutter upgrades of §6. Numbers come from [laser-mining-physics.md](../../research/laser-mining-physics.md), tagged as that note tags them, and the modes come from [mining-gameplay.md](../../research/mining-gameplay.md).
 
 ## What it models
 
@@ -67,7 +67,7 @@ Stock head: 150 kW, 1.07 µm, a 30 cm optic, M² 5, 40 µrad of jitter, continuo
 
 **Contracts with the other drafts.** Each draft keeps its own copy of the events it exchanges (systems README, seam 5):
 
-- `BlockFreed` maps onto `rocks::BlockFreed` field by field, with rock → parent, tonnes → mass and at → point. A test in rocks.rs, built with both features, runs the real cutter against the real rocks from cut to catch.
+- `BlockFreed` maps onto `rocks::BlockFreed` field by field, with rock → parent, tonnes → mass and at → point. A test in rocks.rs runs the real cutter against the real rocks from cut to catch.
 - `FaceCracked` carries `loose` (the share loose when reported, 0.75–1) and `burst` (steam bursts during the job: pockets that burst, and cells overheated until they boiled). The harvesters turn them into a site's yield.
 - `BlockView.despin_aim` is `rocks::Block::despin_aim` along the beam, for a pulse of `pulse_impulse`.
 
@@ -86,7 +86,7 @@ Stock head: 150 kW, 1.07 µm, a 30 cm optic, M² 5, 40 µrad of jitter, continuo
 - **Commands** from the player who works the cutter seat (the same rule as `set_input`): `Command::Cutter { player_id, controls }` and `Command::CutterJob { player_id, job }`. A job request is `Scan { rock }`, `Kerf { rock, block }` (an index into the last scan), `Despin { block }`, `Craze { rock }` (refused if the rock has no face left), `Finish` (calls a crazed face done) or `Stop`.
 - **Standard tonnes.** For each caught or recovered block, the board counts `Material::standard_tonnes(mass, grade)`.
 
-## Protocol (to add in `protocol.rs`)
+## Protocol (as drafted; what landed is under In the game)
 
 - `ClientMsg::Cutter { firing, power, sweep, spot, focus, aim, cell }`, sent at the input rate. It replaces `Input.mine`.
 - `ClientMsg::CutterJob { job }`, as above, including `finish`.
@@ -104,6 +104,20 @@ Stock head: 150 kW, 1.07 µm, a 30 cm optic, M² 5, 40 µrad of jitter, continuo
 - **Despin view.** The block's spin vector, rocks' aim as the reticle, a rough ghost of the spin one pulse at the cutter's own aim leaves, and a "move round" cue when there is no aim.
 - **Crazing view.** An 8 × 8 heat map with cracks and the scan's pockets, the loose share against 75% (and the auto-crazer's 85%), and a FINISH control that lights at 75%.
 - **Scan card.** Three blocks with tonnes, grade, estimate, band and the kit verdict. The laser camera dims as glare rises.
+
+## In the game (2026-11-21)
+
+- **Every crewed tug's cutter steps every tick,** docked tugs' excepted. Alone in a tug, the auto-cutter is on by default and **C** toggles it. The seat you sit in decides your keys: from the cutter seat you cut by hand while the flight computer holds the tug. The controls reset, with the beam off, whenever the auto-cutter flips or the seat changes hands.
+- **Jobs** come as `ClientMsg::CutterJob`:
+  - **scan** a rock within `BEAM_RANGE` and the laser's arc, its face anchored at the surface point nearest the cutting head and seeded by the rock and its `blocks_taken`. Each block is clamped to what the rock has left;
+  - **kerf** one of the scan's blocks, named with its rock so a stale pick is refused. A new cut starts from the auto-cutter's mid-window settings, and the block it frees goes straight to Despin;
+  - **despin** a free block, **stop**, and **auto** on or off.
+- **Settings** come as `ClientMsg::Cutter { firing, power, sweep, spot, focus, aim }`, sent when they change. A hand on the despin aims with the line of sight.
+- **The beam pauses** while the face has turned more than 5° past the tug's horizon, the spot is past the beam's reach or outside the arc, the rock is spent, or the pilot boosts. The cutter still steps, with no power, so its gauges stay live and a despin can end; `CutterState.blocked` says why. Spin-match and lathe follow from this with no special code.
+- **On the wire:** `ShipState.cutting` (`CutterState`: the readout, the settings in force, which scanned block is being cut and the station acceleration), `ServerMsg::Scan` when a scan changes (segments as a length and crack, vein and pocket flags, without their work), and cosmetic `MiningEvent`s in the snapshot of their tick.
+- **The client's panels** are Svelte HUD panels for now (`client/src/ui/`): the scan card, Kerf Line (the segment strip, the regime and its cue, charge against the window, line energy on a log gauge, the settings and quality), Despin, and the pilot's standoff tape and catch cue. The laser camera and its canvas come with the cockpit's screens. The beam is invisible; its spot and plume change with the regime and the material.
+- **Not wired yet:** Crazing (with the water line), and the maintenance events (heat, fouling, ejecta, current spikes), which are dropped: the head runs clean and cold at full power.
+- **Noticed in play:** a clean cut on ice frees a block at 0.03 rad/s (rocks' `CLEAN_SPIN` × `SHATTER_SPIN`), under `DESPUN_SPIN`, so the despin ends at once and Despin only shows after a sloppy cut. The auto-cutter fires only while rocks offers an aim, so a block whose spin lies along the beam needs the pilot to move round it, more than once if the tumble carries the spin back along the new line of sight.
 
 ## Tuning values
 

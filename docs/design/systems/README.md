@@ -2,21 +2,21 @@
 
 First drafts, 2026-11-19, of the systems still to come in the build order (§9 of [the core loop](../core-loop.md)).
 
-**Where they live.** Each draft is one module in `server/src/game/` behind its own Cargo feature, so none of them is part of the default build yet:
+**Where they live.** Each draft is one module in `server/src/game/`. Rocks and the cutter are wired into the world (2026-11-21) and always built. The other four are each behind its own Cargo feature:
 
-- build and test one draft with `cargo test -p server --features draft-cutter`;
-- build all six together with `--features drafts`.
+- build and test one draft with `cargo test -p server --features draft-maintenance`;
+- build all four together with `--features drafts`.
 
-None of them changes the world, the protocol or the client yet. Each note below says how its system plugs in.
+Those four don't change the world, the protocol or the client yet. Each note below says how its system plugs in.
 
-| System                                                                        | Module           | Note                             | Replaces in `world.rs`         |
-| ----------------------------------------------------------------------------- | ---------------- | -------------------------------- | ------------------------------ |
-| Burn window: waits, floors and targets, board, crew votes                     | `burn_window.rs` | [burn-window.md](burn-window.md) | `MissionPhase` Mining → Recall |
-| Rocks and blocks: spin, dynamic mass, freed blocks, catching, field generator | `rocks.rs`       | [rocks.md](rocks.md)             | `Asteroid`, `field.rs`         |
-| Cutter: beam, charge window, scan, Kerf Line, Despin and Catch, Crazing       | `cutter.rs`      | [cutter.md](cutter.md)           | `mine()`                       |
-| Harvesters and refinery: the water line                                       | `harvesters.rs`  | [harvesters.md](harvesters.md)   | nothing yet (new)              |
-| Maintenance: tug systems, fault director, four minigames                      | `maintenance.rs` | [maintenance.md](maintenance.md) | nothing yet (new)              |
-| Campaign: stages, ledger, upgrades, failure, saves                            | `campaign.rs`    | [campaign.md](campaign.md)       | `start_level`'s quotas         |
+| System                                                                        | Module           | Note                             | Replaces in `world.rs`                             |
+| ----------------------------------------------------------------------------- | ---------------- | -------------------------------- | -------------------------------------------------- |
+| Burn window: waits, floors and targets, board, crew votes                     | `burn_window.rs` | [burn-window.md](burn-window.md) | `MissionPhase` Mining → Recall                     |
+| Rocks and blocks: spin, dynamic mass, freed blocks, catching, field generator | `rocks.rs`       | [rocks.md](rocks.md)             | `Asteroid` (wired; `field.rs` stays for now)       |
+| Cutter: beam, charge window, scan, Kerf Line, Despin and Catch, Crazing       | `cutter.rs`      | [cutter.md](cutter.md)           | `mine()` (wired; Crazing waits for the water line) |
+| Harvesters and refinery: the water line                                       | `harvesters.rs`  | [harvesters.md](harvesters.md)   | nothing yet (new)                                  |
+| Maintenance: tug systems, fault director, four minigames                      | `maintenance.rs` | [maintenance.md](maintenance.md) | nothing yet (new)                                  |
+| Campaign: stages, ledger, upgrades, failure, saves                            | `campaign.rs`    | [campaign.md](campaign.md)       | `start_level`'s quotas                             |
 
 ## Seams
 
@@ -29,7 +29,7 @@ The drafts were written in parallel, so a few things were owned twice or not at 
    - **Harvesters** owns the water in the Meridian's tanks: the drones' harvest, tug refuelling (`draw`) and hauled clean ice (`deposit`).
    - **The campaign's `StagePlan`** owns R(x), floors, targets and the spread. The burn window runs from it.
 3. **One stock type** (done). The campaign's `Line`/`Lines`; the burn window's `Stock` is gone, and `draft-burn-window` now requires `draft-campaign`.
-4. **The same event types on both sides.** The cutter and rocks keep mirrored copies, so each builds alone. A test module that builds only with both features checks them field for field and runs a sloppy cut through release, despin, catch and stowing. The cutter's `FaceCracked { rock, at, area, loose, burst }` maps onto the harvesters' input, with `at` as `position`. When wiring, move each event to the module that receives it.
+4. **The same event types on both sides.** The cutter and rocks keep mirrored copies, and the world maps one onto the other. A test module in rocks.rs checks them field for field and runs a sloppy cut through release, despin, catch and stowing. The cutter's `FaceCracked { rock, at, area, loose, burst }` maps onto the harvesters' input, with `at` as `position`. When wiring, move each event to the module that receives it.
 
 ## Contracts for wiring
 
@@ -65,7 +65,7 @@ The user went through every open question. Each note's last section lists its an
 - **Voyage:** fixed arrival dates, about 6.6 years.
 - **Cutting:** the 600× is renamed the cut-rate bend (done in code). Cut energies follow the physics (done in code): ice 17 s, PGM ore 22 s and nickel-iron 87 s for a stock block. Heat is metal's problem, and the sink stays as sized.
 
-**Code status:** all six drafts are reworked to these decisions; each note's Decisions section marks what's done. With `--features drafts`, 182 tests pass. Nothing is wired into the world yet.
+**Code status:** all six drafts are reworked to these decisions; each note's Decisions section marks what's done. Rocks and the cutter are wired into the world, the protocol and the client (2026-11-21; see their notes' "In the game" sections). The other four aren't wired yet.
 
 **Results worth knowing:**
 

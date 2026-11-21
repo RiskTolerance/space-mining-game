@@ -60,16 +60,18 @@ use crate::protocol::{EntityId, Resource};
 /// hard cap of 80–100 m, with each material's sweet spot inside it.
 pub const BEAM_RANGE: f64 = 100.0; // m
 /// Widest the optics can defocus the spot.
-const MAX_SPOT: f64 = 1.0; // m
+pub const MAX_SPOT: f64 = 1.0; // m
+/// The smallest spot the controls ask for; the optics' own limit is often wider.
+pub const MIN_SPOT: f64 = 0.0; // m
 /// Slowest and fastest the beam director sweeps the spot along a kerf. Tuning.
-const MIN_SWEEP: f64 = 0.1; // m/s
-const MAX_SWEEP: f64 = 200.0; // m/s
+pub const MIN_SWEEP: f64 = 0.1; // m/s
+pub const MAX_SWEEP: f64 = 200.0; // m/s
 /// Incident intensity a metal kerf needs in vacuum, where no assist gas blows
 /// the melt out: only the vapour's recoil does, at about 10⁶ W/cm² [P]. Any
 /// dimmer and the melt refreezes in the kerf.
 const METAL_CLEARING_INTENSITY: f64 = 1e10; // W/m²
 /// Keeps the 1/distance² hazards finite; nothing is ever this close.
-const MIN_STANDOFF: f64 = 1.0; // m
+pub const MIN_STANDOFF: f64 = 1.0; // m
 
 /// The cut-rate bend (core loop §10, decided 2026-11-19). The cutter works
 /// this many times faster than physics allows, for everything the beam does at
@@ -836,6 +838,13 @@ pub struct Despin {
     cooldown: f64,
 }
 
+impl Despin {
+    /// The block being despun.
+    pub fn block(&self) -> EntityId {
+        self.block
+    }
+}
+
 /// Crazing in progress: a grid of cells on an ice face.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Crazing {
@@ -1088,7 +1097,7 @@ impl Cutter {
         self.controls = Controls {
             power: controls.power.clamp(0.0, self.head.power),
             sweep: controls.sweep.clamp(MIN_SWEEP, MAX_SWEEP),
-            spot: controls.spot.clamp(0.0, MAX_SPOT),
+            spot: controls.spot.clamp(MIN_SPOT, MAX_SPOT),
             focus: controls.focus.clamp(MIN_STANDOFF, BEAM_RANGE),
             cell: (controls.cell.0.min(GRID - 1), controls.cell.1.min(GRID - 1)),
             ..controls

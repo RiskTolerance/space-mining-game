@@ -6,18 +6,29 @@
     subtitle?: string;
     /** Right-aligned readout in the header, e.g. a clock or a count. */
     meta?: string;
-    /** Which top corner it sits in; the accent rule goes on that edge. */
+    /** Which side it sits on; the accent rule goes on that edge. */
     side?: "left" | "right";
+    /** Top or bottom corner. */
+    place?: "top" | "bottom";
     class?: string;
     children: Snippet;
   }
 
-  let { title, subtitle, meta, side = "left", class: className, children }: Props = $props();
+  let {
+    title,
+    subtitle,
+    meta,
+    side = "left",
+    place = "top",
+    class: className,
+    children,
+  }: Props = $props();
 </script>
 
 <section
   class={[
-    "absolute top-4 border border-line bg-panel px-3.5 pt-3 pb-3.5 backdrop-blur-md",
+    "absolute border border-line bg-panel px-3.5 pt-3 pb-3.5 backdrop-blur-md",
+    place === "top" ? "top-4" : "bottom-4",
     side === "left" ? "left-4 border-l-2 border-l-signal" : "right-4 border-r-2 border-r-signal",
     className,
   ]}

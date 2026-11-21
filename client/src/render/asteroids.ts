@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import type { AsteroidField } from "../game/field";
+import type { AsteroidField, FieldRock } from "../game/field";
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
@@ -8,6 +8,7 @@ import { mulberry32 } from "./noise";
 import { rockMaterial, varyRock } from "./rock-material";
 import { loadRockShapes } from "./rock-shapes";
 import type { RockTextures } from "./rock-textures";
+import { RockScars } from "./scars";
 
 /** Distinct rock shapes, shared by every asteroid whatever its resource. */
 const SHAPES = 18;
@@ -15,8 +16,12 @@ const SHAPES = 18;
 const NEAR_DETAIL = 22;
 const FAR_DETAIL = 7;
 const LOD_RADII = 10;
-/** How quickly a mined rock's drawn size follows the server's radius (1/s). */
-const SHRINK_RATE = 4;
+/**
+ * Metres per unit of a freed block's chunk mesh, for its surface pattern: a
+ * block is a few metres across, so its grain matches its parent's at about
+ * this (see rock-material.ts's PATTERN_SCALE). One value keeps one program.
+ */
+const CHUNK_PATTERN_SCALE = 2;
 
 interface Shape {
   near: THREE.BufferGeometry;
@@ -27,16 +32,9 @@ interface RockVisual {
   object: THREE.LOD;
   /** The coarse level, used for ray tests. */
   far: THREE.Mesh;
-  drawnRadius: number;
-  targetRadius: number;
   spinAxis: THREE.Vector3;
-  spinRate: number;
   baseRotation: THREE.Quaternion;
-}
-
-/** Pulled out so effects (debris bursts) can react to rocks being mined out. */
-export interface AsteroidEvents {
-  onDepleted?(asteroid: { position: THREE.Vector3; radius: number; resource: Resource }): void;
+  scars: RockScars;
 }
 
 const _inverse = new THREE.Matrix4();
@@ -49,8 +47,9 @@ const _hit = new THREE.Vector3();
 /**
  * Procedural asteroids: fractured, gritty boulders (see rock-geometry.ts)
  * with a generated PBR surface per resource (see rock-material.ts). They
- * cast and receive the sun's shadows, tumble slowly and shrink as they're
- * mined.
+ * cast and receive the sun's shadows, and turn as the server says, so every
+ * client sees the same face towards a tug. Cutting scars them; they never
+ * shrink or go away.
  */
 export class AsteroidRenderer {
   readonly group = new THREE.Group();
@@ -60,15 +59,29 @@ export class AsteroidRenderer {
   private readonly textures: RockTextures;
   private readonly rocks = new Map<EntityId, RockVisual>();
   private generation = -1;
-  private readonly events: AsteroidEvents;
 
-  constructor(textures: RockTextures, events: AsteroidEvents = {}) {
-    this.events = events;
+  constructor(textures: RockTextures) {
     this.textures = textures;
     const seeds = Array.from({ length: SHAPES }, (_, s) => s * 7919 + 17);
     void loadRockShapes(seeds, [NEAR_DETAIL, FAR_DETAIL]).then((levels) => {
       this.shapes = levels.map(([near, far]) => ({ near: near!, far: far! }));
     });
+  }
+
+  /**
+   * A chunk of rock to draw a freed block with: one of the shared shapes in
+   * `resource`'s surface, for the caller to scale to the block. Null until the
+   * shapes have loaded.
+   */
+  chunk(resource: Resource, seed: number): THREE.Mesh | null {
+    if (!this.shapes) return null;
+    const random = mulberry32(seed * 2654435761);
+    const shape = this.shapes[Math.floor(random() * this.shapes.length)]!;
+    const material = rockMaterial(resource, this.textures, CHUNK_PATTERN_SCALE);
+    varyRock(material, random);
+    const mesh = new THREE.Mesh(shape.near, material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
   }
 
   /** The rock's scene object, for picking and markers. */
@@ -112,44 +125,46 @@ export class AsteroidRenderer {
     return best === Infinity ? undefined : out.applyMatrix4(object.matrix);
   }
 
-  sync(field: AsteroidField, dt: number, timeSeconds: number): void {
+  /**
+   * Draws the field as at server tick `tick` (fractional), `tickSeconds`
+   * apart: each rock turned from the angle it was last given at by its spin.
+   */
+  sync(field: AsteroidField, tick: number, tickSeconds: number): void {
     if (!this.shapes) return;
-    const fresh = field.generation !== this.generation;
-    if (fresh) {
+    if (field.generation !== this.generation) {
       for (const rock of this.rocks.values()) this.remove(rock);
       this.rocks.clear();
       this.generation = field.generation;
     }
 
-    for (const asteroid of field.asteroids.values()) {
-      let rock = this.rocks.get(asteroid.id);
+    const spin = new THREE.Quaternion();
+    const now = performance.now() / 1000;
+    for (const [id, entry] of field.asteroids) {
+      let rock = this.rocks.get(id);
       if (!rock) {
-        rock = this.createRock(asteroid, this.shapes);
-        this.rocks.set(asteroid.id, rock);
+        rock = this.createRock(entry.state, this.shapes);
+        this.rocks.set(id, rock);
         this.group.add(rock.object);
       }
-      rock.targetRadius = asteroid.radius;
+      this.turn(rock, entry, tick, tickSeconds, spin);
+      rock.scars.update(entry.state, now);
     }
+  }
 
-    const shrink = 1 - Math.exp(-SHRINK_RATE * dt);
-    const spin = new THREE.Quaternion();
-    for (const [id, rock] of this.rocks) {
-      const asteroid = field.asteroids.get(id);
-      if (!asteroid) {
-        this.remove(rock);
-        this.rocks.delete(id);
-        this.events.onDepleted?.({
-          position: rock.object.position.clone(),
-          radius: rock.drawnRadius,
-          resource: rock.object.userData.resource as Resource,
-        });
-        continue;
-      }
-      rock.drawnRadius += (rock.targetRadius - rock.drawnRadius) * shrink;
-      rock.object.scale.setScalar(rock.drawnRadius);
-      spin.setFromAxisAngle(rock.spinAxis, rock.spinRate * timeSeconds);
-      rock.object.quaternion.multiplyQuaternions(spin, rock.baseRotation);
-    }
+  private turn(
+    rock: RockVisual,
+    { state, tick: given }: FieldRock,
+    tick: number,
+    tickSeconds: number,
+    spin: THREE.Quaternion,
+  ): void {
+    const angle = state.spinAngle + state.spinRate * (tick - given) * tickSeconds;
+    spin.setFromAxisAngle(rock.spinAxis.fromArray(state.spinAxis), angle);
+    rock.object.quaternion.multiplyQuaternions(
+      spin,
+      rock.baseRotation.fromArray(state.baseOrientation),
+    );
+    rock.object.updateMatrix();
   }
 
   private remove(rock: RockVisual): void {
@@ -176,13 +191,9 @@ export class AsteroidRenderer {
     return {
       object,
       far,
-      drawnRadius: asteroid.radius,
-      targetRadius: asteroid.radius,
-      spinAxis: new THREE.Vector3(random() - 0.5, random() - 0.5, random() - 0.5).normalize(),
-      spinRate: (0.01 + random() * 0.06) * (random() < 0.5 ? -1 : 1),
-      baseRotation: new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(random() * Math.PI * 2, random() * Math.PI * 2, random() * Math.PI * 2),
-      ),
+      spinAxis: new THREE.Vector3(),
+      baseRotation: new THREE.Quaternion(),
+      scars: new RockScars(material, shape.far),
     };
   }
 }

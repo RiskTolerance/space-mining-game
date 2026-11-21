@@ -1,0 +1,104 @@
+import type { Blocked, CatchCheck, CutterState, Regime } from "./state.svelte";
+
+/** The catch cue, and the bracket on a free block, show once it is this close to the deck, m. */
+export const CATCH_NEAR = 40;
+
+/** How a readout should look: fine, needs a hand soon, or nothing to say. */
+export type Tone = "ok" | "caution" | "idle";
+
+/** Why the beam is off its spot, as the seat that can fix it should hear it. */
+export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
+  faceTurnedAway: {
+    pilot: "The face has turned away · follow it round",
+    cutter: "The face has turned away · it comes round again",
+  },
+  outOfRange: {
+    pilot: "Spot out of reach · close in",
+    cutter: "Spot out of reach · your pilot closes in",
+  },
+  outOfArc: {
+    pilot: "The face is behind the beam director · look at it and tap W",
+    cutter: "The face is behind the beam director · your pilot turns the nose",
+  },
+  rockSpent: { pilot: "Nothing left to cut here", cutter: "Nothing left to cut here" },
+  unsteady: {
+    pilot: "Boosting · the beam is paused",
+    cutter: "Your pilot is boosting · the beam is paused",
+  },
+};
+
+/** What the beam is doing to the face: a word, and what to do about it. */
+export const REGIME: Record<Regime, { word: string; cue: string; tone: Tone }> = {
+  off: { word: "Beam off", cue: "Hold Space to fire", tone: "idle" },
+  outOfRange: { word: "Out of range", cue: "The spot is past the beam's reach", tone: "caution" },
+  soak: {
+    word: "Soak",
+    cue: "▲ Too cold · more power, slower sweep or a tighter spot",
+    tone: "caution",
+  },
+  dross: {
+    word: "Dross",
+    cue: "▲ The melt refreezes · tighten the spot or close in",
+    tone: "caution",
+  },
+  window: { word: "In the window", cue: "Hold it here", tone: "ok" },
+  glaze: { word: "Glaze", cue: "▼ Too hot · less power or a faster sweep", tone: "caution" },
+  spatter: { word: "Spatter", cue: "▼ Too hot · less power or a faster sweep", tone: "caution" },
+  steam: { word: "Boiling", cue: "▼ Too hot · less power or a faster sweep", tone: "caution" },
+};
+
+/** Why a block can't be caught yet, and what the pilot does about it. */
+export const CATCH: Record<CatchCheck, { text: string; tone: Tone }> = {
+  ready: { text: "Catching", tone: "ok" },
+  noRoom: { text: "Hold too full for it", tone: "caution" },
+  outOfReach: { text: "Bring the deck under it", tone: "idle" },
+  tooFast: { text: "Match its drift", tone: "caution" },
+  tumbling: { text: "Tumbling · G to despin", tone: "caution" },
+};
+
+/** Despin: past this share of the spin along the line of sight, pulses hardly help. */
+const ALONG_BEAM = 0.8;
+
+/**
+ * Despin: the block's spin lies (mostly) along the line of sight, where
+ * pulses can't reach it, so the tug has to move round it. The aim comes
+ * and goes as the block tumbles; this holds steady.
+ */
+export function mustMoveRound(c: CutterState): boolean {
+  return c.mode === "despin" && (c.aim === null || c.axialSpin > ALONG_BEAM * c.spin);
+}
+
+const whole = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+
+/** Beam power, given in MW. */
+export function formatPower(mw: number): string {
+  return mw < 1 ? `${whole.format(mw * 1000)} kW` : `${mw.toFixed(2)} MW`;
+}
+
+/** A small length, given in m: a spot from millimetres to a metre. */
+export function formatSize(m: number): string {
+  if (m < 0.01) return `${(m * 1000).toFixed(1)} mm`;
+  if (m < 1) return `${(m * 100).toFixed(m < 0.1 ? 1 : 0)} cm`;
+  return `${m.toFixed(1)} m`;
+}
+
+/** Line energy, given in J/m. */
+export function formatLineEnergy(jPerM: number): string {
+  if (jPerM < 1e3) return `${whole.format(jPerM)} J/m`;
+  if (jPerM < 1e6) return `${(jPerM / 1e3).toFixed(jPerM < 1e4 ? 1 : 0)} kJ/m`;
+  return `${(jPerM / 1e6).toFixed(1)} MJ/m`;
+}
+
+export function formatKelvin(k: number): string {
+  return `${whole.format(k)} K`;
+}
+
+export function formatWhole(n: number): string {
+  return whole.format(n);
+}
+
+/** Where `value` sits between `lo` and `hi` on a log scale, 0–1. */
+export function logShare(value: number, lo: number, hi: number): number {
+  if (!(value > 0) || !(lo > 0) || !(hi > lo)) return 0;
+  return Math.min(Math.max(Math.log(value / lo) / Math.log(hi / lo), 0), 1);
+}

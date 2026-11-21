@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { controls } from "../game/crew";
   import Banner from "./Banner.svelte";
   import CrewPanel from "./CrewPanel.svelte";
+  import CutterPanel from "./CutterPanel.svelte";
   import DebugPanel from "./DebugPanel.svelte";
   import HelpPanel from "./HelpPanel.svelte";
   import Markers from "./Markers.svelte";
   import MissionPanel from "./MissionPanel.svelte";
+  import PilotCues from "./PilotCues.svelte";
   import Reticle from "./Reticle.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ShipPanel from "./ShipPanel.svelte";
@@ -16,6 +19,9 @@
   const hud = $derived(ui.hud);
   const me = $derived(hud.players.find((p) => p.id === hud.playerId) ?? null);
   const myShip = $derived(me ? (hud.ships.find((s) => s.id === me.ship) ?? null) : null);
+  const pilot = $derived(me !== null && myShip !== null && controls(myShip, me.id, "pilot"));
+  const cutter = $derived(me !== null && myShip !== null && controls(myShip, me.id, "cutter"));
+  const seat = $derived(hud.seat ?? me?.seat ?? null);
 </script>
 
 <!-- The whole overlay ignores the pointer so clicks reach the 3D view (they take the mouse). -->
@@ -35,9 +41,17 @@
       ship={myShip}
       rules={hud.rules}
       target={hud.target}
+      scan={hud.scan}
+      seat={seat ?? me.seat}
       speed={hud.speed}
       dockDistance={hud.dockDistance}
     />
+    {#if pilot}
+      <PilotCues ship={myShip} rules={hud.rules} target={hud.target} scan={hud.scan} {cutter} />
+    {/if}
+    {#if cutter}
+      <CutterPanel ship={myShip} scan={hud.scan} hands={seat === "cutter"} />
+    {/if}
   {/if}
   <Banner {hud} {myShip} />
   {#if hud.mission?.phase === "complete"}
@@ -48,7 +62,7 @@
       playerId={hud.playerId}
     />
   {/if}
-  <HelpPanel />
+  <HelpPanel seat={me ? seat : null} {pilot} {cutter} />
   {#if ui.showDebug}
     <DebugPanel {hud} />
   {/if}

@@ -16,10 +16,21 @@ const DEFINE: Record<RockKind, string> = {
 
 /**
  * Rock geometry is about 1 unit across; patterns are laid out as if every
- * rock were this many metres in radius. Using a constant (not the rock's
- * live scale) keeps the surface from swimming as a rock is mined down.
+ * rock were this many metres in radius.
  */
 const PATTERN_SCALE = 18;
+
+/** Scars a rock draws: the server keeps as many (`rocks::MAX_CUT_MARKS`). */
+export const MAX_CUTS = 8;
+
+/** A minable rock's scar uniforms (`material.userData.scars`), set by render/scars.ts. */
+export interface ScarUniforms {
+  /** Direction from the centre (object space) and angular radius in w. */
+  uCuts: { value: THREE.Vector4[] };
+  /** How hot each scar still is, 0–1. */
+  uCutHeat: { value: number[] };
+  uCutCount: { value: number };
+}
 
 const vertexPars = /* glsl */ `
   attribute float cavity;
@@ -54,6 +65,13 @@ const fragmentPars = /* glsl */ `
   varying vec3 vRockNormal;
   varying float vRockCavity;
   varying mat3 vRockNormalMatrix;
+  #ifdef ROCK_CUTS
+    // Scars where blocks came off (render/scars.ts): the direction from the
+    // centre and the angular radius (w), and how hot each still is, 0–1.
+    uniform vec4 uCuts[MAX_CUTS];
+    uniform float uCutHeat[MAX_CUTS];
+    uniform int uCutCount;
+  #endif
 
   // Far relief: the detail texture at whatever scale keeps a tile about
   // FAR_TILE_PIXELS across on screen, so distant rocks stay rough instead of
@@ -87,6 +105,7 @@ const fragmentPars = /* glsl */ `
     float roughness;
     float metalness;
     vec3 normal; // object space
+    vec3 glow; // emitted
   };
 
   float rockNoise(vec3 p) {
@@ -198,6 +217,7 @@ const fragmentPars = /* glsl */ `
     RockSurface s;
     s.normal = detailNormal;
     s.metalness = 0.0;
+    s.glow = vec3(0.0);
 
     #if defined(ROCK_ICE)
       vec3 base = vec3(0.062, 0.068, 0.076);
@@ -237,6 +257,50 @@ const fragmentPars = /* glsl */ `
       s.albedo = mix(rock, vec3(0.78, 0.74, 0.86), vein);
       s.roughness = mix(s.roughness, 0.22, vein);
       s.metalness = vein;
+    #endif
+
+    #ifdef ROCK_CUTS
+      // Where blocks came off: a fresh face, smoother and brighter than the
+      // weathered crust round it, ringed by the glazed kerf, which glows
+      // while it's hot. Compared by direction from the centre, since the
+      // server's scar sits on a sphere and the rock isn't one.
+      vec3 dir = normalize(vRockPos);
+      float face = 0.0;
+      float kerf = 0.0;
+      float hot = 0.0;
+      for (int i = 0; i < MAX_CUTS; i++) {
+        if (i >= uCutCount) break;
+        float reach = uCuts[i].w;
+        float angle = acos(clamp(dot(dir, uCuts[i].xyz), -1.0, 1.0));
+        float inside = 1.0 - smoothstep(0.8 * reach, reach, angle);
+        float ring = 1.0 - smoothstep(0.0, 0.12 * reach, abs(angle - 0.93 * reach));
+        face = max(face, inside);
+        kerf = max(kerf, ring);
+        hot = max(hot, max(ring, 0.35 * inside) * uCutHeat[i]);
+      }
+      if (face + kerf > 0.0) {
+        s.normal = normalize(mix(s.normal, n, 0.55 * face));
+        #if defined(ROCK_ICE)
+          vec3 fresh = vec3(0.3, 0.37, 0.44) * (0.85 + 0.3 * hMicro);
+          float freshRough = 0.28;
+        #elif defined(ROCK_IRON)
+          vec3 fresh = vec3(0.34, 0.32, 0.3) * (0.85 + 0.3 * hMicro);
+          float freshRough = 0.38;
+          s.metalness = mix(s.metalness, 0.95, face);
+        #else
+          vec3 fresh = rock * 1.6;
+          float freshRough = 0.75;
+        #endif
+        s.albedo = mix(s.albedo, fresh, 0.85 * face);
+        s.roughness = mix(s.roughness, freshRough, face);
+        // The kerf melted and froze again: darker and glassy.
+        s.albedo *= 1.0 - 0.55 * kerf;
+        s.roughness = mix(s.roughness, 0.3, 0.6 * kerf);
+        #ifndef ROCK_ICE
+          // Ice sublimes long before it could glow; stone and metal glow.
+          s.glow = vec3(1.0, 0.42, 0.12) * (2.5 * hot * hot);
+        #endif
+      }
     #endif
 
     s.albedo *= occlusion;
@@ -282,12 +346,21 @@ export function rockMaterial(
   // Rubble (gravel, the distant belt) is too small or too far for the fixed
   // layers to show; the far relief alone does.
   if (kind !== "rubble") material.defines.ROCK_DETAIL = "";
+  // Minable rocks (and their blocks) can be scarred.
+  const cuts = kind !== "rubble" && kind !== "landmark";
+  if (cuts) Object.assign(material.defines, { ROCK_CUTS: "", MAX_CUTS: String(MAX_CUTS) });
 
+  const scars: ScarUniforms = {
+    uCuts: { value: Array.from({ length: MAX_CUTS }, () => new THREE.Vector4()) },
+    uCutHeat: { value: Array.from({ length: MAX_CUTS }, () => 0) },
+    uCutCount: { value: 0 },
+  };
   const uniforms = {
     uRockDetail: { value: textures.detail },
     uRockNoise: { value: textures.noise },
     uRockRelief: { value: 1.0 },
     uRockOffset: { value: new THREE.Vector3() },
+    ...(cuts ? scars : {}),
   };
 
   material.onBeforeCompile = (shader) => {
@@ -320,9 +393,14 @@ export function rockMaterial(
       .replace(
         "#include <normal_fragment_maps>",
         "#include <normal_fragment_maps>\nnormal = normalize(vRockNormalMatrix * rock.normal);",
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += rock.glow;",
       );
   };
   material.userData.rockOffset = uniforms.uRockOffset.value;
+  if (cuts) material.userData.scars = scars;
   material.customProgramCacheKey = () => `rock-${kind}-${patternScale.toFixed(1)}`;
   return material;
 }
