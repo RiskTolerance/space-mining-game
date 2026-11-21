@@ -13,10 +13,11 @@ import {
   plumeGeometry,
   plumeMaterial,
 } from "./glow";
-import { type Model, placeholderShip } from "./models";
+import type { Model } from "./models";
 import type { Particles } from "./particles";
+import { whiteboxTug } from "./whitebox";
 
-/** The material in prospector.glb that is repainted in the tug's colour. */
+/** The model's material that is repainted in the tug's colour. */
 const ACCENT_MATERIAL = "Accent";
 const PLUME_RADIUS = 0.9; // m at the nozzle
 const PLUME_LENGTH = 20; // m at throttle 1
@@ -39,6 +40,8 @@ export interface RockLookup {
 interface ShipVisual {
   /** Takes the entity's position and orientation. */
   readonly root: THREE.Group;
+  /** The hull, hidden for the tug the local player sits in (the cockpit draws that). */
+  body: THREE.Object3D;
   readonly plume: THREE.Mesh;
   readonly plumeMaterial: GlowMaterial;
   readonly nozzleGlow: THREE.Sprite;
@@ -55,13 +58,15 @@ interface ShipVisual {
 
 /**
  * Draws the crew's tugs: hull (painted in the tug's colour), drive plume
- * scaled by throttle, and the mining beam with sparks where it cuts.
+ * scaled by throttle, and the mining beam with sparks where it cuts. The
+ * local player's own tug keeps its plume and beam but not its hull: they
+ * see it from the cockpit.
  */
 export class ShipRenderer {
   readonly group = new THREE.Group();
 
   private readonly visuals = new Map<EntityId, ShipVisual>();
-  private model: Model = placeholderShip();
+  private model: Model = whiteboxTug();
   private readonly accentMaterials = TUG_COLORS.map(
     (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 }),
   );
@@ -90,6 +95,7 @@ export class ShipRenderer {
     rocks: RockLookup,
     time: number,
     dt: number,
+    ownShip: EntityId | null,
   ): void {
     const seen = new Set<EntityId>();
     for (const ship of ships) {
@@ -110,6 +116,7 @@ export class ShipRenderer {
 
       const docked = state?.docked ?? false;
       visual.root.visible = !docked;
+      visual.body.visible = ship.id !== ownShip;
       visual.root.position.copy(ship.position);
       visual.root.quaternion.copy(ship.orientation);
 
@@ -151,6 +158,7 @@ export class ShipRenderer {
       beam,
       beamMaterial: beamMat,
       impactGlow,
+      body: new THREE.Group(),
       accents: [],
       laser: new THREE.Vector3(),
       tug: -1,
@@ -165,6 +173,8 @@ export class ShipRenderer {
   private setBody(visual: ShipVisual): void {
     visual.root.clear();
     const body = this.model.scene.clone();
+    body.visible = visual.body.visible;
+    visual.body = body;
     visual.root.add(body, visual.plume, visual.nozzleGlow);
     visual.accents = [];
     body.traverse((obj) => {

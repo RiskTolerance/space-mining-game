@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -137,6 +137,12 @@ pub struct Rules {
     pub dock_offset: Vec3,
     /// Radius of the delivery zone. Cargo unloads automatically inside it.
     pub dock_range: f64,
+    /// How quickly a tug swings onto its pilot's line of sight (1/s): each
+    /// second it closes all but `exp(-turn_rate)` of the angle that's left.
+    pub turn_rate: f64,
+    /// The nose follows the line of sight only while the thrust along it
+    /// (thrust · aim, thrust at most 1) is above this.
+    pub min_thrust_to_turn: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -485,6 +491,8 @@ mod tests {
                 laser_arc: 1.5,
                 dock_offset: Vec3([0.0, 0.0, 10.0]),
                 dock_range: 40.0,
+                turn_rate: 4.0,
+                min_thrust_to_turn: 0.05,
             },
         };
         assert_eq!(
@@ -493,7 +501,7 @@ mod tests {
                 r#"{"type":"welcome","protocolVersion":7,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"miningRange":80.0,"laserArc":1.5,"#,
                 r#""dockOffset":[0.0,0.0,10.0],"#,
-                r#""dockRange":40.0}}"#
+                r#""dockRange":40.0,"turnRate":4.0,"minThrustToTurn":0.05}}"#
             )
         );
 

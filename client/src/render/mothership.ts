@@ -3,7 +3,8 @@ import * as THREE from "three";
 import type { EntityFrame } from "../game/snapshots";
 import type { Rules } from "../net/protocol/Rules";
 import { glowSprite, type GlowMaterial, plumeGeometry, plumeMaterial, shellMaterial } from "./glow";
-import { type Model, placeholderMothership } from "./models";
+import type { Model } from "./models";
+import { whiteboxMeridian } from "./whitebox";
 
 const PLUME_RADIUS = 16; // m at the nozzle
 const PLUME_LENGTH = 900; // m at throttle 1
@@ -56,7 +57,7 @@ export class MothershipRenderer {
 
     this.body = new THREE.Group();
     this.root.add(this.body, this.plume, this.nozzleGlow, this.dock, this.beaconGroup);
-    this.applyModel(placeholderMothership());
+    this.applyModel(whiteboxMeridian());
   }
 
   setModel(model: Model): void {

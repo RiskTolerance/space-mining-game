@@ -27,17 +27,17 @@ bun run dev
 
 Then open http://localhost:5173. Open more tabs for more crew (up to four; a fifth is told the crew is full and retries every few seconds). Players fill Tug 1 (pilot, then cutter) before Tug 2; an empty tug waits in the Meridian's cargo bay.
 
-| Input         |                                                                 |
-| ------------- | --------------------------------------------------------------- |
-| **W A S D**   | Fly relative to the camera (the tug turns its drive to match)   |
-| **Q / E**     | Thrust down / up                                                |
-| **Shift**     | Burn harder (3× thrust and speed limit, 3× propellant a second) |
-| **X**         | Flight assist on/off (off: raw thrust, no braking, no limit)    |
-| **Space**     | Mine the targeted rock (the one nearest your line of sight)     |
-| **Tab**       | Switch seats in your tug (swaps with whoever sits there)        |
-| **T**         | Change tug: take a free seat in the other one, at the Meridian  |
-| Drag / scroll | Orbit / zoom the camera                                         |
-| `` ` ``       | Debug overlay                                                   |
+| Input       |                                                                                |
+| ----------- | ------------------------------------------------------------------------------ |
+| Mouse       | Look around from your seat (click the view to capture the mouse; Esc frees it) |
+| **W A S D** | Fly toward where you look (the tug turns its nose to match)                    |
+| **Q / E**   | Thrust down / up                                                               |
+| **Shift**   | Burn harder (3× thrust and speed limit, 3× propellant a second)                |
+| **X**       | Flight assist on/off (off: raw thrust, no braking, no limit)                   |
+| **Space**   | Mine the targeted rock (the one nearest your line of sight)                    |
+| **Tab**     | Switch seats in your tug (swaps with whoever sits there)                       |
+| **T**       | Change tug: take a free seat in the other one, at the Meridian                 |
+| `` ` ``     | Debug overlay                                                                  |
 
 `bun run dev` runs the Rust server on `:3000` and the Vite+ dev server on `:5173`. The dev server proxies `/ws` to the Rust server, so the client always connects same-origin. The client reconnects automatically while the server is compiling or restarting.
 
@@ -76,7 +76,7 @@ client/src/
   main.ts          wires everything together; targeting and input sending
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
   game/            snapshot interpolation, asteroid field store, targeting, crew seats, resource names/colours
-  render/view.ts   renderer, chase camera, floating origin, frame timing
+  render/view.ts   renderer, first-person camera, floating origin, frame timing
   render/          ships, mothership, procedural asteroids, drive plumes, particles, backdrop
   input/           keyboard → thrust, burn, mine
   ui/              Svelte HUD: App.svelte and its panels, the marker layer,
@@ -125,13 +125,15 @@ Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/w
 
 ## Models
 
-Modelled in Blender (`assets/*.blend`) and exported as glTF binary to `client/public/models/`: metres, nose toward -Z, +Y up (Blender: nose +Y, up +Z; the exporter converts). The client finds parts by name:
+Modelled in Blender (`assets/*.blend`) and exported as glTF binary to `client/public/models/`: metres, nose toward -Z, +Y up (Blender: nose +Y, up +Z; the exporter converts).
 
-| Model            | Size   | Named empties                                   | Materials the code looks for  |
-| ---------------- | ------ | ----------------------------------------------- | ----------------------------- |
-| `prospector.glb` | ~16 m  | `Drive` (nozzle exit), `Laser` (emitter tip)    | `Accent` is repainted per tug |
-| `mothership.glb` | ~400 m | `Drive` (nozzle exit), `Dock` (cargo bay mouth) | `Light` emission is capped    |
+No models are checked in at the moment: the tug and the harvester drone are being designed from scratch (`docs/design/craft-concepts.md`). Until they land, the client draws whitebox stand-ins built in code (`client/src/render/whitebox.ts`): a gridded tug with a cab you sit in, and a Meridian that is exactly the server's collision capsule, with the cargo bay where stowed tugs ride. Final models replace them through the same anchors.
 
-The server doesn't load models. Its collision hull for the Meridian (a capsule of radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) are hand-matched to `mothership.glb`, so keep them in step if the hull changes. If a model fails to load, the client draws a simple stand-in.
+Final models need these parts by name:
 
-`assets/ship.blend` and `client/public/models/ship.glb` are the earlier placeholder tug and aren't used any more.
+| Model            | Named empties                                   | Materials the code looks for  |
+| ---------------- | ----------------------------------------------- | ----------------------------- |
+| `prospector.glb` | `Drive` (nozzle exit), `Laser` (emitter tip)    | `Accent` is repainted per tug |
+| `mothership.glb` | `Drive` (nozzle exit), `Dock` (cargo bay mouth) | `Light` emission is capped    |
+
+The server doesn't load models. Its collision hull for the Meridian (a capsule of radius 32 m along Z) and the delivery zone (`DOCK_OFFSET`, `DOCK_RANGE` in `game/world.rs`) are hand-matched to the old ~400 m Meridian, so keep them in step with any new hull.

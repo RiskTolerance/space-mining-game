@@ -5,6 +5,7 @@
   import HelpPanel from "./HelpPanel.svelte";
   import Markers from "./Markers.svelte";
   import MissionPanel from "./MissionPanel.svelte";
+  import Reticle from "./Reticle.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ShipPanel from "./ShipPanel.svelte";
   import type { Ui } from "./state.svelte";
@@ -17,9 +18,12 @@
   const myShip = $derived(me ? (hud.ships.find((s) => s.id === me.ship) ?? null) : null);
 </script>
 
-<!-- The whole overlay ignores the pointer so drags reach the 3D view. -->
+<!-- The whole overlay ignores the pointer so clicks reach the 3D view (they take the mouse). -->
 <div class="pointer-events-none fixed inset-0 overflow-hidden text-[13px] text-ink text-shadow-hud">
   <Markers markers={ui.markers} />
+  {#if me && !ui.showSettings}
+    <Reticle locked={ui.pointerLocked} />
+  {/if}
 
   {#if hud.mission}
     <MissionPanel mission={hud.mission} />

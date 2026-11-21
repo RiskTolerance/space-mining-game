@@ -1,13 +1,13 @@
 <script lang="ts">
   const CONTROLS: { keys: string[]; action: string }[] = [
-    { keys: ["W A S D", "Q E"], action: "thrust" },
+    { keys: [], action: "mouse look · click to take the mouse" },
+    { keys: ["W A S D", "Q E"], action: "thrust · toward where you look" },
     { keys: ["Shift"], action: "burn" },
     { keys: ["X"], action: "flight assist" },
     { keys: ["Space"], action: "mine" },
     { keys: ["Tab"], action: "switch seat" },
     { keys: ["T"], action: "change tug · at the Meridian" },
-    { keys: [], action: "drag look · scroll zoom" },
-    { keys: ["Esc"], action: "settings" },
+    { keys: ["Esc"], action: "free the mouse · settings" },
     { keys: ["`"], action: "debug" },
   ];
 </script>

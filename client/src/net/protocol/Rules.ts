@@ -29,4 +29,14 @@ dockOffset: Vec3,
 /**
  * Radius of the delivery zone. Cargo unloads automatically inside it.
  */
-dockRange: number, };
+dockRange: number, 
+/**
+ * How quickly a tug swings onto its pilot's line of sight (1/s): each
+ * second it closes all but `exp(-turn_rate)` of the angle that's left.
+ */
+turnRate: number, 
+/**
+ * The nose follows the line of sight only while the thrust along it
+ * (thrust · aim, thrust at most 1) is above this.
+ */
+minThrustToTurn: number, };

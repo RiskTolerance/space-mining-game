@@ -38,6 +38,12 @@ const MAX_SNAPSHOTS = 64;
 const CLOCK_SMOOTHING = 0.05;
 /** Snap the clock estimate instead of easing when it's off by more than this. */
 const CLOCK_RESYNC_MS = 250;
+/**
+ * When snapshots run late, carry positions on along their velocity for up
+ * to this many ticks rather than freezing; in first person a freeze and
+ * jump fills the screen.
+ */
+const MAX_EXTRAPOLATION_TICKS = 1.5;
 
 interface StoredSnapshot {
   tick: number;
@@ -50,8 +56,10 @@ interface StoredSnapshot {
 /**
  * Buffers server snapshots and produces smoothly interpolated entity state
  * for any local render time. Snapshots arrive at the tick rate (with jitter);
- * frames render at the display rate. Player, tug and mission state isn't
- * interpolated: it comes from the newer of the two snapshots being blended.
+ * frames render at the display rate. Positions follow a cubic through both
+ * snapshots' positions and velocities, so motion stays smooth through
+ * changes of speed. Player, tug and mission state isn't interpolated: it
+ * comes from the newer of the two snapshots being blended.
  */
 export class SnapshotBuffer {
   private snapshots: StoredSnapshot[] = [];
@@ -67,6 +75,14 @@ export class SnapshotBuffer {
 
   get latestTick(): number | null {
     return this.snapshots.at(-1)?.tick ?? null;
+  }
+
+  /** An entity's attitude in the newest snapshot, written to `out`; false if it isn't there. */
+  latestOrientation(id: EntityId, out: Quaternion): boolean {
+    const entity = this.snapshots.at(-1)?.entities.get(id);
+    if (!entity) return false;
+    out.fromArray(entity.orientation);
+    return true;
   }
 
   push(msg: SnapshotMsg, now: number): void {
@@ -103,16 +119,29 @@ export class SnapshotBuffer {
     const to = this.snapshots[i + 1] ?? from;
     const span = to.tick - from.tick;
     const t = span > 0 ? Math.min(Math.max((renderTick - from.tick) / span, 0), 1) : 0;
+    const spanSeconds = (span * this.tickMs) / 1000;
+    // Past the newest snapshot: carry on along the velocity, briefly.
+    const ahead =
+      span === 0
+        ? (Math.min(Math.max(renderTick - from.tick, 0), MAX_EXTRAPOLATION_TICKS) * this.tickMs) /
+          1000
+        : 0;
 
     const entities: EntityFrame[] = [];
     const target = new Vector3();
     const targetRot = new Quaternion();
     for (const [id, next] of to.entities) {
       const prev = from.entities.get(id) ?? next; // just spawned: no history yet
+      const position =
+        span > 0
+          ? hermite(prev, next, t, spanSeconds)
+          : new Vector3()
+              .fromArray(next.position)
+              .addScaledVector(target.fromArray(next.velocity), ahead);
       entities.push({
         id,
         kind: next.kind,
-        position: new Vector3().fromArray(prev.position).lerp(target.fromArray(next.position), t),
+        position,
         velocity: new Vector3().fromArray(prev.velocity).lerp(target.fromArray(next.velocity), t),
         orientation: new Quaternion()
           .fromArray(prev.orientation)
@@ -122,4 +151,25 @@ export class SnapshotBuffer {
     }
     return { entities, players: to.players, ships: to.ships, mission: to.mission };
   }
+}
+
+/**
+ * Cubic Hermite between two states `seconds` apart: matches both positions
+ * and both velocities, where a straight lerp kinks at every snapshot.
+ */
+function hermite(a: EntityState, b: EntityState, t: number, seconds: number): Vector3 {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = (t3 - 2 * t2 + t) * seconds;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = (t3 - t2) * seconds;
+  const out = new Vector3();
+  for (let k = 0; k < 3; k++) {
+    out.setComponent(
+      k,
+      h00 * a.position[k]! + h10 * a.velocity[k]! + h01 * b.position[k]! + h11 * b.velocity[k]!,
+    );
+  }
+  return out;
 }

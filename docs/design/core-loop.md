@@ -14,7 +14,7 @@ The research synthesis is [docs/research/README.md](../research/README.md). **De
 - **Crew:** up to four players in **two tugs**. Each tug has **two forward seats: pilot and cutter**. The pilot flies most of the time. The second player mans the cutter or does maintenance. The pilot can switch to the cutter seat, and a solo tug works with automation covering the empty seat.
 - **Voyage:** about 6.6 years to Titan, with all five belt stops. Arrival dates are fixed (§8).
 - **Time:** no compressed clock. Everything you see runs in real time; days pass only when the docked crew chooses to wait, with a projection of what the drones will bring in (§1).
-- **View: first-person only.** There will be no third-person or chase camera. Every player sees the game from their seat in the cockpit (§3). Today's build still has the chase camera until the cockpit replaces it (§9, step 3).
+- **View: first-person only.** There will be no third-person or chase camera. Every player sees the game from their seat in the cockpit (§3). The chase camera is gone (§9, step 3).
 - **Cockpit:** a clickable control surface. Aim at switches and screens and click them, with a focus mode for detailed work (§3).
 - **Look:** aerospace that wears in, stylised sci-fi screens, a safety orange accent, and an international agency as the builder. See [visual-identity.md](visual-identity.md).
 - **Leaving:** a whole-crew vote at the docked board, once every line's floor is met. The window closing overrides any holdout (§1).
@@ -383,7 +383,7 @@ In rough build order:
    - **HUD.** Tugs refuel in the delivery zone. The HUD shows tonnes, Δv, speed against the limit, and a bingo mark (the propellant needed to get home).
    - **One interim.** Refuelling draws on the Meridian's stores, counted as "propellant issued" on the mission panel. It moves to the water line with the burn window (step 4).
 3. **Cockpit** (the cutter and maintenance work build on it):
-   - stages 0–2 of the cockpit note: a `Cockpit` empty and a two-seat interior model, the cockpit camera **replacing** the chase camera (no view toggle), the two-pass render, and client-side prediction of the ship's attitude;
+   - stages 0–2 of the cockpit note (**done**, on whitebox models until the final tug lands): a two-seat whitebox cab, the seat camera **replacing** the chase camera (no view toggle), mouse look under pointer lock with the head clamped in the seat, thrust toward the line of sight, the cab drawn in its own pass, client-side prediction of the tug's attitude (`Rules.turnRate`), and Hermite smoothing of snapshot positions. Departure is now watched from the seat inside the bay until the feeds exist;
    - external camera feeds and the helmet HUD, moved forward from stage 4, since without a chase view they're needed from the start;
    - then stage 4: screens, the reticle raycast, focus mode, the UI action channel and `ClientMsg::Interact`.
 4. **Burn window:**

@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { SunLight } from "three/addons/lights/SunLight.js";
 
 import type { AsteroidField } from "../game/field";
@@ -9,13 +8,14 @@ import type { EntityId } from "../net/protocol/EntityId";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { Resource } from "../net/protocol/Resource";
 import type { Rules } from "../net/protocol/Rules";
+import type { Seat } from "../net/protocol/Seat";
 import { AsteroidRenderer } from "./asteroids";
 import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "./backdrop";
+import { Cockpit } from "./cockpit";
 import { FrameTimer, type FrameStats } from "./frame-timer";
 import { GravelRenderer } from "./gravel";
 import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
 import { LandmarkRenderer } from "./landmarks";
-import { loadModels } from "./models";
 import { MothershipRenderer } from "./mothership";
 import { Particles } from "./particles";
 import { type LightingQuality, PostProcess } from "./post";
@@ -23,15 +23,12 @@ import { createRockTextures } from "./rock-textures";
 import { ShipRenderer } from "./ships";
 import { Sky } from "./sky";
 
-/** Chase-camera distance in normal flight, and when watching the departure. */
-const FLIGHT_DISTANCE = 48;
-const CINEMATIC_DISTANCE = 720;
 /**
- * The camera orbits a point this far above the ship, so the ship sits low in
- * frame and the line of sight (which is also "forward" for thrust) runs past
- * it rather than down at it.
+ * Horizontal field of view, the way first-person games quote it. The
+ * vertical one follows from the window's shape, within VERTICAL_FOV_LIMITS.
  */
-const LOOK_ABOVE = 7;
+const HORIZONTAL_FOV = 100;
+const VERTICAL_FOV_LIMITS = [45, 90] as const;
 
 /** The sun at the belt: one hard light. Shadows reach this far from the camera. */
 const SUN_COLOR = 0xfff3ea;
@@ -55,11 +52,17 @@ export interface ViewState {
   frame: Frame | null;
   /** The tug the local player is aboard: the floating origin follows it. */
   ownShip: EntityId | null;
+  /**
+   * Where the local player sits and looks: the seat, the head's turn from
+   * straight ahead, and the tug's attitude (its `frame` entity should
+   * already carry the same). Null when not aboard a tug: then `gaze` is
+   * where the camera looks, from the delivery zone.
+   */
+  seat: { seat: Seat; head: THREE.Quaternion; attitude: THREE.Quaternion } | null;
+  gaze: THREE.Quaternion;
   field: AsteroidField;
   /** Emphasise the delivery zone (0..1). */
   dockEmphasis: number;
-  /** Pull the camera out to watch the mothership leave. */
-  cinematic: boolean;
 }
 
 export interface DrawnRock {
@@ -82,10 +85,13 @@ export interface ScreenPoint {
  * Owns the three.js renderer, camera and scene graph, and mirrors game state
  * into it.
  *
+ * First person only: the camera is the local player's eye in their seat,
+ * and their tug's cab is drawn over the world in a second pass (Cockpit).
+ *
  * Floating origin: everything is drawn relative to the local player's ship,
  * which sits at the scene origin. World coordinates can grow huge in a space
- * game; this keeps the numbers that reach the GPU small. The orbit camera
- * targets the origin, so it follows the ship for free.
+ * game; this keeps the numbers that reach the GPU small, and puts the eye
+ * within a few metres of the origin.
  */
 export class View {
   readonly camera: THREE.PerspectiveCamera;
@@ -96,7 +102,9 @@ export class View {
   private readonly post: PostProcess;
   private readonly frameTimer: FrameTimer;
   private readonly scene = new THREE.Scene();
-  private readonly controls: OrbitControls;
+  private readonly cockpit: Cockpit;
+  /** Whether the cab is drawn this frame: the local player is aboard a tug. */
+  private seated = false;
   private readonly timer = new THREE.Timer();
   private readonly sky: Sky;
   private readonly sun: Sun;
@@ -113,12 +121,6 @@ export class View {
   private readonly mothership = new MothershipRenderer();
   /** The belt's rocks round the field: scenery, but they shed dust too. */
   private readonly outskirts: OutskirtRock[] = planOutskirts();
-  private placedCamera = false;
-  private wasCinematic = false;
-  /** Orbit distance to restore after the cinematic. */
-  private flightDistance = FLIGHT_DISTANCE;
-  /** Orbit distance being eased toward, if any. */
-  private easeTarget: number | null = null;
   /** The field layout the dust was gathered for. */
   private dustGeneration = -1;
   private maxRenderPixels = DEFAULT_RENDER_PIXELS;
@@ -137,19 +139,13 @@ export class View {
     this.frameTimer = new FrameTimer(this.renderer.getContext());
 
     this.camera = new THREE.PerspectiveCamera(60, 1, 1, 200_000);
-    this.camera.position.set(-FLIGHT_DISTANCE, LOOK_ABOVE + 5, 0);
-
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    this.controls.enablePan = false;
-    this.controls.minDistance = 18;
-    this.controls.maxDistance = 1600;
-    this.controls.target.set(0, LOOK_ABOVE, 0);
 
     this.timer.connect(document); // pauses delta accumulation while the tab is hidden
 
     this.scene.background = new THREE.Color(0x010207);
-    this.scene.environment = createEnvironment(this.renderer);
+    const environment = createEnvironment(this.renderer);
+    this.cockpit = new Cockpit(environment, SUN_COLOR, SUN_INTENSITY);
+    this.scene.environment = environment;
     this.scene.environmentIntensity = 0.3;
     // Almost no fill: the shadow side of a rock should read as nearly black.
     this.scene.add(new THREE.HemisphereLight(0x6f7f9f, 0x15110d, 0.12));
@@ -191,11 +187,11 @@ export class View {
 
     window.addEventListener("resize", () => this.resize());
     this.resize();
+  }
 
-    void loadModels().then((models) => {
-      if (models.prospector) this.ships.setModel(models.prospector);
-      if (models.mothership) this.mothership.setModel(models.mothership);
-    });
+  /** The canvas the 3D view draws into; clicking it takes the mouse. */
+  get canvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
   }
 
   /**
@@ -224,7 +220,13 @@ export class View {
         this.renderer.getPixelRatio(),
       );
       this.frameTimer.beginGpu();
-      this.post.render(this.scene, this.camera, this.origin, now / 1000);
+      this.post.render(
+        this.scene,
+        this.camera,
+        this.origin,
+        now / 1000,
+        this.seated ? this.cockpit : null,
+      );
       this.frameTimer.endGpu();
       this.frameTimer.endFrame();
     });
@@ -304,19 +306,18 @@ export class View {
     else if (mothership) this.origin.copy(mothership.position).add(this.mothership.dockOffset);
     this.world.position.copy(this.origin).negate();
 
-    if (own && !this.placedCamera) {
-      // Start behind the ship, looking past it toward the belt.
-      const back = new THREE.Vector3(0, 0, 1).applyQuaternion(own.orientation);
-      this.camera.position
-        .copy(back.multiplyScalar(FLIGHT_DISTANCE))
-        .add(new THREE.Vector3(0, 14, 0));
-      this.placedCamera = true;
-    }
-    this.easeCameraDistance(state.cinematic, dt);
     // Settle this frame's camera now, before anything is projected through it
     // (markers, targeting). Left to the renderer, it would lag by a frame.
-    this.controls.update();
-    this.camera.updateMatrixWorld();
+    this.seated = own !== undefined && state.seat !== null;
+    if (this.seated && state.seat) {
+      const { seat, head, attitude } = state.seat;
+      this.cockpit.update(seat, head, attitude, SUN_DIRECTION);
+      this.cockpit.placeWorldCamera(this.camera, attitude);
+    } else {
+      this.camera.position.set(0, 0, 0);
+      this.camera.quaternion.copy(state.gaze);
+      this.camera.updateMatrixWorld();
+    }
 
     this.mothership.sync(
       mothership,
@@ -335,7 +336,7 @@ export class View {
         ...this.outskirts,
       ]);
     }
-    this.ships.sync(ships, states, (id) => this.rock(id), time, dt);
+    this.ships.sync(ships, states, (id) => this.rock(id), time, dt, own ? own.id : null);
     this.particles.update(dt);
   }
 
@@ -406,23 +407,6 @@ export class View {
     });
   }
 
-  /** Pulls the camera out for the cinematic and back in afterwards; otherwise leaves zoom to the player. */
-  private easeCameraDistance(cinematic: boolean, dt: number): void {
-    const offset = this.camera.position.clone().sub(this.controls.target);
-    const current = offset.length();
-    if (cinematic !== this.wasCinematic) {
-      this.wasCinematic = cinematic;
-      if (cinematic) this.flightDistance = current;
-      this.easeTarget = cinematic ? CINEMATIC_DISTANCE : this.flightDistance;
-      this.controls.autoRotate = cinematic;
-      this.controls.autoRotateSpeed = 0.35;
-    }
-    if (this.easeTarget === null) return;
-    const next = current + (this.easeTarget - current) * (1 - Math.exp(-1.2 * dt));
-    this.camera.position.copy(this.controls.target).addScaledVector(offset, next / current);
-    if (Math.abs(next - this.easeTarget) < 0.5) this.easeTarget = null;
-  }
-
   private resize(): void {
     const { innerWidth: width, innerHeight: height } = window;
     const pixelRatio = Math.min(
@@ -430,8 +414,15 @@ export class View {
       Math.sqrt(this.maxRenderPixels / Math.max(width * height, 1)),
     );
     this.renderer.setPixelRatio(pixelRatio);
-    this.camera.aspect = width / height;
+    const aspect = width / Math.max(height, 1);
+    const halfWidth = Math.tan(THREE.MathUtils.degToRad(HORIZONTAL_FOV) / 2);
+    this.camera.fov = THREE.MathUtils.clamp(
+      THREE.MathUtils.radToDeg(2 * Math.atan(halfWidth / aspect)),
+      ...VERTICAL_FOV_LIMITS,
+    );
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+    this.cockpit.setProjection(this.camera.fov, aspect);
     this.renderer.setSize(width, height);
     this.post.setSize(width, height, pixelRatio);
     this.particles.setViewport(height * pixelRatio, this.camera.fov);

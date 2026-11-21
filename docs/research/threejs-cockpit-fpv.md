@@ -17,6 +17,8 @@ Scope: how to give each player a first-person view from inside their Prospector 
 >
 > When a tug is stowed, the player stays in their seat, and the screens show the Meridian's external feeds. That includes watching the departure, which today uses a pulled-back cinematic camera.
 
+> **Implemented, 2026-11-21: stages 0–2, on whitebox models.** `render/whitebox.ts` builds the tug, its cab and the Meridian in code (no glTF yet). `render/cockpit.ts` is the cab scene and seat camera; `render/post.ts` draws the cab into its own MSAA target and lays it over the world in the composite (after haze and bloom, before the sun's glare, and the cab's frames block the sun's disc). `game/look.ts` is the world-stabilised gaze with head clamps, `input/pointer.ts` the pointer lock, `game/attitude.ts` the attitude prediction (the server sends `turnRate` and `minThrustToTurn` in `Rules`), and `game/snapshots.ts` interpolates positions with Hermite curves and extrapolates up to 1.5 ticks. Horizontal FOV is fixed at 100° for now. Not done yet: the FOV and sensitivity settings, zoom, camera feeds, the helmet HUD, shake and the rest of stage 3.
+
 ## TL;DR
 
 **Yes, this is straightforward in three.js.** It also fits the current architecture without server changes for the first version. Key decisions:

@@ -32,6 +32,8 @@ export class Ui {
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
   showSettings = $state(false);
+  /** Whether the mouse is captured for looking around (a click on the view takes it). */
+  pointerLocked = $state(false);
   settings = $state.raw<Settings>(loadSettings());
 
   /** Applies a change and saves it, so it survives a reload. */

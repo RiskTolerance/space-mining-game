@@ -1,14 +1,17 @@
 import "./style.css";
 
 import { mount } from "svelte";
-import { Vector3 } from "three";
+import { Quaternion, Vector3 } from "three";
 
+import { Attitude } from "./game/attitude";
 import { controls, holder, otherSeat, SEATS } from "./game/crew";
 import { AsteroidField } from "./game/field";
 import { totalTonnes } from "./game/resources";
 import { type Frame, SnapshotBuffer } from "./game/snapshots";
+import { Look, MOUSE_SENSITIVITY } from "./game/look";
 import { pickTarget, type Target } from "./game/targeting";
 import { boostHeld, Keyboard, miningHeld, movementAxes } from "./input/keyboard";
+import { Pointer } from "./input/pointer";
 import { Connection } from "./net/connection";
 import type { EntityId } from "./net/protocol/EntityId";
 import type { PlayerId } from "./net/protocol/PlayerId";
@@ -44,6 +47,10 @@ const view = new View(element("app"));
 const ui = new Ui();
 mount(App, { target: element("ui"), props: { ui } });
 const keys = new Keyboard(window);
+// The mouse is for looking; while a menu is open it's for the menu.
+const pointer = new Pointer(view.canvas, () => !ui.showSettings);
+const look = new Look();
+const attitude = new Attitude();
 const snapshots = new SnapshotBuffer();
 const field = new AsteroidField();
 
@@ -84,6 +91,13 @@ interface Control {
   key: string;
 }
 let lastControlKey = "";
+/** Which seat of which tug the view is in; a new one starts looking straight ahead. */
+let lastSeatKey = "";
+/**
+ * What this client is asking the tug to do this frame, sent or not (input
+ * goes out at most once a tick). The attitude prediction runs on it.
+ */
+const intent = { thrust: new Vector3(), aim: new Vector3() };
 
 const connection = new Connection(serverUrl(), {
   onMessage(msg) {
@@ -108,6 +122,7 @@ const connection = new Connection(serverUrl(), {
         field.clear();
         lastInput = NO_INPUT; // fresh seat on the server
         lastControlKey = "";
+        lastSeatKey = "";
         lastFrame = null; // the old world, read with the new player id, would mislead
         lastOwnShip = null;
         break;
@@ -155,7 +170,7 @@ document.addEventListener("visibilitychange", () => {
 
 // Dev-only handle for poking at state from the console.
 if (import.meta.env.DEV) {
-  Object.assign(window, { game: { view, field, snapshots, keys } });
+  Object.assign(window, { game: { view, field, snapshots, keys, look, attitude } });
 }
 
 /**
@@ -165,18 +180,22 @@ if (import.meta.env.DEV) {
  * state goes out straight away.
  */
 function sendInput(now: number, target: Target | null, control: Control): void {
-  const reseated = control.key !== lastControlKey;
-  if (!reseated && now - lastInputAt < inputIntervalMs) return;
   const fly = control.flying && control.pilot;
   const cut = control.flying && control.cutter;
-  const thrust = fly
-    ? movementAxes(keys, new Vector3()).applyQuaternion(view.camera.quaternion)
-    : null;
+  // Thrust is relative to where you look, not to the tug: W burns toward
+  // your line of sight, and the nose swings round onto it.
+  if (fly) movementAxes(keys, intent.thrust).applyQuaternion(look.gaze);
+  else intent.thrust.set(0, 0, 0);
+  // The nose follows the aim only while thrusting, so leave it out otherwise:
+  // looking around shouldn't send anything.
+  if (intent.thrust.lengthSq() > 0) look.forward(intent.aim);
+  else intent.aim.set(0, 0, 0);
+
+  const reseated = control.key !== lastControlKey;
+  if (!reseated && now - lastInputAt < inputIntervalMs) return;
   const input: SentInput = {
-    thrust: thrust ? thrust.toArray() : NO_INPUT.thrust,
-    // The nose follows the aim only while thrusting, so leave it out otherwise:
-    // looking around shouldn't send anything.
-    aim: thrust && thrust.lengthSq() > 0 ? view.aim(new Vector3()).toArray() : NO_INPUT.aim,
+    thrust: intent.thrust.toArray(),
+    aim: intent.aim.toArray(),
     boost: fly && boostHeld(keys),
     mine: cut && miningHeld(keys) && target?.inRange && target.inArc ? target.asteroid.id : null,
   };
@@ -203,10 +222,13 @@ let lastHudAt = -Infinity;
 const shipPosition = new Vector3();
 const aim = new Vector3();
 const nose = new Vector3();
+const serverAttitude = new Quaternion();
 
 view.start((dt, now) => {
   if (keys.wasPressed("Backquote")) ui.showDebug = !ui.showDebug;
   if (keys.wasPressed("Escape")) ui.showSettings = !ui.showSettings;
+  if (ui.showSettings) pointer.release();
+  if (ui.pointerLocked !== pointer.locked) ui.pointerLocked = pointer.locked;
   view.setMaxRenderPixels(renderPixels(ui.settings.resolution));
   const bloom = bloomLevel(ui.settings.bloom);
   view.setBloom(bloom.strength, bloom.glare);
@@ -247,13 +269,37 @@ view.start((dt, now) => {
     if (other && seat) connection.send({ type: "takeSeat", ship: other.id, seat });
   }
 
+  // Our tug's attitude, predicted from what we're asking of it (see Attitude).
+  // Everything downstream, the camera and the laser's arc included, uses it.
+  const seatKey = me && ownShip ? `${me.ship}:${me.seat}` : "";
+  if (seatKey !== lastSeatKey) attitude.reset();
+  if (ownShip && rules) {
+    if (!snapshots.latestOrientation(ownShip.id, serverAttitude)) {
+      serverAttitude.copy(ownShip.orientation);
+    }
+    attitude.update(dt, serverAttitude, intent.thrust, intent.aim, myShip?.docked ?? true, rules);
+    ownShip.orientation.copy(attitude.orientation);
+  }
+  if (seatKey !== lastSeatKey) {
+    lastSeatKey = seatKey;
+    if (ownShip) look.reset(ownShip.orientation);
+  }
+  const mouse = pointer.take();
+  look.update(
+    mouse.dx * MOUSE_SENSITIVITY,
+    mouse.dy * MOUSE_SENSITIVITY,
+    ownShip ? ownShip.orientation : null,
+  );
+
   view.sync(
     {
       frame,
       ownShip: ownShipId,
+      seat:
+        me && ownShip ? { seat: me.seat, head: look.head, attitude: ownShip.orientation } : null,
+      gaze: look.gaze,
       field,
       dockEmphasis: hauling || mission?.phase === "recall" ? 1 : load > 0 ? 0.5 : 0,
-      cinematic: mission?.phase === "departing" || mission?.phase === "complete",
     },
     dt,
     now,
@@ -271,10 +317,10 @@ view.start((dt, now) => {
       // Hold on to the rock only while the laser is cutting it; otherwise follow
       // the line of sight, or a neighbouring rock would steal the next cut.
       const cutting = miningHeld(keys) ? myShip.mining : null;
-      target = pickTarget(field, shipPosition, view.aim(aim), laser, cutting);
+      target = pickTarget(field, shipPosition, look.forward(aim), laser, cutting);
     } else if (myShip.mining !== null) {
       // A pilot with a cutter aboard sees the rock being cut, and nothing else.
-      const cut = pickTarget(field, shipPosition, view.aim(aim), laser, myShip.mining);
+      const cut = pickTarget(field, shipPosition, look.forward(aim), laser, myShip.mining);
       target = cut?.asteroid.id === myShip.mining ? cut : null;
     }
   }

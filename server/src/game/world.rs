@@ -461,6 +461,8 @@ impl World {
             laser_arc: LASER_ARC,
             dock_offset: DOCK_OFFSET.into(),
             dock_range: DOCK_RANGE,
+            turn_rate: TURN_RATE,
+            min_thrust_to_turn: MIN_THRUST_TO_TURN,
         }
     }
 
