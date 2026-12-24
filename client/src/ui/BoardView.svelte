@@ -374,7 +374,7 @@
 
   <p class="text-xs leading-relaxed text-faint">
     Floor: the least the Meridian can leave with. Target: enough to arrive on time and owe nothing.
-    <br />Everyone connected has to vote the same way.
+    <br />Everyone connected has to vote the same way. Idle players are skipped.
     <Key label="←" /><Key label="→" /> turn the days, with <Key label="Shift" /> five at a time.
   </p>
 </div>

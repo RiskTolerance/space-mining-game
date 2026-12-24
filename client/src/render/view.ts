@@ -13,6 +13,7 @@ import type { Resource } from "../net/protocol/Resource";
 import type { Rules } from "../net/protocol/Rules";
 import type { Seat } from "../net/protocol/Seat";
 import { AsteroidRenderer } from "./asteroids";
+import { BayLights } from "./bay-lights";
 import { BlockRenderer } from "./blocks";
 import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "./backdrop";
 import { Cockpit, type FocusedScreen } from "./cockpit";
@@ -152,6 +153,7 @@ export class View {
   private readonly jetPuffs = new JetPuffs();
   private readonly decks: DeckRenderer;
   private readonly mothership = new MothershipRenderer();
+  private readonly bay = new BayLights();
   /** The belt's rocks round the field: scenery, but they shed dust too. */
   private readonly outskirts: OutskirtRock[] = planOutskirts();
   /** The field layout the dust was gathered for. */
@@ -197,7 +199,7 @@ export class View {
 
     const rockTextures = createRockTextures(this.renderer);
     this.post = new PostProcess(this.renderer, sun, rockTextures.noise);
-    this.cockpit = new Cockpit(environment, SUN_COLOR, SUN_INTENSITY, this.post.glare);
+    this.cockpit = new Cockpit(environment, SUN_COLOR, SUN_INTENSITY, this.post.glare, this.bay);
 
     this.sunLight = sun;
     this.sky = new Sky(rockTextures.noise);
@@ -206,8 +208,8 @@ export class View {
     if (this.planet) this.scene.add(this.planet.object);
 
     this.asteroids = new AsteroidRenderer(rockTextures);
-    this.blocks = new BlockRenderer(this.asteroids);
-    this.decks = new DeckRenderer(this.asteroids, this.blocks, this.cockpit);
+    this.blocks = new BlockRenderer(this.asteroids, this.bay);
+    this.decks = new DeckRenderer(this.asteroids, this.blocks, this.cockpit, this.bay);
     this.gravel = new GravelRenderer(rockTextures);
     this.landmarks = new LandmarkRenderer(rockTextures);
     this.ships = new ShipRenderer(this.particles);
@@ -262,6 +264,7 @@ export class View {
         this.renderer.getPixelRatio(),
       );
       this.frameTimer.beginGpu();
+      this.bay.drawShadows(this.renderer);
       this.post.render(
         this.scene,
         this.camera,
@@ -338,12 +341,16 @@ export class View {
 
   /** The tug the crew fly, for every tug and the local player's cockpit. */
   setTugModel(model: Model): void {
+    this.bay.light(model.scene);
+    this.bay.setTugModel(model);
     this.ships.setModel(model);
     this.cockpit.setModel(model);
   }
 
   /** The EEV Meridian. */
   setMeridianModel(model: Model): void {
+    this.bay.light(model.scene);
+    this.bay.setMeridianModel(model);
     this.mothership.setModel(model);
   }
 
@@ -393,6 +400,7 @@ export class View {
       state.dockEmphasis,
       this.cameraWorld(new THREE.Vector3()),
     );
+    this.bay.sync(mothership, ships, this.camera, this.origin);
     this.asteroids.sync(state.field, frame?.tick ?? 0, state.tickSeconds);
     this.decks.sync(this.renderer, ships, states, own ? own.id : null, dt);
     this.blocks.sync(blocks, frame?.blocks ?? []);

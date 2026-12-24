@@ -14,6 +14,7 @@ import { dockEmphasis, dockPoint, hudState, markerInput } from "./game/hud";
 import { JetWorks } from "./game/jets";
 import { Session } from "./game/session";
 import { findTarget } from "./game/targeting";
+import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
@@ -92,6 +93,7 @@ loadModel("meridian")
   .then((model) => view.setMeridianModel(model))
   .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
 
+watchActivity(window, () => session.send({ type: "active" }));
 window.addEventListener("blur", () => controls.release());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) controls.release();

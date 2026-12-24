@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -106,6 +106,11 @@ pub enum ClientMsg {
     /// Vote for the Meridian to leave now, or withdraw the vote. Refused
     /// while [`BoardState::leave_holds`] lists anything.
     VoteLeave { yes: bool },
+    /// The player touched the keys or the mouse. Clients send this every few
+    /// seconds while the player does anything at all, and
+    /// [`PlayerState::idle`] goes by it. Votes count as activity too. Controls
+    /// don't: a client also sends those by itself, when a seat changes hands.
+    Active,
 }
 
 /// Server → client.
@@ -292,6 +297,9 @@ pub struct PlayerState {
     /// The tug this player is aboard.
     pub ship: EntityId,
     pub seat: Seat,
+    /// The player hasn't touched the game for two minutes. Votes at the
+    /// departure board pass without them until they are back.
+    pub idle: bool,
 }
 
 /// The two forward seats in a tug.
@@ -1148,6 +1156,7 @@ mod tests {
         assert_eq!(decode_text(r#"{"type":"proposeWait","days":6}"#).unwrap(), ClientMsg::ProposeWait { days: 6.0 });
         assert_eq!(decode_text(r#"{"type":"voteWait","yes":true}"#).unwrap(), ClientMsg::VoteWait { yes: true });
         assert_eq!(decode_text(r#"{"type":"voteLeave","yes":false}"#).unwrap(), ClientMsg::VoteLeave { yes: false });
+        assert_eq!(decode_text(r#"{"type":"active"}"#).unwrap(), ClientMsg::Active);
         assert!(decode_text(r#"{"type":"nope"}"#).is_err());
         assert!(decode(&Message::Ping(Default::default())).is_none(), "control frames carry no message");
     }

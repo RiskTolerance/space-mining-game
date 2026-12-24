@@ -194,6 +194,7 @@ impl World {
         self.changed.clear();
         self.events.clear();
 
+        self.watch_for_idle(dt);
         self.keep_time(dt);
         self.work_berths(dt);
         self.fly_ships(dt);
@@ -248,8 +249,11 @@ impl World {
             })
             .collect();
 
-        let players =
-            self.players.iter().map(|(&id, p)| PlayerState { id, slot: p.slot, ship: p.ship, seat: p.seat }).collect();
+        let players = self
+            .players
+            .iter()
+            .map(|(&id, p)| PlayerState { id, slot: p.slot, ship: p.ship, seat: p.seat, idle: p.is_idle() })
+            .collect();
         let dock = self.mothership.dock_centre();
         let ships = self
             .ships

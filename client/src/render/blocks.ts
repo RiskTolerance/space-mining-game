@@ -4,7 +4,9 @@ import type { EntityFrame } from "../game/snapshots";
 import type { BlockState } from "../net/protocol/BlockState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Vec3 } from "../net/protocol/Vec3";
+import type { Resource } from "../net/protocol/Resource";
 import type { AsteroidRenderer } from "./asteroids";
+import type { BayLights } from "./bay-lights";
 
 /**
  * A freed block's chunk is a rock shape stretched to its box, slightly
@@ -25,10 +27,23 @@ export class BlockRenderer {
   readonly group = new THREE.Group();
 
   private readonly chunks = new Map<EntityId, THREE.Mesh>();
-  private readonly rocks: AsteroidRenderer;
 
-  constructor(rocks: AsteroidRenderer) {
-    this.rocks = rocks;
+  constructor(
+    private readonly rocks: AsteroidRenderer,
+    private readonly bay: BayLights,
+  ) {}
+
+  /**
+   * A chunk for block `id` as the world draws one: at the block's size, and
+   * lit by the Meridian's bay when the block is in there. Null while the
+   * rocks' shapes are still loading; the caller disposes the chunk's material.
+   */
+  chunk(resource: Resource, id: EntityId, halfExtents: Vec3): THREE.Mesh | null {
+    const chunk = this.rocks.chunk(resource, id);
+    if (!chunk) return null;
+    sizeChunk(chunk, halfExtents);
+    this.bay.lightMaterial(chunk.material as THREE.MeshStandardMaterial);
+    return chunk;
   }
 
   /** Where block `id` is drawn, if it is. */
@@ -52,9 +67,9 @@ export class BlockRenderer {
       let chunk = this.chunks.get(entity.id);
       if (!chunk) {
         const block = blocks.find((b) => b.id === entity.id);
-        chunk = block ? (this.rocks.chunk(block.resource, entity.id) ?? undefined) : undefined;
-        if (!chunk || !block) continue;
-        sizeChunk(chunk, block.halfExtents);
+        if (!block) continue;
+        chunk = this.chunk(block.resource, block.id, block.halfExtents) ?? undefined;
+        if (!chunk) continue;
         this.chunks.set(entity.id, chunk);
         this.group.add(chunk);
       }

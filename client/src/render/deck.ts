@@ -14,6 +14,7 @@ import type { Resource } from "../net/protocol/Resource";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { StowedBlock } from "../net/protocol/StowedBlock";
 import type { AsteroidRenderer } from "./asteroids";
+import type { BayLights } from "./bay-lights";
 import { type BlockRenderer, sizeChunk } from "./blocks";
 
 /** How long an unloaded block takes to leave the deck, s, and how far it goes, m. */
@@ -95,7 +96,9 @@ export class DeckRenderer {
     private readonly rocks: AsteroidRenderer,
     private readonly loose: BlockRenderer,
     private readonly cab: OwnTugScene,
+    bay: BayLights,
   ) {
+    bay.lightMaterial(this.worldStraps);
     cab.dress(this.ownStraps);
   }
 
@@ -179,12 +182,14 @@ export class DeckRenderer {
   private stow(deck: TugDeck, block: StowedBlock, settled: boolean): void {
     const caught = this.loose.take(block.id);
     let mesh = caught;
-    if (deck.own || !mesh) {
+    if (deck.own) {
       mesh = this.rocks.chunk(block.resource, block.id) ?? undefined;
       if (!mesh) return; // the rocks' shapes are still loading
       sizeChunk(mesh, block.halfExtents);
-      if (deck.own) this.cab.dress(mesh.material as THREE.MeshStandardMaterial);
+      this.cab.dress(mesh.material as THREE.MeshStandardMaterial);
     }
+    mesh ??= this.loose.chunk(block.resource, block.id, block.halfExtents) ?? undefined;
+    if (!mesh) return;
 
     // Where the block was last drawn, as seen from the tug as last drawn.
     let from: Pose | null = null;

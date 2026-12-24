@@ -558,6 +558,8 @@ export interface CabPass {
    * own render, it would break the screen's pass in two.
    */
   updateShadow(renderer: THREE.WebGLRenderer): void;
+  /** Takes the shadows the world casts on the tug, from the sun's `shadow` as drawn for `camera`. */
+  shadeFrom(shadow: SunLight["shadow"], camera: THREE.Camera): void;
 }
 
 /** What a material needs to add the sun's glare (see addGlare). */
@@ -982,6 +984,7 @@ export class PostProcess {
     // composite, as it was, it cost about 3 ms a frame at 1080p on an M3
     // Pro; this way, about 0.3 ms.
     if (cab) {
+      cab.shadeFrom(this.sun.shadow, camera);
       const autoClear = renderer.autoClear;
       renderer.autoClear = false;
       renderer.render(cab.scene, cab.camera);

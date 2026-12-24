@@ -22,7 +22,7 @@ The expedition ship as the game draws it. Of the three Meridian layouts studied 
 - **Materials:** reduced to the study's flat Principled values; the bump noise is dropped. A shader the study left unwired to its output (the flight deck's windscreen, which exported as white metal) is wired up. They're single-sided except the labels.
 - **Normals:** the study has 155 parts modelled inside out, which drew dark from outside, the habitat worst. The build turns every closed part outward and fails if any stay inverted.
 - **The drive truss:** the study leaves the drive standing 15 m clear of the thrust frame with nothing between them. The build's truss runs from the aft ends of the four thrust rails, through a ring at y -137, to four pads on the shadow shield's face, tapering as it goes. All four faces of both bays are cross-braced, and the reactor's service trunk and coolant mains run down the middle.
-- **Loose parts:** the study leaves parts hanging in space. `CORRECTIONS` in the build moves some onto the hull behind them (the landers' sensor housings and rails, shutters, the gas feed, service rails, flags, guide lights and number plates). `repairs` joins the rest: the power core and its conversion units, the nozzle's coil spines, the debris shield, the bunker's ice, two keel frames, and two radiator wings' booms.
+- **Loose parts:** the study leaves parts hanging in space. `CORRECTIONS` in the build moves some onto the hull behind them (the landers' sensor housings and rails, shutters, the gas feed, service rails, flags, guide lights and number plates). `repairs` joins the rest: the power core and its conversion units, the nozzle's coil spines, the debris shield, the bunker's ice, the keel frames, and the booms of four radiator wings (two run on to the thrust rails, two turn into the tanks' forward domes).
 - **Lettering** stands 3 cm off the surface behind it (`LETTERING_GAP`), so it doesn't flicker from a distance.
 - **Meshes:** joined per material, 23 in all, about 135k triangles. `meridian.glb` is about 5.3 MB.
 
@@ -32,10 +32,27 @@ The build fits out the ventral bay for the crews who start and finish every sort
 
 - **The walls** carry ribs, stringers, conduit, light strips, each berth's number and an umbilical arm. A second arm reaches down beside each tug from the service spine, under the seam between the two starboard hoods.
 - **The rear wall** has the crew airlock (a lit doorway with its door parked open beside it), lockers, the bay's control room and each berth's number, large enough to read from the approach.
-- **The mouth** has a numbered guide post between the berths, chevrons and a lit sill. Two lit guide booms per berth run 15 m out of the mouth, below the tugs' path, with the berth's number on a board across their far end.
+- **The mouth** has a numbered guide post between the berths, chevrons and a lit sill. Two lit guide booms per berth run 15 m out of the mouth, below the tugs' path, with the berth's number on a board under the bar across their far end, clear of the bar from inside and out.
 - **The cradles** are two pairs of pads under each tug. The build measures `assets/tug/tug.blend` and makes each pad as tall as the lowest part of the belly that passes over it, so the tugs rest within 5 mm of the pads and leave without scraping them.
 - **The way out:** the build fails if a docked tug clips anything, in its berth or leaving, or if anything stands within 2 m of its hull on either side or above for 60 m (`check_berths`). The deck is 1.4 m under a docked tug's crew module.
-- **The sun:** the game's shadow bias comes to about a metre, so sunlight leaks through thin walls onto whatever touches their inner faces. Slabs buried near the outer faces of the bay's walls and hoods keep the bay dark.
+- **The sun:** the game's shadow bias comes to about a metre, so sunlight leaks through thin walls onto whatever touches their inner faces. Slabs buried near the outer faces of the bay's walls and hoods keep the bay dark. The client also leaves the sun out of the bay's materials altogether up to 4 m inside the mouth.
+
+### The bay's light
+
+Four floodlights light the bay, in warm white (`client/src/render/bay-lights.ts`). Each stands at a `BayLight` empty and shines along the empty's -Z.
+
+| Lamp                       | Strength | Beam: full to / ends at | Lights                                               |
+| -------------------------- | -------- | ----------------------- | ---------------------------------------------------- |
+| `BayLight01`, `BayLight02` | 600 cd   | 34° / 66° off the axis  | each berth's tug, the deck round it, the nearer wall |
+| `BayLight03`               | 320 cd   | 30° / 66°               | the crew aisle, the airlock and the control room     |
+| `BayLight04`               | 800 cd   | 18° / 56°               | the mouth and the approach guides                    |
+
+- **The lamps aren't three.js lights.** A three.js light costs every lit material in the scene, asteroids included: four spotlights cost about 1 ms a frame out in the belt, where nobody sees them. The bay's lamps are a term added only to the Meridian's and the tugs' materials, and a fragment out of the lamps' reach costs one distance test. Baking the light into the model was ruled out because a tug moves through the bay and has to be lit by the lamps and shadow them.
+- **The lamps' shadows** come from the bay's part of the ship and from the tugs. The four shadow maps share one texture, and they're only redrawn while a tug moves within 66 m of the bay's mouth.
+- **The bounced light** (`FROM_DECK`, `FROM_CEILING`) stands in for the sky in the bay: warm from the lit deck, cool from the ceiling's strips, strongest over the deck and falling off into the corners. The sky's light eases back in from 8 m inside the mouth to 14 m outside.
+- **The cab** is drawn in a pass of its own, with its own sun (`client/src/render/cockpit.ts`). The cab's materials take the same lamps and bounced light, and read the world's sun shadow map, so the Meridian and the rocks shade the cab in the bay, at the mouth and anywhere in their shadows outside.
+- **Cost** (1080p, default settings, M3 Pro): too little to measure in the belt, and about 15% of a frame in the bay with the other tug in view, which is about 0.8 ms of a 5 ms frame. The machine was busy when this was measured, so trust the share more than the milliseconds. Looking ahead from a docked tug costs about a third of that, and a tug moving through the bay adds about 6% of a frame for the shadows.
+- **Changing the bay's shape** in `build.py` means changing `BAY` and `CASTERS` in `bay-lights.ts` to match.
 
 ### Anchors
 
@@ -56,7 +73,7 @@ The build fits out the ventral bay for the crews who start and finish every sort
 
 `CamBay` and `CamMouth` are framed for a 75° horizontal field of view (47° vertical at 16:9), `CamStern` and `CamKeel` for 60° (36° vertical).
 
-The `BayLight` empties mark where real lights would go, most useful first; the client doesn't light them yet. 200 cd in a warm white (`0xffe8d0`) reads well: point lights with a 45 m range at the first two, and spotlights with a 60 m range and a 1.15 rad cone at the others.
+The client's floodlights stand at the `BayLight` empties (see [The bay's light](#the-bays-light)).
 
 ### The server's files
 
@@ -89,7 +106,7 @@ The build also writes what the server needs, in the game's frame (nose -Z, up +Y
 ## Known gaps
 
 - **Lighting:** under level 1's sun, which comes mostly from behind the stern, the habitat's starboard flank is lit only at a grazing angle and sits in the radiator wings' shadow. Lighting it from the belt means turning the ship or the sun. That's an art-direction call ([belt-rendering.md](belt-rendering.md) sets the sun).
-- **The bay's surfaces are nearly black:** the strips, markings and numbers read from every seat, but the walls, arms and airlock door barely show until the client puts lights at the `BayLight` anchors. Each light would cost every lit material in the scene a little.
+- **Dark consoles in the berth:** the tug's roof keeps the floodlights off most of the pilot's console, which is charcoal, so a docked pilot sees the console mostly as a silhouette.
 - **Collisions:** holding thrust into the hull bounces the tug off it (`BOUNCE`) and burns propellant.
 - **Under a docked tug:** the server doesn't collide with the cradles, so a tug pushed down in its berth sinks into the pads by up to 0.15 m before the deck's margin stops it.
 - **The radiator wings:** two wings stand 2.9 m and 6.1 m off the hull. Their booms now cross those openings, but the openings stay open between the booms.
