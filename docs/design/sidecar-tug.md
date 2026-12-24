@@ -118,26 +118,29 @@ The figure's origin is the seated eye, with the tug's axes, so a copy placed at 
 
 | Node               | Origin             | Triangles | Draws |
 | ------------------ | ------------------ | --------- | ----- |
-| `Crew · Body`      | the eye            | 2,692     | 1     |
-| `Crew · Head`      | the neck's pivot   | 2,024     | 2     |
+| `Crew · Body`      | the eye            | 2,896     | 1     |
+| `Crew · Head`      | the neck's pivot   | 2,048     | 2     |
 | `Crew · Left arm`  | the left shoulder  | 1,088     | 1     |
 | `Crew · Right arm` | the right shoulder | 964       | 1     |
-| `Crew low`         | the eye            | 810       | 1     |
+| `Crew low`         | the eye            | 858       | 1     |
 
 - **`Crew low`** is the whole figure in one mesh, for the other tug's crew. Show either `Crew low` or the other four nodes, never both.
 - **A player's own head** must be hidden, because the camera is inside the helmet. The rest of the player's own figure can stay: the body and arms hide none of that seat's screens or repair controls.
-- **The head** can turn 90° either way, and tilt from 8° up to 10° down, before the helmet meets the headrest.
+- **The empty seat's harness** (`Harness · Pilot` or `Harness · Cutter` in the tug) must be hidden while the seat is taken, because the figure wears that harness: its straps leave the seat at the same slots and anchors.
+- **The head** can turn 90° either way. How far the head can tilt depends on the turn, and the build measures that: facing ahead, the helmet has 6° up before the headrest and 10° down before the collar. `Crew · Head` carries the limits as three glTF extras of equal length, in radians, which three.js puts in `userData`: `turns`, the angles from ahead, 10° apart and the same to either side; and `up` and `down`, how far the head may tilt at each. A client can go straight from one row to the next. The limits leave 2° clear.
 - **Colours** are in the vertices (`COLOR_0`). The `Crew` material covers everything but the visor, which has the glossier `Crew visor`.
 - **The visor** is down. A face without eyes looked like a mannequin's from the other seat, 1.9 m away, as soon as the head turned. `VISOR_DOWN = False` in the build raises it.
 - **What the crew wear:** a five-point harness that leaves the seat at its own strap slots, with an adjuster and an orange pull tab on each shoulder; a headset with its lead plugged in at the chest; a kneeboard on the left thigh; pens on the left sleeve; and a wristwatch.
 
 The build puts the figure in both seats of the tug and stops if:
 
-- the figure cuts into anything of the seat or the controllers but the padding, the webbing and the grips it holds;
-- a finger, a boot or the body's weight is more than 4 mm off its grip, tread or cushion (the right index finger lies along the stick, off the trigger);
+- the figure cuts into anything of the seat or the controllers but the padding and the grips it holds, or goes more than 3 cm into those;
+- a finger, an elbow, a boot, the body's weight or a strap is more than 4 mm off its grip, armrest, tread, cushion, slot or anchor (the right index finger lies along the stick, off the trigger);
+- a part of the figure floats, a trouser leg comes through its boot, webbing cuts into the suit, or a strap is laid where there's nothing under it;
+- the head can't tilt 5° up and 6° down at every turn;
 - the crew take either seat's clear glass below the cab's own limit, or hide a screen or a repair control from its seat;
-- the figure is over 7,000 triangles, or `Crew low` over 850;
-- the exported file lacks a node or its colours.
+- the figure is over 7,000 triangles, or `Crew low` over 900;
+- the exported file lacks a node, its colours or the head's limits.
 
 ## Screens and controls
 
@@ -251,5 +254,4 @@ It confirmed:
 - Looking back over your shoulder (past about 110°), the seat backs fill much of the view. The eye doesn't move as the head turns.
 - The screens are dark glass until the game draws them.
 - The cab's lettering is set in macOS's DIN faces, like the client's. The visual identity's Sofia Sans Extra Condensed isn't in the repository yet.
-- The empty seat's harness is part of the tug's interior, so a little of its lap belt shows beside a seated crew member's hips.
 - In shadow the cab is lit by one dim cabin light behind the seats, so the pump grips and valve handles are dark red on black there. Their luminous ticks still show which way each is turned.

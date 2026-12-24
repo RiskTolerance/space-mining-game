@@ -18,7 +18,9 @@ Headless:
     Blender -b --factory-startup --python-exit-code 1 --python assets/crew/build.py
 Saves assets/crew/crew.blend and exports client/public/models/crew.glb. The
 build stops if the figure cuts into anything of the seat but its padding, comes
-off the grips, the treads or the cushion, or is over budget.
+off the grips, the treads, the armrests or the cushion, has a loose part, or is
+over budget. It measures how far the head can tilt at each turn, and exports
+that with `Crew · Head`.
 
 The figure takes its flat colours from its vertices and has one material, plus a
 glossy one for the visor. So each node is one draw, and the head two.
@@ -26,13 +28,13 @@ glossy one for the visor. So each node is one draw, and the head two.
 
 from importlib.util import module_from_spec, spec_from_file_location
 import json
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 from pathlib import Path
 
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
@@ -48,19 +50,20 @@ _spec.loader.exec_module(tug)
 COLOURS = {
     "Suit": "#9DABAF",
     "Suit panel": "#55636B",
-    "Strap": "#E4DECD",
+    "Strap": tug.PALETTE["Cream"][0],  # the webbing of the seat's own harness
     "Metal": "#9A9C98",
     "Buckle": "#EF5B27",
     "Glove": "#7C878A",
     "Boot": "#454E53",
     "Helmet": "#E2DFD6",
     "Trim": "#30373C",
+    "Well": "#12171B",  # the dark inside the collar, seen while the head is hidden
     "Visor": "#141D24",
     "Skin": "#A9775A",
 }
 ROUGHNESS = {"Crew": 0.72, "Crew visor": 0.16}
 VISOR_DOWN = True  # over the eyes; raised, it shows a face with no eyes in it
-BUDGET = {"figure": 7000, "low": 850}  # triangles
+BUDGET = {"figure": 7000, "low": 900}  # triangles
 NODES = ("Crew · Body", "Crew · Head", "Crew · Left arm", "Crew · Right arm")
 LOW = "Crew low"
 NECK = Vector((0, -0.095, -0.135))
@@ -69,6 +72,7 @@ SHOULDER_LEFT = Vector((-SHOULDER.x, SHOULDER.y, SHOULDER.z))
 
 _low = False  # building the low version
 _pieces = {}  # node name: its objects
+_missed = []  # straps and fittings laid where there's nothing under them
 _paint = {}  # object name: a function from a face's middle and normal to a colour, or None for the object's own
 
 
@@ -154,31 +158,44 @@ def surface(objects):
     return BVHTree.FromPolygons(vertices, faces)
 
 
-def strap(node, name, tree, path, width=0.044, lift=0.004, colour="Strap"):
-    """Webbing laid over a surface: `path` rows are (point outside it, direction to press it on)."""
+def strap(node, name, tree, path, width=0.044, lift=0.004, colour="Strap", lead=(), tail=()):
+    """Webbing laid over a surface: `path` rows are (point outside it, direction to press it on).
+
+    `lead` and `tail` are the parts before and after that hang free or lie on something else, as rows of
+    (point, which way the outer side faces).
+    """
     rows = smooth(path, min(5, len(path)) if _low else len(path) * 2 - 1)
     starts, ways = [Vector(r[:3]) for r in rows], [Vector(r[3:6]).normalized() for r in rows]
+    if _low:
+        lead, tail = lead[:: max(len(lead) - 1, 1)], tail[:: max(len(tail) - 1, 1)]
 
     def lay(start, way, gap):
         hit = tree.ray_cast(start, way, 0.5)[0]
-        return start if hit is None else hit - way * gap
+        if hit is None:
+            _missed.append(f"{name!r} has nothing under it at {tuple(round(v, 3) for v in start)}" + (" (low)" if _low else ""))
+            return start
+        return hit - way * gap
 
-    middle = [lay(p, way, lift) for p, way in zip(starts, ways)]
-    rings = []
-    for i, way in enumerate(ways):
-        along = (middle[min(i + 1, len(rows) - 1)] - middle[max(i - 1, 0)]).normalized()
-        across = along.cross(-way).normalized() * width / 2
-        # Each edge finds the surface for itself, so the webbing wraps a curve instead of cutting into it.
-        free = tree.ray_cast(starts[i], way, 0.5)[0] is None
-        edges = [middle[i] + side if free else lay(middle[i] + side - way * 0.12, way, lift / 2) for side in (-across, across)]
+    free = [[(Vector(p), Vector(n).normalized()) for p, n in part] for part in (lead, tail)]
+    middle = [p + n * lift / 2 for p, n in free[0]] + [lay(p, way, lift) for p, way in zip(starts, ways)] + [p + n * lift / 2 for p, n in free[1]]
+    out = [n for _, n in free[0]] + [-way for way in ways] + [n for _, n in free[1]]
+    first, rings = len(lead), []
+    for i, normal in enumerate(out):
+        along = (middle[min(i + 1, len(out) - 1)] - middle[max(i - 1, 0)]).normalized()
+        across = along.cross(normal).normalized() * width / 2
+        if first <= i < first + len(rows):
+            # Each edge finds the surface for itself, so the webbing wraps a curve instead of cutting into it.
+            edges = [lay(middle[i] + side + normal * 0.12, -normal, lift / 2) for side in (-across, across)]
+        else:
+            edges = [middle[i] + side - normal * lift / 2 for side in (-across, across)]
         rings.append([edges[0], edges[1], middle[i]])
     # The body bulges between those points: push the webbing out until its faces clear it too.
     for _ in range(12):
-        for (a, b), way in zip(zip(rings, rings[1:]), ways):
+        for (a, b), way in zip(zip(rings[first:], rings[first + 1 : first + len(rows)]), ways):
             for m, n in ((0, 2), (2, 1)):
                 corners = (a[m], a[n], b[m], b[n])
-                for f in (0, 0.25, 0.5, 0.75, 1):
-                    for g in (0, 0.25, 0.5, 0.75, 1):
+                for f in (k / 8 for k in range(9)):
+                    for g in (k / 6 for k in range(7)):
                         weights = ((1 - f) * (1 - g), (1 - f) * g, f * (1 - g), f * g)
                         point = sum((c * w for c, w in zip(corners, weights)), Vector())
                         hit = tree.ray_cast(point - way * 0.12, way, 0.12 + lift / 2)[0]
@@ -194,6 +211,9 @@ def strap(node, name, tree, path, width=0.044, lift=0.004, colour="Strap"):
 def fitting(node, name, tree, start, way, along, size, high, colour, lift=0.0):
     """A small flat part on a surface: found from `start` along `way`, `size` across and along, `high` above it."""
     out, seat = -Vector(way).normalized(), tree.ray_cast(Vector(start), Vector(way).normalized(), 0.5)[0]
+    if seat is None:
+        _missed.append(f"{name!r} has nothing under it at {tuple(round(v, 3) for v in start)}")
+        seat = Vector(start)
     along = (Vector(along) - out * out.dot(Vector(along))).normalized()
     across = along.cross(out)
     corner = lambda x, y, z: seat + across * x * size[0] / 2 + along * y * size[1] / 2 + out * z
@@ -223,26 +243,31 @@ def body():
         thigh = [(at(i * 0.092, -0.120, 0.500), 0.084, 0.076), (at(i * 0.104, 0.060, 0.506), 0.084, 0.080),
                  (at(i * 0.118, 0.240, 0.522), 0.073, 0.072), (at(i * 0.126, 0.375, 0.528), 0.062, 0.062),
                  (at(i * 0.127, 0.440, 0.490), 0.058, 0.062), (at(i * 0.125, 0.490, 0.400), 0.056, 0.060),
-                 (at(i * 0.122, 0.560, 0.280), 0.051, 0.054), (at(i * 0.120, 0.640, 0.150), 0.042, 0.046)]
+                 (at(i * 0.122, 0.560, 0.280), 0.050, 0.053), (at(i * 0.120, 0.630, 0.160), 0.036, 0.040)]
+        if _low:
+            thigh[-1] = (at(i * 0.120, 0.640, 0.115), 0.042, 0.046)
         # A pad over the top of the knee and down the shin.
         pad = lambda p, n: "Suit panel" if 0.34 < p.y < 0.50 and n.y + n.z > 0.75 else None
         legs.append(add(node, limb("Leg", thigh, *((6, 6) if _low else (12, 14))), "Suit", pad))
         boot(node, i * 0.120)
     if _low:
-        belts(node, surface([torso, *legs]))
+        belts(node, [torso, *legs])
         return
 
-    # A collar that the helmet's neck seal sits in, and the suit's front closure.
-    collar = [(1.092, -0.046, -0.176, 0.082), (1.118, -0.036, -0.170, 0.074), (1.134, -0.032, -0.166, 0.069), (1.130, -0.040, -0.158, 0.061)]
-    add(node, skin("Collar", [oval(w - tug.EYE_HEIGHT, f, b, h, 16) for w, f, b, h in collar]), "Suit panel")
+    # A collar that the helmet's neck seal sits in, open and dark inside, and the suit's front closure.
+    collar = [(1.092, -0.046, -0.176, 0.082), (1.118, -0.036, -0.170, 0.074), (1.134, -0.032, -0.166, 0.069), (1.134, -0.037, -0.161, 0.0635),
+              (1.106, -0.040, -0.158, 0.060)]
+    inside = lambda p, n: "Well" if p.z < 1.130 - tug.EYE_HEIGHT and (abs(n.z) > 0.9 or n.x * p.x + n.y * (p.y + 0.099) < 0) else None
+    add(node, skin("Collar", [oval(w - tug.EYE_HEIGHT, f, b, h, 16) for w, f, b, h in collar]), "Suit panel", inside)
     tree = surface([torso, *legs])
     front = lambda u, w: ((u, 0.3, w - tug.EYE_HEIGHT), (0, -1, 0))
     strap(node, "Closure", tree, [front(0, w) for w in (1.060, 0.940, 0.820, 0.700)], 0.018, 0.0015, "Suit panel")
-    belts(node, tree)
-    # The headset's lead comes out of the collar and plugs in on the chest.
-    lead = [tree.ray_cast(Vector((u, 0.3, w - tug.EYE_HEIGHT)), Vector((0, -1, 0)))[0] + Vector((0, 0.005, 0)) for u, w in (
-        (0.046, 1.088), (0.044, 1.050), (0.047, 1.010), (0.046, 0.965), (0.044, 0.930))]
-    add(node, tug.tube("Headset lead", lead, 0.0035, "Slate", seg=5, bend=0.01), "Trim")
+    belts(node, [torso, *legs])
+    # The headset's lead comes up out of the collar, over its lip, and plugs in on the chest.
+    lead = [at(0.030, -0.066, 1.110), at(0.0365, -0.0505, 1.1345), at(0.0415, -0.0420, 1.1345), at(0.0455, -0.0345, 1.118)]
+    lead += [tree.ray_cast(Vector((u, 0.3, w - tug.EYE_HEIGHT)), Vector((0, -1, 0)))[0] + Vector((0, 0.005, 0)) for u, w in (
+        (0.048, 1.070), (0.047, 1.010), (0.046, 0.965), (0.044, 0.930))]
+    add(node, tug.tube("Headset lead", lead, 0.0032, "Slate", seg=5, bend=0.006), "Trim")
     fitting(node, "Headset plug", tree, *front(0.044, 0.918), (0, 0, 1), (0.022, 0.034), 0.014, "Trim")
     fitting(node, "Closure pull", tree, *front(0, 1.040), (0, 0, 1), (0.010, 0.024), 0.006, "Metal")
     # A kneeboard on the left thigh: a card, its clip, its lines and a pencil.
@@ -257,26 +282,30 @@ def body():
         fitting(node, "Kneeboard line", tree, *knee(-0.116 + 0.005 * (k == 3), 0.216 - 0.024 * k), (0, 1, 0), (0.070 - 0.022 * (k == 3), 0.004), 0.0140, "Trim")
 
 
-def belts(node, tree):
-    """The seat's five-point harness, worn: it leaves the seat where the empty seat's does."""
-    front = lambda u, w: ((u, 0.3, w - tug.EYE_HEIGHT), (0, -1, 0))
+def belts(node, suit):
+    """The seat's five-point harness, worn over the parts of the `suit`: it leaves the seat at the same slots and anchors as the empty seat's."""
+    tree = surface(suit)
+    up = lambda w: w - tug.EYE_HEIGHT
+    front = lambda u, w: ((u, 0.3, up(w)), (0, -1, 0))
     for i in (-1, 1):
-        shoulder = [((i * 0.085, -0.252, 1.30 - tug.EYE_HEIGHT), (0, 0.10, -1)), ((i * 0.090, -0.170, 1.30 - tug.EYE_HEIGHT), (0, 0, -1)),
-                    ((i * 0.094, -0.090, 1.30 - tug.EYE_HEIGHT), (0, 0, -1)), ((i * 0.094, 0.10, 1.12 - tug.EYE_HEIGHT), (0, -1, -0.8)),
+        shoulder = [((i * 0.106, -0.165, up(1.30)), (0, 0, -1)), ((i * 0.106, -0.090, up(1.30)), (0, 0, -1)), ((i * 0.100, 0.10, up(1.12)), (0, -1, -0.8)),
                     front(i * 0.088, 0.960), front(i * 0.070, 0.860), front(i * 0.050, 0.760), front(i * 0.030, 0.660)]
-        strap(node, "Shoulder strap", tree, shoulder)
-        lap = [((i * 0.40, -0.150, 0.500 - tug.EYE_HEIGHT), (-1 * i, 0, 0)), ((i * 0.34, -0.030, 0.720 - tug.EYE_HEIGHT), (-0.8 * i, -0.25, -0.75)),
-               ((i * 0.18, 0.20, 0.720 - tug.EYE_HEIGHT), (-0.3 * i, -1, -0.55)), ((i * 0.035, 0.30, 0.628 - tug.EYE_HEIGHT), (0, -1, 0))]
-        strap(node, "Lap belt", tree, lap)
+        rise = [(at(i * tug.STRAP_OUT, *p), n) for p, n in tug.STRAP_RISE]
+        worn = strap(node, "Shoulder strap", tree, shoulder, lead=rise)
+        lap = [((i * 0.40, -0.150, up(0.500)), (-1 * i, 0, 0)), ((i * 0.34, -0.030, up(0.720)), (-0.8 * i, -0.25, -0.75)),
+               ((i * 0.18, 0.20, up(0.720)), (-0.3 * i, -1, -0.55)), ((i * 0.035, 0.30, up(0.628)), (0, -1, 0))]
+        rise = [(at(i * u, d, w), (i * n[0], *n[1:])) for (u, d, w), n in tug.BELT_RISE[:3]]
+        strap(node, "Lap belt", tree, lap, lead=rise)
         if not _low:
             # An adjuster on each shoulder strap, and the pull tab that tightens it.
-            run = Vector((i * 0.018, 0, 0.100))
-            fitting(node, "Strap adjuster", tree, *front(i * 0.0835, 0.935), run, (0.056, 0.026), 0.017, "Metal")
-            strap(node, "Strap tail", tree, [front(i * u, w) for u, w in ((0.0820, 0.926), (0.0770, 0.898), (0.0735, 0.872))], 0.026, 0.012)
-            fitting(node, "Strap pull", tree, *front(i * 0.0725, 0.862), run, (0.030, 0.022), 0.018, "Buckle")
+            run, on = Vector((i * 0.018, 0, 0.100)), surface([worn, *suit])
+            strap(node, "Strap adjuster", on, [front(i * u, w) for u, w in ((0.0860, 0.944), (0.0835, 0.930))], 0.048, 0.003, "Metal")
+            loose = strap(node, "Strap tail", on, [front(i * u, w) for u, w in ((0.0820, 0.928), (0.0775, 0.902), (0.0735, 0.878))], 0.022, 0.003)
+            fitting(node, "Strap pull", surface([loose]), *front(i * 0.0740, 0.881), run, (0.026, 0.014), 0.004, "Buckle")
     if _low:
         return
-    strap(node, "Crotch strap", tree, [front(0, w) for w in (0.630, 0.595, 0.560)], 0.040)
+    down = [(at(0, 0.072, 0.470), (0, 1, 0.6)), (at(0, 0.100, 0.4215), (0, 0.5, 1)), (at(0, 0.121, 0.4200), (0, 0, 1))]
+    strap(node, "Crotch strap", tree, [front(0, w) for w in (0.630, 0.595, 0.560)], 0.038, tail=down)
     hit = tree.ray_cast(at(0, 0.3, 0.638), Vector((0, -1, 0)))[0]
     buckle = tug.lathe("Harness buckle", [(0, 0), (0.036, 0), (0.036, 0.012), (0.026, 0.020), (0, 0.020)], hit + Vector((0, 0.004, 0)), (0, 1, 0.1), "Livery", seg=12)
     add(node, buckle, "Buckle")
@@ -301,7 +330,7 @@ def boot(node, u):
         rings.append(ring)
     add(node, skin("Boot", rings), "Boot")
     if not _low:
-        shaft = [(at(u, 0.672, 0.090), 0.046, 0.052), (at(u, 0.650, 0.140), 0.047, 0.051), (at(u, 0.622, 0.196), 0.049, 0.053)]
+        shaft = [(at(u, 0.672, 0.090), 0.046, 0.052), (at(u, 0.647, 0.140), 0.049, 0.054), (at(u, 0.611, 0.200), 0.053, 0.059)]
         add(node, limb("Ankle", shaft, 12, 4), "Boot")
 
 
@@ -314,7 +343,7 @@ def arm(node, side):
     wrist = (at(0.369, 0.142, 0.712), 0.030, 0.028) if i > 0 else (at(-0.366, 0.138, 0.752), 0.031, 0.026)
     middle = (at(i * 0.354, 0.030, 0.684), 0.041, 0.040) if i > 0 else (at(-0.354, 0.028, 0.700), 0.041, 0.040)
     keys = [(at(i * 0.150, -0.112, 1.036), 0.050, 0.060), (at(i * 0.190, -0.112, 1.018), 0.063, 0.070), (at(i * 0.226, -0.114, 0.930), 0.058, 0.064),
-            (at(i * 0.268, -0.117, 0.810), 0.052, 0.056), (at(i * 0.318, -0.116, 0.700), 0.047, 0.051), (at(i * 0.337, -0.070, 0.650), 0.046, 0.047),
+            (at(i * 0.268, -0.117, 0.810), 0.052, 0.056), (at(i * 0.318, -0.116, 0.690), 0.047, 0.051), (at(i * 0.337, -0.070, 0.6375), 0.046, 0.047),
             middle, wrist]
     sleeve = add(node, limb("Sleeve", keys, *((6, 6) if _low else (12, 15)), side=(0, 1, 0.3)), "Suit")
     (right_hand if i > 0 else left_hand)(node)
@@ -354,7 +383,7 @@ def right_hand(node):
             (at(0.397, 0.226, 0.688), 0.046, 0.0145), (at(0.398, 0.248, 0.690), 0.040, 0.011)]
     add(node, limb("Palm", palm, *((6, 3) if _low else (12, 7)), side=(0, 0, 1)), "Glove")
     if _low:
-        add(node, limb("Fingers", [(at(0.392, 0.262, 0.685), 0.034, 0.012), (at(0.362, 0.288, 0.682), 0.034, 0.011), (at(0.334, 0.262, 0.682), 0.030, 0.009)],
+        add(node, limb("Fingers", [(at(0.397, 0.244, 0.688), 0.036, 0.012), (at(0.362, 0.288, 0.682), 0.034, 0.011), (at(0.334, 0.262, 0.682), 0.030, 0.009)],
                        5, 3, side=(0, 0, 1)), "Glove")
         return
     add(node, limb("Cuff", cuff, 12, 3, side=(0, 0, 1)), "Suit panel")
@@ -405,7 +434,7 @@ def head():
     if _low:
         eyes = lambda p, n: "Visor" if p.z > -0.03 else None
         add(node, skin("Face", [oval(z, f, b, h, 8, p) for z, f, b, h, p in (FACE[0], FACE[6], FACE[10], FACE[12])]), "Skin", eyes)
-        add(node, skin("Neck", [oval(z, f, b, h, 6) for z, f, b, h in ((-0.075, -0.045, -0.150, 0.056), (-0.17, -0.045, -0.165, 0.060))]), "Suit panel")
+        add(node, skin("Neck", [oval(z, f, b, h, 6) for z, f, b, h in ((-0.075, -0.045, -0.150, 0.056), (-0.19, -0.045, -0.165, 0.060))]), "Suit panel")
         shell(node, 8, (0, 2, 4, 7, 9))
         return
     face = [oval(z, f, b, h, 22, p) for z, f, b, h, p in FACE[3 if VISOR_DOWN else 1 :]]  # the helmet and visor hide the rest
@@ -458,8 +487,8 @@ def headset(node):
         curved(node, "Visor", "Visor", 0.003, ((0.046, 0.87), (0.012, 0.87), (-0.016, 0.82), (-0.032, 0.66)))
     else:
         curved(node, "Visor", "Visor", 0.006, ((0.112, 0.60), (0.092, 0.80), (0.066, 0.88), (0.046, 0.84)))
-    for i in (-1, 1):
-        cup = tug.lathe("Ear cup", [(0, 0), (0.036, 0), (0.038, 0.008), (0.032, 0.018), (0, 0.020)], (i * 0.094, -0.088, -0.018), (i, 0, 0), "Slate", seg=14)
+    for i in (-1, 1):  # each cup's pad presses on the head, which is what holds the helmet on
+        cup = tug.lathe("Ear cup", [(0, -0.023), (0.028, -0.023), (0.036, 0), (0.038, 0.008), (0.032, 0.018), (0, 0.020)], (i * 0.094, -0.088, -0.018), (i, 0, 0), "Slate", seg=12)
         add(node, cup, "Trim")
         pivot = tug.cyl("Visor pivot", 0.013, 0.010, (i * 0.108, -0.050, 0.048), (1, 0, 0), "Slate", verts=10)
         add(node, pivot, "Trim")
@@ -549,35 +578,114 @@ def crew_materials():
         material.use_backface_culling = True
 
 
-# What the figure may press into: the seat's padding and webbing, and the grips in the hands.
-SOFT = ("Seat cushion", "Seat bolster", "Seat back pad", "Seat back bolster", "Head rest", "Shoulder strap", "Lap belt", "Crotch strap",
-        "Harness buckle", "Armrest pad", "Stick grip", "Translation grip", "Foot tread rib")
+# What the figure may press into, and how far: the seat's padding, and the grips in the hands.
+SOFT = ("Seat cushion", "Seat bolster", "Seat back pad", "Seat back bolster", "Head rest", "Armrest pad", "Stick grip", "Translation grip", "Foot tread rib")
+PRESS = 0.030
+# Webbing goes into what holds it to the seat.
+HOLDERS = {"Shoulder strap": "Strap slot", "Crotch strap": "Strap slot", "Lap belt": "Lap belt anchor"}
+WEBBING = ("Shoulder strap", "Strap tail", "Lap belt", "Crotch strap", "Kneeboard strap", "Watch band")
+# Hands on the grips, elbows on the armrests, boots on the treads, weight on the cushion, straps at their slots and anchors.
+CONTACTS = (("Crew · Right arm", "Finger", "Stick grip"), ("Crew · Left arm", "Finger", "Translation grip"), ("Crew · Right arm", "Sleeve", "Armrest pad"),
+            ("Crew · Left arm", "Sleeve", "Armrest pad"), ("Crew · Body", "Boot", "Foot tread rib"), ("Crew · Body", "Torso", "Seat cushion"),
+            ("Crew · Body", "Shoulder strap", "Strap slot"), ("Crew · Body", "Crotch strap", "Strap slot"), ("Crew · Body", "Lap belt", "Lap belt anchor"))
 
 
 def fit(faults):
-    """Checks the figure in each of the tug's seats."""
-    graph = bpy.context.evaluated_depsgraph_get()
-    seats = [(ob, tug.cab_checks.Piece(ob, graph)) for ob in bpy.data.objects if ob.name in tug._cab]
-    parts = [(node, ob) for node in NODES for ob in _pieces[node]]
+    """Checks the figure in each of the tug's seats, whose own harness is out of the way."""
+    graph, checks = bpy.context.evaluated_depsgraph_get(), tug.cab_checks
+    stowed = {ob.name for name in tug.HARNESSES.values() for ob in bpy.data.collections[name].objects}
+    seats = [checks.Piece(ob, graph) for ob in bpy.data.objects if ob.name in tug._cab and ob.name not in stowed]
     for seat, s0 in tug.SEATS.items():
         eye = np.array(tug.cab(s0, 0, tug.EYE_HEIGHT))
-        near = [(p.name, p.tree()) for _, p in seats if (np.abs((p.lo + p.hi) / 2 - eye)[:1] < 0.9).all() and not p.name.startswith("Label")]
-        for node, ob in parts:
-            piece = tug.cab_checks.Piece(ob, graph)
-            piece.v = piece.v + eye
-            tree = piece.tree()
-            for name, other in near:
-                if not name.startswith(SOFT) and tree.overlap(other):
-                    faults.append(f"{node}'s {ob.name!r} cuts into the {seat}'s {name!r}")
-        # Contact: hands on the grips, boots on the treads, weight on the cushion.
-        for node, mine, theirs in (("Crew · Right arm", "Finger", "Stick grip"), ("Crew · Left arm", "Finger", "Translation grip"),
-                                   ("Crew · Body", "Boot", "Foot tread rib"), ("Crew · Body", "Torso", "Seat cushion")):
-            own = [tug.cab_checks.Piece(ob, graph) for ob in _pieces[node] if ob.name.startswith(mine)]
-            other = [tree for name, tree in near if name.startswith(theirs)]
-            for piece in own:
-                gap = min(tree.find_nearest(Vector(v + eye))[3] for v in piece.v for tree in other)
+        near = [p for p in seats if abs((p.lo + p.hi)[0] / 2 - eye[0]) < 0.9 and not p.name.startswith("Label")]
+        for node in NODES:
+            for ob in _pieces[node]:
+                piece = checks.Piece(ob, graph)
+                piece.v = piece.v + eye
+                for other in near:
+                    holder = next((b for a, b in HOLDERS.items() if piece.name.startswith(a)), None)
+                    if holder and other.name.startswith(holder) or not piece.tree().overlap(other.tree()):
+                        continue
+                    if not other.name.startswith(SOFT):
+                        faults.append(f"{node}'s {ob.name!r} cuts into the {seat}'s {other.name!r}")
+                        continue
+                    deep = max((other.tree().find_nearest(Vector(v))[3] for v in piece.v if checks.within(other, v)), default=0)
+                    if deep > PRESS:
+                        faults.append(f"{node}'s {ob.name!r} is {deep * 1000:.0f} mm into the {seat}'s {other.name!r}")
+        for node, mine, theirs in CONTACTS:
+            other = [p for p in near if p.name.startswith(theirs)]
+            for piece in (checks.Piece(ob, graph) for ob in _pieces[node] if ob.name.startswith(mine)):
+                piece.v = piece.v + eye
+                gap = min(0 if checks.within(p, v) else p.tree().find_nearest(Vector(v))[3] for v in piece.v for p in other)
                 if gap > 0.004 and not (mine == "Finger" and gap < 0.03 and piece.name in INDEX):
                     faults.append(f"{node}'s {piece.name!r} is {gap * 1000:.0f} mm off the {seat}'s {theirs}")
+
+
+def made(faults):
+    """Checks the figure itself: every part joined on, legs inside their boots, webbing on top of the suit."""
+    graph, checks = bpy.context.evaluated_depsgraph_get(), tug.cab_checks
+    faults += _missed
+    for nodes, close in ((NODES, 0.0015), ((LOW,), 0.0050)):
+        pieces = [checks.Piece(ob, graph) for node in nodes for ob in _pieces[node]]
+        front = [k for k, p in enumerate(pieces) if k == 0 or nodes == (LOW,) and p.name.startswith("Helmet")]  # the low helmet has no ear cups
+        held = set(front)
+        while front:
+            front = [k for k, p in enumerate(pieces) if k not in held and any(
+                checks.gap(pieces[j], p, close) <= close or checks.within(pieces[j], p.v[0]) for j in front)]
+            held.update(front)
+        faults += [f"{p.name!r} floats: nothing joins it to the figure" for k, p in enumerate(pieces) if k not in held]
+    pieces = [checks.Piece(ob, graph) for node in NODES for ob in _pieces[node]]
+    boots = [p for p in pieces if p.name.startswith(("Boot", "Ankle"))]
+    for p in pieces:
+        shaft = next((b for b in boots if b.name.startswith("Ankle") and (b.v[:, 0].mean() > 0) == (p.v[:, 0].mean() > 0)), None)
+        if p.name.startswith("Leg"):
+            rim = shaft.v[-12:]
+            up = np.cross(rim[3] - rim[0], rim[6] - rim[0])
+            spots = np.concatenate([p.v[p.t] * (np.array(w).reshape(3, 1) / 4) for w in ((4, 0, 0), (2, 2, 0), (0, 2, 2), (2, 0, 2), (2, 1, 1))]).sum(1)
+            depth = (rim.mean(0) - spots) @ (up * np.sign(up[2]) / np.linalg.norm(up))
+            out = sum(d > 0.002 and not any(checks.within(b, v) for b in boots) for d, v in zip(depth, spots))
+            if out:
+                faults.append(f"{p.name!r} comes through its boot at {out} points")
+        if p.name.startswith(WEBBING):
+            # The underside, a strap's first two points in each ring of three, may sink in: nobody sees it.
+            p.t = p.t[(p.t % 3 == 2).any(1) & (p.t // 3 != p.t[:, :1] // 3).any(1)]
+            faults += [f"{p.name!r} cuts into {q.name!r}" for q in pieces
+                       if q.name.startswith(("Torso", "Leg", "Sleeve", "Collar", "Helmet", "Neck")) and p.tree().overlap(q.tree())]
+
+
+TURN, STEP, ROOM = 90, 10, 2  # degrees: the furthest turn either way, between the turns measured, and left clear
+
+
+def head_limits():
+    """How far the head can tilt up and down at each turn from ahead to `TURN`, in degrees, before the helmet meets something."""
+    graph, checks = bpy.context.evaluated_depsgraph_get(), tug.cab_checks
+    eye = np.array(tug.cab(tug.SEATS["Pilot"], 0, tug.EYE_HEIGHT))
+    fixed = [checks.Piece(ob, graph) for node in NODES if node != "Crew · Head" for ob in _pieces[node]]
+    for ob in bpy.data.objects:
+        if ob.name in tug._cab and ob.name.startswith(("Seat back", "Head rest", "Strap slot")):
+            piece = checks.Piece(ob, graph)
+            piece.v = piece.v - eye
+            if abs(piece.v[:, 0].mean()) < 0.5:
+                fixed.append(piece)
+    around, _ = checks.joined(fixed)
+    helmet = [checks.Piece(ob, graph) for ob in _pieces["Crew · Head"] if not ob.name.startswith("Neck")]  # the neck turns in its collar
+    vertices, faces = [], []
+    for p in helmet:
+        faces += (p.t + len(vertices)).tolist()
+        vertices += [Vector(v) - NECK for v in p.v]
+
+    def clear(turn, tilt):
+        spin = Matrix.Rotation(radians(turn), 3, "Z") @ Matrix.Rotation(radians(tilt), 3, "X")
+        return not BVHTree.FromPolygons([spin @ v + NECK for v in vertices], faces, all_triangles=True).overlap(around)
+
+    def reach(turn, way, most):
+        return next((k - 1 for k in range(most + 1) if not (clear(turn, way * k) and clear(-turn, way * k))), most) - ROOM
+
+    fine = range(0, TURN + 1, STEP // 2)
+    measured = {turn: (reach(turn, 1, 45), reach(turn, -1, 45)) for turn in fine}
+    turns = range(0, TURN + 1, STEP)
+    # Between two rows the client goes straight from one to the other, so each row also covers its neighbourhood.
+    return list(turns), *([min(measured[t][k] for t in fine if abs(t - turn) < STEP) for turn in turns] for k in (0, 1))
 
 
 def sight(faults):
@@ -618,12 +726,15 @@ def sight(faults):
 
 
 def check_file():
-    """Reads the exported file back: every node is there, and every surface has its colours."""
+    """Reads the exported file back: every node is there, every surface has its colours, and the head its limits."""
     data = GLB.read_bytes()
     scene = json.loads(data[20 : 20 + int.from_bytes(data[12:16], "little")])
     nodes = {node["name"]: scene["meshes"][node["mesh"]]["primitives"] for node in scene["nodes"]}
     if set(nodes) != {*NODES, LOW} or not all("COLOR_0" in p["attributes"] for ps in nodes.values() for p in ps):
         raise SystemExit(f"{GLB.name} lacks a node or its colours: {sorted(nodes)}")
+    limits = next(node for node in scene["nodes"] if node["name"] == "Crew · Head").get("extras", {})
+    if not len(limits.get("turns", ())) == len(limits.get("up", ())) == len(limits.get("down", ())) > 1:
+        raise SystemExit(f"{GLB.name} lacks the head's limits: {limits}")
 
 
 INDEX = set()  # the finger that lies off the trigger
@@ -637,6 +748,7 @@ def main(save=True):
     crew_materials()
     _pieces.clear()
     _paint.clear()
+    _missed.clear()
     with tug.part("Pieces"):
         figure()
         _low = True
@@ -646,12 +758,19 @@ def main(save=True):
     fingers = [ob for ob in _pieces["Crew · Right arm"] if ob.name.startswith("Finger")]
     INDEX.add(max(fingers, key=lambda ob: max(v.co.y for v in ob.data.vertices)).name)
     faults = []
+    made(faults)
     fit(faults)
+    turns, up, down = head_limits()
+    if min(up) < 5 or min(down) < 6:
+        faults.append(f"the head can't tilt enough: {up}° up and {down}° down, turned {turns}°")
     sizes = sight(faults)
     origins = dict(zip(NODES, (Vector(), NECK, SHOULDER_LEFT, SHOULDER)))
     counts = {}
     for name in (*NODES, LOW):
         counts[name] = len(joined(name, origins.get(name, Vector()), _pieces[name]).data.polygons)
+    head = bpy.data.objects["Crew · Head"]
+    for name, angles in (("turns", turns), ("up", up), ("down", down)):
+        head[name] = [radians(a) for a in angles]
     totals = {"figure": sum(counts[n] for n in NODES), "low": counts[LOW]}
     faults += [f"the {name} has {totals[name]} triangles, over {most}" for name, most in BUDGET.items() if totals[name] > most]
     # Only the figure goes in the file; the tug was here to fit it to.
@@ -671,10 +790,10 @@ def main(save=True):
         bpy.ops.export_scene.gltf(
             filepath=str(GLB), export_format="GLB", use_selection=True, export_apply=True, export_yup=True, export_texcoords=False,
             export_normals=True, export_materials="EXPORT", export_vertex_color="ACTIVE", export_all_vertex_colors=False,
-            export_cameras=False, export_lights=False, export_animations=False,
+            export_cameras=False, export_lights=False, export_animations=False, export_extras=True,
         )
         check_file()
-    return {**counts, **totals, **sizes}
+    return {**counts, **totals, **sizes, "head turned": turns, "tilts up": up, "tilts down": down}
 
 
 if __name__ == "__main__" and bpy.app.background:

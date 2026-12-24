@@ -116,10 +116,22 @@ def gap(a, b, most):
     return least
 
 
+def closed(piece):
+    """Whether the piece's surface has no open edges, so that it has an inside."""
+    _, same = np.unique(np.round(piece.v, 6), axis=0, return_inverse=True)
+    corners = same.reshape(-1)[piece.t]
+    sides = np.sort(np.concatenate([corners[:, [0, 1]], corners[:, [1, 2]], corners[:, [2, 0]]]), axis=1)
+    return bool((np.unique(sides[sides[:, 0] != sides[:, 1]], axis=0, return_counts=True)[1] % 2 == 0).all())
+
+
 def within(piece, spot):
-    """Whether `spot` is inside the closed surface of `piece`."""
-    found, normal, *_ = piece.tree().find_nearest(Vector(spot))
-    return found is not None and (Vector(spot) - found).dot(normal) < 0
+    """Whether `spot` is inside `piece`, which a ray out of a closed surface crosses an odd number of times."""
+    if not ((piece.v.min(0) <= spot) & (np.array(spot) <= piece.v.max(0))).all() or not closed(piece):
+        return False
+    tree, at, way, crossed = piece.tree(), Vector(spot), Vector((0.267, 0.535, 0.802)), 0
+    while (hit := tree.ray_cast(at, way)[0]) is not None:
+        at, crossed = hit + way * 1e-6, crossed + 1
+    return crossed % 2 == 1
 
 
 def close_view(ob, switches):
