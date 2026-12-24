@@ -19,7 +19,7 @@
   <section>
     <h3 class="label text-dim">What the sensors report</h3>
     {#if tug.alerts.length === 0}
-      <p class="mt-2 text-sm text-dim">All five systems are normal.</p>
+      <p class="mt-2 text-sm text-dim">No alerts from any of the five systems.</p>
     {:else}
       <ul class="mt-2 border-t border-line-strong/40">
         {#each tug.alerts as alert (`${alert.system} ${alert.symptom}`)}

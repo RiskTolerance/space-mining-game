@@ -63,10 +63,12 @@
   const cutting = $derived(ship.cutting);
   const canCut = $derived(hud.playerId !== null && controls(ship, hud.playerId, "cutter"));
 
+  const idle = (player: number | null) => hud.players.some((p) => p.id === player && p.idle);
   const name = (player: number | null) => crewLabel(player, hud.players, hud.playerId);
+  /** Crewmates with that panel open and at work on it: an idle one is no help. */
   const others = (system: TugSystem | null) =>
     (tug?.panels ?? [])
-      .filter((use) => use.system === system && use.player !== hud.playerId)
+      .filter((use) => use.system === system && use.player !== hud.playerId && !idle(use.player))
       .map((use) => name(use.player));
 
   const pick = (system: TugSystem | null) => act({ kind: "openSystem", system });
@@ -208,7 +210,9 @@
           {#each tug.alerts.filter((a) => a.system === open) as note (note.symptom)}
             <p class="mt-1.5 text-[13px] text-ink">{alertText(note)}</p>
           {:else}
-            <p class="mt-1.5 text-[13px] text-dim">Everything here is normal.</p>
+            <p class="mt-1.5 text-[13px] text-dim">
+              No alerts here. Watch the trends: some faults show there first.
+            </p>
           {/each}
         </section>
       {/if}
@@ -245,7 +249,9 @@
             {cutting.auto ? "Hold fire" : "Give the auto-cutter the beam"}
           </PanelButton>
         {:else}
-          <span class="text-xs text-dim">{name(ship.cutter)} has the beam</span>
+          <span class="text-xs text-dim"
+            >{name(ship.cutter)}{idle(ship.cutter) ? " is idle, and" : ""} has the beam</span
+          >
         {/if}
       </div>
     </footer>

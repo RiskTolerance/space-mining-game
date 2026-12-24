@@ -115,6 +115,8 @@ impl Shift {
         if !(self.solo && self.repairing) {
             self.fly();
         }
+        self.world.touch(P1);
+        self.world.touch(self.engineer);
         self.world.step(DT);
         self.clock += DT;
         for (to, msg) in self.world.take_private() {

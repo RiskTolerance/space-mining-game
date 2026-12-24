@@ -71,6 +71,9 @@ pub struct Inputs<'a> {
     pub in_holds: Lines,
     /// Connected players.
     pub crew: &'a [PlayerId],
+    /// Those of the crew who have left the game alone for a while. A vote
+    /// passes without them.
+    pub idle: &'a [PlayerId],
     /// Every crewed tug is stowed in the bay.
     pub docked: bool,
     /// Some system keeps the Meridian here: nobody can vote to leave, and a
@@ -311,7 +314,7 @@ impl BurnWindow {
     }
 
     /// Advances one tick: moves the day on at the real rate, drops the votes
-    /// of anyone who left, and acts on the window closing, a unanimous vote to
+    /// of anyone who left, and acts on the window closing, an agreed vote to
     /// leave, or an agreed wait, in that order. No vote passes within
     /// `RETURN_GRACE` of a player dropping out of one.
     pub fn step(&mut self, input: &Inputs) -> Option<Event> {
@@ -344,13 +347,13 @@ impl BurnWindow {
             return Some(self.burn(LeaveReason::WindowClosed, input));
         }
         let counting = self.docked && self.grace <= 0.0;
-        if counting && unanimous(&self.leave_votes, input.crew) && self.leave_lit() {
+        if counting && agreed(&self.leave_votes, input) && self.leave_lit() {
             return Some(self.burn(LeaveReason::Voted, input));
         }
         if let Some(asked) = self.wait
             && counting
             && self.can_wait()
-            && unanimous(&self.wait_votes, input.crew)
+            && agreed(&self.wait_votes, input)
         {
             let from_day = self.day;
             let days = asked.min(self.days_left());
@@ -439,9 +442,12 @@ impl BurnWindow {
     }
 }
 
-/// Every connected player has voted. A solo player decides alone.
-fn unanimous(votes: &BTreeSet<PlayerId>, crew: &[PlayerId]) -> bool {
-    !crew.is_empty() && crew.iter().all(|p| votes.contains(p))
+/// Every connected player who isn't idle has voted. A solo player decides
+/// alone. With the whole crew idle nothing passes, so nobody comes back to a
+/// decision made while the cabs were empty.
+fn agreed(votes: &BTreeSet<PlayerId>, input: &Inputs) -> bool {
+    let mut present = input.crew.iter().filter(|p| !input.idle.contains(p)).peekable();
+    present.peek().is_some() && present.all(|p| votes.contains(p))
 }
 
 #[cfg(test)]
@@ -477,7 +483,7 @@ mod tests {
     }
 
     fn docked(held: Lines, crew: &[PlayerId]) -> Inputs<'_> {
-        Inputs { dt: DT, held, in_holds: Lines::ZERO, crew, docked: true, blocked: false }
+        Inputs { dt: DT, held, in_holds: Lines::ZERO, crew, idle: &[], docked: true, blocked: false }
     }
 
     fn burned(event: Option<Event>) -> Outcome {
@@ -578,6 +584,27 @@ mod tests {
         assert_eq!((window.board().wait, window.board().leave_votes), (None, vec![P1, P2]), "P1 came round");
         window.propose_wait(P2, 4.0);
         assert_eq!((window.board().wait_votes, window.board().leave_votes), (vec![P2], vec![P1]), "and P2 went back");
+    }
+
+    #[test]
+    fn votes_pass_without_idle_players_but_never_with_everyone_idle() {
+        let p = plan(StageId::MidBelt);
+        let held = plenty(&p);
+        let crew = [P1, P2, P3];
+        let idle = |idle| Inputs { idle, ..docked(held, &crew) };
+        let mut window = BurnWindow::new(p);
+        window.step(&idle(&[]));
+        window.propose_wait(P1, 10.0);
+        assert_eq!(window.step(&idle(&[P3])), None, "P2 is here and hasn't voted");
+        assert_eq!(window.step(&idle(&[P1, P2, P3])), None, "nobody is here to see it");
+        assert_eq!(waited(window.step(&idle(&[P2, P3]))).1, 10.0, "P1 is the only one here");
+
+        // An idle player's vote the other way doesn't hold the crew either.
+        window.vote_leave(P1, true);
+        window.vote_leave(P2, true);
+        window.propose_wait(P3, 4.0);
+        assert_eq!(window.step(&idle(&[])), None);
+        assert_eq!(burned(window.step(&idle(&[P3]))).reason, LeaveReason::Voted);
     }
 
     #[test]

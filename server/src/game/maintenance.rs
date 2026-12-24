@@ -209,7 +209,8 @@ const JET_COOLING_TIME: f64 = 60.0; // s
 /// at full weight by JET_LIMIT.
 const JET_SAFE: f64 = 400.0; // K
 const JET_LIMIT: f64 = 500.0; // K
-/// A failing jet reads this much hotter than the rest by the end of its lead.
+/// A failing jet reads this much hotter than the rest by the end of its lead,
+/// and cools as fast once it no longer fires.
 const JET_FAULT_HEAT: f64 = 60.0; // K
 /// Push from a jet stuck on, m/s² (tuning).
 const STUCK_JET_ACCEL: f64 = 0.5;
@@ -307,14 +308,17 @@ const COCKPIT_WARNING: f64 = 85_000.0; // Pa
 /// Samples each page's trends keep, [`TREND_INTERVAL`] apart: two minutes.
 const TREND_SAMPLES: usize = 60;
 
-/// Who is aboard, which sets the fault director's pacing.
+/// Who is aboard and at work, which sets the fault director's pacing. An idle
+/// player is aboard but no help.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Crew {
     /// Nobody: the systems keep running, but no new faults.
     Empty,
-    /// One person working both seats.
+    /// Everyone aboard is idle: the tug runs on, but no new faults come.
+    Idle,
+    /// One person at work, alone aboard or with an idle crewmate.
     Solo,
-    /// A pilot, and an engineer in the cutter seat.
+    /// Two people at work: a pilot, and an engineer in the cutter seat.
     Pair,
 }
 
@@ -806,8 +810,13 @@ struct Patched {
 
 #[derive(Clone)]
 struct Jets {
-    /// The jets heat together; a failing one reads hotter on top.
+    /// The jets heat together, K.
     temp: f64,
+    /// How much hotter each jet runs than the rest: a failing one heats up
+    /// through its lead and stays hot while it's stuck on. A jet that no
+    /// longer fires, whether it failed off or was switched off, cools again,
+    /// so it never hides the next one to fail.
+    excess: [f64; JETS],
     /// Share of last step the jets were firing.
     duty: f64,
     enabled: [bool; JETS],
@@ -991,7 +1000,7 @@ impl Hull {
 
 impl Jets {
     fn new() -> Self {
-        Self { temp: JET_COLD, duty: 0.0, enabled: [true; JETS] }
+        Self { temp: JET_COLD, excess: [0.0; JETS], duty: 0.0, enabled: [true; JETS] }
     }
 }
 
@@ -1695,6 +1704,9 @@ impl ShipSystems {
         let j = &mut self.jets;
         j.temp += (JET_COLD - j.temp) * (1.0 - (-dt / JET_COOLING_TIME).exp());
         j.duty = 0.0;
+        for excess in &mut j.excess {
+            *excess = (*excess - JET_FAULT_HEAT / JET_LEAD * dt).max(0.0);
+        }
         self.work_window(dt);
         let o = &mut self.optics;
         o.window_temp += (WINDOW_COOL - o.window_temp) * (1.0 - (-dt / WINDOW_SETTLE).exp());
@@ -1856,6 +1868,12 @@ impl ShipSystems {
         let j = &mut self.jets;
         j.duty = duty;
         j.temp += (duty * JET_HEATING - (j.temp - JET_COLD) / JET_COOLING_TIME) * dt;
+        for jet in 0..JETS {
+            let failing = self.faults.iter().any(|f| matches!(f.kind, FaultKind::Jet { jet: j, .. } if j == jet));
+            let rate = if failing && !self.jet_lost(jet) { 1.0 } else { -1.0 };
+            let excess = &mut self.jets.excess[jet];
+            *excess = (*excess + rate * JET_FAULT_HEAT / JET_LEAD * dt).clamp(0.0, JET_FAULT_HEAT);
+        }
     }
 
     /// Beam time, debris and jet work all wear the tug until its next overhaul.
@@ -1881,7 +1899,7 @@ impl ShipSystems {
     /// otherwise weighted by what the crew is doing, within the crew's pacing.
     fn direct(&mut self, inputs: &Inputs, dt: f64) {
         let pacing = match inputs.crew {
-            Crew::Empty => return,
+            Crew::Empty | Crew::Idle => return,
             Crew::Solo => &SOLO,
             Crew::Pair => &PAIR,
         };
@@ -2345,13 +2363,9 @@ impl ShipSystems {
         hiss.min(1.0) * self.hull.pressure(zone) / CABIN_PRESSURE
     }
 
-    /// What the RCS page shows for one jet: a failing jet reads hotter through its lead.
+    /// What the jets' page shows for one jet, K.
     fn jet_temp(&self, jet: usize) -> f64 {
-        let failing = self.faults.iter().find_map(|f| match f.kind {
-            FaultKind::Jet { jet: j, .. } if j == jet => Some((f.age / JET_LEAD).min(1.0)),
-            _ => None,
-        });
-        self.jets.temp + JET_FAULT_HEAT * failing.unwrap_or(0.0)
+        self.jets.temp + self.jets.excess[jet]
     }
 
     /// Deselected, or failed off.
@@ -2804,6 +2818,24 @@ mod tests {
         s.apply(SystemAction::SetJet { jet: 2, enabled: false }).unwrap();
         assert_eq!(s.effects().stuck_jet, None);
         assert!(s.effects().thrust < 1.0, "one jet down");
+    }
+
+    #[test]
+    fn a_jet_that_no_longer_fires_cools_so_the_hottest_jet_is_always_the_stuck_one() {
+        let mut s = systems();
+        let inputs = Inputs { jet_duty: 0.3, ..Inputs::IDLE };
+        let hottest = |s: &ShipSystems| (0..JETS).max_by(|&a, &b| s.jet_temp(a).total_cmp(&s.jet_temp(b))).unwrap();
+        s.inject(FaultKind::Jet { jet: 2, stuck_on: false });
+        run(&mut s, &inputs, JET_LEAD * 0.9);
+        assert_eq!(hottest(&s), 2, "the lead shows which jet is failing");
+        run(&mut s, &inputs, 5.0);
+        s.inject(FaultKind::Jet { jet: 4, stuck_on: true });
+        run(&mut s, &inputs, JET_LEAD + 1.0);
+        assert!(s.effects().stuck_jet.is_some());
+        assert_eq!(hottest(&s), 4);
+        s.apply(SystemAction::SetJet { jet: 4, enabled: false }).unwrap();
+        run(&mut s, &inputs, JET_LEAD + 1.0);
+        assert!((s.jet_temp(4) - s.jet_temp(0)).abs() < 1.0, "a jet switched off cools like the rest");
     }
 
     #[test]
@@ -3266,6 +3298,17 @@ mod tests {
         let heavy = Inputs { debris_flux: TYPICAL_DEBRIS * 20.0, ..working(Crew::Pair) };
         run(&mut s, &Inputs { practice: OPENING_GRACE - 1.0, ..heavy }, 1_200.0);
         assert!(s.faults.is_empty());
+        run(&mut s, &heavy, 600.0);
+        assert!(!s.faults.is_empty());
+    }
+
+    #[test]
+    fn no_fault_comes_while_everyone_aboard_is_idle() {
+        let mut s = systems();
+        let heavy = Inputs { debris_flux: TYPICAL_DEBRIS * 20.0, ..working(Crew::Pair) };
+        run(&mut s, &Inputs { crew: Crew::Idle, ..heavy }, 1_800.0);
+        assert!(s.faults.is_empty() && s.hint().is_none());
+        assert!(s.wear > 0.0, "the tug runs on");
         run(&mut s, &heavy, 600.0);
         assert!(!s.faults.is_empty());
     }

@@ -34,8 +34,9 @@ page: SystemPage | null,
  */
 panels: Array<PanelUse>, 
 /**
- * Where to look, for a player alone in the tug whose fault has stayed
- * open a while. Never sent to a pair or to a patched-in player.
+ * Where to look, once a fault has stayed open a while, for a crew with
+ * one player at work: alone in the tug, or with an idle crewmate. Never
+ * sent to a pair at work or to a patched-in player.
  */
 hint: SystemHint | null, 
 /**

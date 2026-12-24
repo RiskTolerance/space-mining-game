@@ -11,7 +11,11 @@
 //! - the gauges of the one panel they have open ([`Desk`]);
 //! - the other tug's, read-only, while they are patched into it;
 //! - the answer to a probe, only if the probe was theirs;
-//! - a hint, only while they are alone in their own tug.
+//! - a hint, only while nobody else is at work in their own tug.
+//!
+//! Every repair can be done by one player from either seat, so an idle
+//! crewmate never holds one up. The systems count a player with an idle
+//! crewmate as a crew of one: faults come at that pace, with that crew's hints.
 
 use glam::DVec3;
 use tracing::{debug, info};
@@ -138,14 +142,6 @@ impl Ship {
         let sideways = force - nose * force.dot(nose).max(0.0);
         let holding = if self.beam_on { STATION_KEEPING_DUTY } else { 0.0 };
         self.strain.jet_duty = (sideways.length() / main_thrust).clamp(holding, 1.0);
-    }
-
-    fn crew(&self) -> Crew {
-        match (self.pilot, self.cutter) {
-            (None, None) => Crew::Empty,
-            (Some(_), Some(_)) => Crew::Pair,
-            _ => Crew::Solo,
-        }
     }
 }
 
@@ -289,7 +285,13 @@ impl World {
             let strain = std::mem::take(&mut ship.strain);
             let phase = self.mothership.dock_phase(ship);
             ship.overhauled &= phase == DockPhase::Docked;
-            let crew = ship.crew();
+            let aboard = || self.players.values().filter(|p| p.ship == id);
+            let crew = match (aboard().count(), aboard().filter(|p| !p.is_idle()).count()) {
+                (0, _) => Crew::Empty,
+                (_, 0) => Crew::Idle,
+                (_, 1) => Crew::Solo,
+                _ => Crew::Pair,
+            };
             if phase != DockPhase::Out {
                 let report = ship.systems.service(dt, &mut stock);
                 for job in &report.done {
@@ -309,7 +311,6 @@ impl World {
                     .sum();
                 let belt = BELT_STRIKES + BELT_STRIKES_PER_SPEED * ship.velocity.length();
                 ship.debris += (struck / dt + belt - ship.debris) * (1.0 - (-dt / DEBRIS_MEMORY).exp());
-                let aboard = self.players.values().filter(|p| p.ship == id);
                 let inputs = Inputs {
                     crew,
                     beam_power: strain.beam,
@@ -319,7 +320,7 @@ impl World {
                     debris_flux: ship.debris,
                     jet_duty: strain.jet_duty,
                     current_spikes: strain.spikes / dt,
-                    practice: aboard.map(|p| p.desk.practice).fold(f64::INFINITY, f64::min),
+                    practice: aboard().filter(|p| !p.is_idle()).map(|p| p.desk.practice).fold(f64::INFINITY, f64::min),
                 };
                 ship.systems.step(&inputs, dt);
             }
@@ -359,6 +360,7 @@ impl World {
     /// Does what `player` asked with their own tug's systems, from either
     /// seat, and tells whoever may know.
     pub fn interact(&mut self, player: PlayerId, action: SystemAction) {
+        self.touch(player);
         let Some(p) = self.players.get_mut(&player) else { return };
         let ship_id = p.ship;
         let Some(ship) = self.ships.get_mut(&ship_id) else { return };
@@ -508,17 +510,28 @@ mod tests {
     use crate::game::maintenance::FaultKind;
     use crate::game::world::test_support::*;
     use crate::protocol::{
-        Circuit, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage, SystemStatus,
+        Circuit, CutterJob, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage,
+        SystemStatus,
     };
 
     fn systems(world: &mut World, player: PlayerId) -> &mut ShipSystems {
         &mut ship_mut(world, player).systems
     }
 
-    /// Steps for `seconds` and returns what each player was sent.
+    /// Steps for `seconds` with everyone at the keys, and returns what each
+    /// player was sent.
     fn listen(world: &mut World, seconds: f64) -> Vec<(PlayerId, ServerMsg)> {
+        listen_without(world, seconds, &[])
+    }
+
+    /// Steps for `seconds` while the players in `away` touch nothing.
+    fn listen_without(world: &mut World, seconds: f64, away: &[PlayerId]) -> Vec<(PlayerId, ServerMsg)> {
         let mut heard = world.take_private();
+        let busy: Vec<PlayerId> = world.players.keys().copied().filter(|id| !away.contains(id)).collect();
         for _ in 0..(seconds / DT).round() as usize {
+            for &player in &busy {
+                world.touch(player);
+            }
             world.step(DT);
             heard.extend(world.take_private());
         }
@@ -767,6 +780,55 @@ mod tests {
             last_state(&listen(&mut world, 1.0), P1, pair).unwrap().hint,
             Some(SystemHint::RadiatorPanel { panel: 1 })
         );
+    }
+
+    #[test]
+    fn a_player_with_an_idle_crewmate_gets_a_lone_crews_hints_until_the_crewmate_is_back() {
+        let mut world = pair_and_solo();
+        let tug = tug_of(&world, P1);
+        systems(&mut world, P1).inject(FaultKind::RadiatorLeak { panel: 1 });
+        let hint = |heard: &[(PlayerId, ServerMsg)]| last_state(heard, P1, tug).unwrap().hint;
+        assert_eq!(hint(&listen_without(&mut world, 110.0, &[P2])), None, "P2 may only be watching");
+        let look = Some(SystemHint::RadiatorPanel { panel: 1 });
+        assert_eq!(hint(&listen_without(&mut world, 12.0, &[P2])), look, "P2 has been away for two minutes");
+        assert_eq!(hint(&listen(&mut world, 1.0)), None, "P2 is back");
+    }
+
+    #[test]
+    fn a_player_can_clean_the_window_while_an_idle_crewmate_has_the_beam() {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        fly_out(&mut world, P1);
+        let away = &[P2];
+        listen_without(&mut world, 121.0, away);
+        let rock = nearest_rock(&world, Resource::Iron);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 30.0);
+        world.cutter_job(P2, CutterJob::Auto { on: true });
+        start_cut(&mut world, P2, rock);
+        listen_without(&mut world, 2.0, away);
+        assert!(world.players[&P2].is_idle());
+        assert!(ship(&world, P1).beam_on, "blocked: {:?}", ship(&world, P1).blocked);
+
+        // The slide can't change under the beam, and the beam isn't P1's to stop.
+        let laser = |closed| SystemAction::SetBreaker { circuit: Circuit::Laser, closed };
+        let refused = |heard: &[(PlayerId, ServerMsg)]| {
+            heard.iter().any(|(_, m)| matches!(m, ServerMsg::SystemRefused { reason: SystemRefusal::LaserOn, .. }))
+        };
+        world.interact(P1, SystemAction::IndexSlide);
+        assert!(refused(&listen_without(&mut world, 0.2, away)));
+
+        // But anyone aboard can open the laser's breaker.
+        world.interact(P1, laser(false));
+        listen_without(&mut world, 0.2, away);
+        world.interact(P1, SystemAction::IndexSlide);
+        assert!(!refused(&listen_without(&mut world, 8.0, away)));
+        let SystemPage::Optics(optics) = ship(&world, P1).systems.page(TugSystem::Optics) else { panic!() };
+        assert_eq!((optics.deposits, optics.work), ([0.0; 3], None));
+        world.interact(P1, laser(true));
+        listen_without(&mut world, 1.0, away);
+        assert!(ship(&world, P1).beam_on, "the auto-cutter takes up the cut again");
     }
 
     #[test]

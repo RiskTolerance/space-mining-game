@@ -20,9 +20,9 @@ import {
 } from "./board";
 
 const PLAYERS = [
-  { id: 11, slot: 0 },
-  { id: 12, slot: 1 },
-  { id: 13, slot: 2 },
+  { id: 11, slot: 0, idle: false },
+  { id: 12, slot: 1, idle: false },
+  { id: 13, slot: 2, idle: false },
 ] as unknown as PlayerState[];
 const SHIPS = [
   { id: 1, tug: 0, dock: "docked", pilot: 11, cutter: null },
@@ -94,6 +94,13 @@ describe("the votes", () => {
     expect(wouldDecide([], PLAYERS, 11)).toBe(false);
     expect(wouldDecide([12, 13], PLAYERS, 11)).toBe(true);
     expect(wouldDecide([], PLAYERS.slice(0, 1), 11)).toBe(true);
+  });
+
+  it("don't wait for idle players", () => {
+    const players = PLAYERS.map((p) => ({ ...p, idle: p.id === 13 }));
+    expect(ballot([], players, 11).map((b) => b.idle)).toEqual([false, false, true]);
+    expect(wouldDecide([], players, 11)).toBe(false);
+    expect(wouldDecide([12], players, 11)).toBe(true);
   });
 
   it("are called out to docked crew, both sides of a disagreement at once", () => {

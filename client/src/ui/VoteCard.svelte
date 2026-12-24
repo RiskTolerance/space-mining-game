@@ -3,8 +3,8 @@
 
   interface Props {
     title: string;
-    /** Each connected player, and whether they voted for this. */
-    ballot: readonly { id: number; name: string; voted: boolean }[];
+    /** Each connected player, whether they voted for this, and whether they are idle. */
+    ballot: readonly { id: number; name: string; voted: boolean; idle: boolean }[];
     /** Why nobody can vote for this now; empty when the vote is open. */
     holds: readonly string[];
     /** The player has voted for this, which they can take back whatever holds it. */
@@ -34,7 +34,7 @@
         <span class={["font-mono", player.voted && "text-accent"]} aria-hidden="true"
           >{player.voted ? "■" : "□"}</span
         >
-        {player.name}
+        {player.name}{#if player.idle}<span class="ml-1 text-faint">· idle, skipped</span>{/if}
         <span class="sr-only">{player.voted ? "voted for this" : "has not voted for this"}</span>
       </li>
     {/each}

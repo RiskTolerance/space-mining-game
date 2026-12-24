@@ -172,7 +172,7 @@ const COOL_SINK = [
 export const PROCEDURES: Partial<Record<Symptom, readonly string[]>> = {
   beamDim: [
     "See what covers most of the window, and use the remedy beside it.",
-    "The slide changes only while the laser is off: hold fire first.",
+    "The slide changes only while the laser is off: hold fire first. If your crewmate has the beam and is away, open the laser's breaker instead.",
   ],
   windowHot: [
     "Hold fire if the window is near its cracking point.",
@@ -283,7 +283,7 @@ export function refusalText(action: SystemAction, reason: SystemRefusal): string
     case "noSuchPart":
       return "The tug has no such part.";
     case "laserOn":
-      return "The slide changes only while the laser is off. Hold fire first.";
+      return "The slide changes only while the laser is off. Hold fire, or open the laser's breaker.";
     case "noPower":
       return "The laser has no power, so its beam can't warm the window.";
     case "busy":

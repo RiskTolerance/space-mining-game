@@ -96,24 +96,32 @@ export function holdText(
   }
 }
 
-/** Each connected player, and whether their vote is among `votes`. */
+/**
+ * Each connected player, whether their vote is among `votes`, and whether
+ * they are idle, so that the vote passes without them.
+ */
 export function ballot(
   votes: readonly PlayerId[],
   players: readonly PlayerState[],
   me: PlayerId | null,
-): { id: PlayerId; name: string; voted: boolean }[] {
+): { id: PlayerId; name: string; voted: boolean; idle: boolean }[] {
   return [...players]
     .sort((a, b) => a.slot - b.slot)
-    .map((p) => ({ id: p.id, name: crewLabel(p.id, players, me), voted: votes.includes(p.id) }));
+    .map((p) => ({
+      id: p.id,
+      name: crewLabel(p.id, players, me),
+      voted: votes.includes(p.id),
+      idle: p.idle,
+    }));
 }
 
-/** Everyone but `me` is in `votes`, so `me` voting too settles it at once. */
+/** Everyone but `me` is in `votes` or idle, so `me` voting too settles it at once. */
 export function wouldDecide(
   votes: readonly PlayerId[],
   players: readonly PlayerState[],
   me: PlayerId | null,
 ): boolean {
-  return players.every((p) => p.id === me || votes.includes(p.id));
+  return players.every((p) => p.id === me || p.idle || votes.includes(p.id));
 }
 
 /** The line that tells docked crew a vote is on; null when nobody has voted. */
