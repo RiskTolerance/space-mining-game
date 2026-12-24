@@ -36,6 +36,19 @@ export const SCALE_TEXT: Box = { x: -82, y: 107, width: 164, height: 12 };
 export const KERF_HALF = 50;
 export const KERF_TEXT: Box = { x: -60, y: 64, width: 120, height: 13 };
 
+/**
+ * Where words under a mark on the world start, so they don't run into the
+ * numbers or the docking scale: at `top`, or further down. The words are
+ * `width` × `height`, with their middle at `x`.
+ */
+export function clearOfReadouts(x: number, top: number, width: number, height: number): number {
+  for (const box of [NUMBERS.left, NUMBERS.right, SCALE, SCALE_TEXT]) {
+    const across = x + width / 2 > box.x && x - width / 2 < box.x + box.width;
+    if (across && top + height > box.y && top < box.y + box.height) top = box.y + box.height + 3;
+  }
+  return top;
+}
+
 /** Pixels to the unit slope of the view at 1920 × 1080: 1 / tan(50°) of half the width. */
 const FOCAL_1080 = 960 / Math.tan((50 * Math.PI) / 180);
 /** The readouts never get smaller than this, however small the window. */

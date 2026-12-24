@@ -4,6 +4,7 @@ import { INK } from "./ink";
 import {
   type Box,
   CLEAR_RADIUS,
+  clearOfReadouts,
   KERF_HALF,
   KERF_TEXT,
   NUMBERS,
@@ -81,6 +82,18 @@ describe("the windscreen's layout", () => {
     ]) {
       set.forEach((a, i) => set.slice(i + 1).forEach((b) => expect(apart(a, b)).toBe(true)));
     }
+  });
+
+  it("moves a mark's words from behind the numbers to under them", () => {
+    const { right } = NUMBERS;
+    // Right under the crosshair, and out to one side, words stay where they are.
+    expect(clearOfReadouts(0, 20, 100, 16)).toBe(20);
+    expect(clearOfReadouts(400, 0, 100, 16)).toBe(0);
+    const under = clearOfReadouts(100, -10, 100, 16);
+    expect(under).toBeGreaterThan(right.y + right.height);
+    expect(under + 16).toBeLessThan(SCALE.y);
+    // Words behind the docking scale clear its own words too.
+    expect(clearOfReadouts(20, 90, 100, 16)).toBeGreaterThan(SCALE_TEXT.y + SCALE_TEXT.height);
   });
 
   it("keeps small letters at eight pixels or more", () => {

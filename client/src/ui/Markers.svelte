@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { URGENT, WAYPOINT } from "./marks";
   import type { MarkerView } from "./state.svelte";
 
   let { markers }: { markers: MarkerView } = $props();
@@ -70,7 +71,7 @@
 {#if markers.bracket}
   {@const b = markers.bracket}
   {@render mark(b, corners(b.size, 12), BRACKET_COLOR[b.state])}
-  {@render words(b, b.size / 2 + 8, b.label, b.color, b.hint, BRACKET_COLOR[b.state])}
+  {@render words(b, b.words, b.label, b.color, b.hint, BRACKET_COLOR[b.state])}
 {/if}
 
 {#if markers.block}
@@ -106,9 +107,9 @@
 {#if markers.waypoint}
   {@const w = markers.waypoint}
   <!-- The Meridian's bay: larger once the crew should head there. -->
-  {@const r = w.urgent ? 11 : 7}
+  {@const r = w.urgent ? URGENT : WAYPOINT}
   {@render mark(w, `M0 ${-r}L${r} 0L0 ${r}L${-r} 0Z`, "var(--color-nominal)", w.urgent ? 3 : 2)}
-  {@render words(w, r + 6, w.label, "var(--color-nominal)")}
+  {@render words(w, w.words, w.label, "var(--color-nominal)")}
 {/if}
 
 {#each markers.tags as tag (tag.tug)}

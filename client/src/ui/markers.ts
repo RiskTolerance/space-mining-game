@@ -1,5 +1,6 @@
 import type { Vector3 } from "three";
 
+import { clearOfReadouts, visorScale } from "../cab/visor-layout";
 import { tugName } from "../game/crew";
 import { dockReadout } from "../game/dock";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
@@ -8,6 +9,7 @@ import type { DockPhase } from "../net/protocol/DockPhase";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
 import type { ScreenPoint, View } from "../render/view";
+import { URGENT, WAYPOINT } from "./marks";
 import type { CatchCheck, MarkerView } from "./state.svelte";
 
 export interface MarkerInput {
@@ -51,6 +53,9 @@ const EDGE_MARGIN_Y = 48;
 const GLASS_MARGIN = 20;
 /** A mark's words reach this far under it, px. */
 const WORDS = 34;
+/** The size of a mark's words, px: a letter's width on average, and a line's height. */
+const LETTER = 6.6;
+const LINE = 16;
 /** The bracket goes once it's this share of the view's height. */
 const BRACKET_MOST = 0.45;
 
@@ -69,18 +74,47 @@ export function buildMarkers(view: View, input: MarkerInput, onCab: OnCab): Mark
     capture: input.capture ? { ...pin(input.capture.position), ready: input.capture.ready } : null,
     spot: spot(view, input),
     despinAim: onScreen(view, input.despinAim),
-    waypoint: input.dock
-      ? {
-          ...pin(input.dock.position),
-          urgent: input.dockUrgent,
-          label:
-            input.dock.phase === "out"
-              ? `Meridian bay · ${formatDistance(input.dock.distance)}`
-              : `Meridian · ${dockReadout(input.dock.phase, null)}`,
-        }
-      : null,
+    waypoint: input.dock ? waypoint(view, input.dock, input.dockUrgent, pin) : null,
     tags: tags(view, input),
   };
+}
+
+function waypoint(
+  view: View,
+  dock: NonNullable<MarkerInput["dock"]>,
+  urgent: boolean,
+  pin: (at: Vector3) => { x: number; y: number },
+): MarkerView["waypoint"] {
+  const at = pin(dock.position);
+  const label =
+    dock.phase === "out"
+      ? `Meridian bay · ${formatDistance(dock.distance)}`
+      : `Meridian · ${dockReadout(dock.phase, null)}`;
+  return {
+    ...at,
+    urgent,
+    label,
+    words: wordsUnder(view, at, (urgent ? URGENT : WAYPOINT) + 6, [label]),
+  };
+}
+
+/** How far under a mark `at` its `lines` start, px: `gap`, or enough to clear the readouts by the crosshair. */
+function wordsUnder(
+  view: View,
+  at: { x: number; y: number },
+  gap: number,
+  lines: readonly string[],
+): number {
+  const scale = visorScale(window.innerHeight, view.camera.fov);
+  const middle = window.innerHeight / 2;
+  const width = Math.max(...lines.map((line) => line.length)) * LETTER;
+  const top = clearOfReadouts(
+    (at.x - window.innerWidth / 2) / scale,
+    (at.y + gap - middle) / scale,
+    width / scale,
+    (lines.length * LINE) / scale,
+  );
+  return top * scale + middle - at.y;
 }
 
 function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView["bracket"] {
@@ -95,6 +129,9 @@ function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView[
   const info = RESOURCE_INFO[target.asteroid.resource];
   const cutting = cut?.rock === target.asteroid.id;
   const ready = target.inRange && target.inArc;
+  const label = `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`;
+  // The distance is by the crosshair, with the other numbers.
+  const hint = !cutting && ready && scanned === target.asteroid.id ? "scanned" : "";
   return {
     x: p.x,
     y: p.y,
@@ -107,9 +144,9 @@ function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView[
           ? "scanned"
           : "ready"
         : "far",
-    label: `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`,
-    // The distance is by the crosshair, with the other numbers.
-    hint: !cutting && ready && scanned === target.asteroid.id ? "scanned" : "",
+    label,
+    hint,
+    words: wordsUnder(view, p, size / 2 + 8, hint ? [label, hint] : [label]),
   };
 }
 

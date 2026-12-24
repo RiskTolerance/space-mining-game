@@ -213,6 +213,8 @@ export interface MarkerView {
     label: string;
     /** What to do about the rock, or empty. */
     hint: string;
+    /** How far under the middle of the mark its words start, px. */
+    words: number;
   } | null;
   /** Bracket on the free block nearest the deck, or the one being despun. */
   block: {
@@ -237,6 +239,8 @@ export interface MarkerView {
     y: number;
     urgent: boolean;
     label: string;
+    /** How far under the middle of the mark its words start, px. */
+    words: number;
   } | null;
   /** Name tags on the other tug. */
   tags: { tug: number; x: number; y: number; label: string }[];
