@@ -122,6 +122,7 @@ impl World {
             ship.throttle = 0.0;
             ship.dock = Dock::Docked;
         }
+        self.renew_systems(seed);
         self.carry_docked_ships();
         if self.players.is_empty() {
             self.empty_for = Some(0.0);

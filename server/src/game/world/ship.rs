@@ -11,7 +11,9 @@ use glam::{DQuat, DVec3};
 use super::Mothership;
 use super::docking::Dock;
 use super::mining::{JobSite, ScanSite};
+use super::upkeep::Strain;
 use crate::game::cutter::{self, Cutter, Head};
+use crate::game::maintenance::{Director, Effects, Fit, ShipSystems};
 use crate::protocol::{Blocked, EntityId, PlayerId, Seat, ShipState, Tonnes};
 
 // Mass and propellant. Tugs burn hydrogen and oxygen made from mined water.
@@ -65,10 +67,18 @@ pub(super) struct Ship {
     /// closer to the bay's walls than a flying tug gets, so a launched tug
     /// has some until it's clear of them.
     pub(super) hull_slack: f64,
+    /// The tug's running systems, and what the last tick left them able to do.
+    pub(super) systems: ShipSystems,
+    pub(super) effects: Effects,
+    /// What the tug has done to its systems so far this tick.
+    pub(super) strain: Strain,
+    /// Fragments striking the hull, per second.
+    pub(super) debris: f64,
 }
 
 impl Ship {
     pub(super) fn new(tug: u32) -> Self {
+        let systems = ShipSystems::new(u64::from(tug), Fit::STOCK, Director::Random);
         Self {
             tug,
             pilot: None,
@@ -95,6 +105,10 @@ impl Ship {
             dock: Dock::Docked,
             drift: None,
             hull_slack: 0.0,
+            effects: systems.effects(),
+            systems,
+            strain: Strain::default(),
+            debris: 0.0,
         }
     }
 

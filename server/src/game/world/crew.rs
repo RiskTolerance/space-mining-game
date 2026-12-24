@@ -2,6 +2,7 @@
 
 use super::docking::Dock;
 use super::ship::Ship;
+use super::upkeep::Desk;
 use super::{MAX_PLAYERS, World};
 use crate::protocol::{DockPhase, EntityId, PlayerId, Seat};
 
@@ -10,6 +11,7 @@ pub(super) struct Player {
     pub(super) slot: u32,
     pub(super) ship: EntityId,
     pub(super) seat: Seat,
+    pub(super) desk: Desk,
 }
 
 impl World {
@@ -34,7 +36,7 @@ impl World {
             .find_map(|(&id, s)| free_seat(s).map(|seat| (id, seat)))?;
 
         self.board(player, ship, seat);
-        self.players.insert(player, Player { slot, ship, seat });
+        self.players.insert(player, Player { slot, ship, seat, desk: Desk::default() });
         self.empty_for = None;
         Some(ship)
     }
@@ -79,6 +81,9 @@ impl World {
             self.board(player, ship, seat);
         }
         let moved = self.players.get_mut(&player).expect("checked above");
+        if moved.ship != ship {
+            moved.desk = moved.desk.moved();
+        }
         moved.ship = ship;
         moved.seat = seat;
         true
