@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 import type { DronePose } from "../game/drone-path";
+import { DroneLampPlaces, lightDrone } from "./drone-lamps";
 import type { Model } from "./models";
 
 /** The most drones a Meridian can carry: one for each of her cells. */
@@ -27,6 +28,7 @@ const NODES: Record<string, Moving> = {
 /** One mesh of the model, drawn once for every drone that shows it. */
 interface Part {
   mesh: THREE.InstancedMesh;
+  lamps: DroneLampPlaces;
   moves: Moving;
   /** The part's place on whatever moves it. */
   rest: THREE.Matrix4;
@@ -134,6 +136,13 @@ export class DroneRenderer {
     const anchor = (name: string) => model.anchors.get(name) ?? new THREE.Vector3();
     this.lampsAt = [anchor("LampPort"), anchor("LampStarboard")];
     this.nozzlesAt = [anchor("DrivePort"), anchor("DriveStarboard")];
+    const materials = new Set<THREE.Material>();
+    model.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) materials.add(obj.material as THREE.Material);
+    });
+    for (const material of materials) {
+      if (material instanceof THREE.MeshStandardMaterial) lightDrone(material);
+    }
     this.levels = {
       near: this.parts(model.scene.getObjectByName("HighDetail"), this.spheres.near),
       far: this.parts(model.scene.getObjectByName("LowDetail"), this.spheres.far),
@@ -182,7 +191,8 @@ export class DroneRenderer {
       mesh.boundingSphere = sphere;
       this.group.add(mesh);
       const number = /^Numeral(\d+)$/.exec(obj.name);
-      parts.push({ mesh, moves, rest, number: number ? Number(number[1]) - 1 : null });
+      const lamps = new DroneLampPlaces(obj.geometry, MOST);
+      parts.push({ mesh, lamps, moves, rest, number: number ? Number(number[1]) - 1 : null });
     });
     return parts;
   }
@@ -197,17 +207,20 @@ export class DroneRenderer {
     for (const pose of poses) {
       this.move(pose);
       sphere.union(_reach.set(pose.position, 9));
-      for (const { mesh, moves, rest, number } of parts) {
+      for (const { mesh, lamps, moves, rest, number } of parts) {
         if (number !== null && number !== pose.index) continue;
         if (moves === "fullBag" && pose.full <= 0.02) continue;
         if (moves === "emptyBag" && pose.full > 0.02) continue;
+        lamps.set(mesh.count, pose.position, pose.orientation, pose.berthed);
         mesh.setMatrixAt(mesh.count++, _placed.multiplyMatrices(_moved[moves], rest));
       }
     }
-    for (const { mesh } of parts) {
+    for (const { mesh, lamps } of parts) {
       mesh.visible = mesh.count > 0;
       mesh.castShadow = shadows;
-      if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
+      if (!mesh.visible) continue;
+      mesh.instanceMatrix.needsUpdate = true;
+      lamps.update();
     }
   }
 

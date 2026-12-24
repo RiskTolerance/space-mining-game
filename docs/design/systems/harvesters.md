@@ -88,7 +88,7 @@ Stage 2's water target is 19.6 kt on day 0, rising to 30.7 kt at the 60-day clos
 ### What the crew sees
 
 - **Drones** (`render/drones.ts`, `game/drone-path.ts`): the [Clamshell](../clamshell.md) at two levels of detail, with the bucket, the bag, the work lamps and the nozzles moving by phase. The client works out where each drone is from its phase, its face, its saddle and how long it has left, so no positions cross the wire. The drones are only drawn: a tug flies through one.
-- **Loose ice** (`render/loose-ice.ts`): rubble lies on the cells that came loose, and shrinks as the drones take it.
+- **Loose ice** (`render/loose-ice.ts`): rubble lies on the cells that came loose, each lump on the rock's surface as drawn, and shrinks as the drones take it.
 - **The crazing grid** (`render/craze-grid.ts`) lies on the rock while a tug crazes the face, with the cell under the beam and the pockets marked.
 - **Markers** stand on each cracked face with the face's number and what's left on it. The Meridian panel says how much loose ice there is and what the drones are doing. The board lists the faces.
 - **Sounds** ([sound.md](../sound.md)): ice snaps under the tug's own beam, a whole face lets go, and a docked crew feels a drone land on the intake.

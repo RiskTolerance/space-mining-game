@@ -29,6 +29,8 @@ export interface DronePose {
   full: number;
   /** How far the bag has slid aft for handover, m. */
   bagOut: number;
+  /** How much of its cell's light the drone gets: 1 in the cell, 0 once well off it. */
+  berthed: number;
   /** The work lamps are lit. */
   lamps: boolean;
   /** How hard the main nozzles push, 0–1. */
@@ -79,6 +81,8 @@ const RAMP = 60;
 const CLEARANCE = 14;
 /** Straight off a cell, before the drone turns to go, m. */
 const LIFT = 24;
+/** The strips in a cell's wall light a drone up to this far off its place in the cell, m. */
+const CELL_LIGHT = 14;
 /** Where a drone goes round the ice gantry, off its saddle: forward along the hull, then out, m. */
 const GANTRY_AHEAD = { x: 1.5, z: -16 };
 const GANTRY_OUT = { x: 20, z: -16 };
@@ -341,6 +345,11 @@ function besideShip(world: DroneWorld, base: Vec3, off: Partial<Record<"x" | "y"
     .add(world.meridian.position);
 }
 
+/** Drone `index`'s own cell, in the Meridian's frame. */
+function cellOf(world: DroneWorld, index: number): Vec3 {
+  return world.cells[index % Math.max(world.cells.length, 1)] ?? [0, 0, 0];
+}
+
 /** Where drone `index` waits for a saddle: ahead of the gantry and out from the hull. */
 export function holdingPoint(world: DroneWorld, index: number): Vector3 {
   const base = world.saddles[0] ?? [0, 0, 0];
@@ -377,7 +386,7 @@ export function planFlight(
     besideShip(world, at, GANTRY_AHEAD),
     besideShip(world, at, GANTRY_OUT),
   ];
-  const cell = world.cells[index % Math.max(world.cells.length, 1)] ?? [0, 0, 0];
+  const cell = cellOf(world, index);
 
   switch (phase) {
     case "idle":
@@ -534,12 +543,15 @@ export class DronePaths {
         bucket: 0,
         full: 0,
         bagOut: 0,
+        berthed: 0,
         lamps: false,
         thrust: 0,
       });
       pose.full = pose.bagOut = pose.thrust = pose.bucket = 0;
       pose.lamps = true;
       flight.plan(tick, pose);
+      const fromCell = pose.position.distanceTo(besideShip(world, cellOf(world, index), {}));
+      pose.berthed = 1 - smooth(fromCell / CELL_LIGHT);
       shown.push(pose);
     });
     return shown;
