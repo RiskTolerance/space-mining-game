@@ -13,7 +13,10 @@ export interface Target {
   asteroid: AsteroidState;
   /** Metres from the cutting head to the rock's surface. */
   distance: number;
+  /** Within `reach`. */
   inRange: boolean;
+  /** How near the rock has to be, m: the beam's range, or less to scan with the scanners down. */
+  reach: number;
   /** The laser turret can swing onto it from where the nose points. */
   inArc: boolean;
 }
@@ -37,7 +40,7 @@ export type RockSurface = (rock: EntityId, from: Vector3) => Vector3 | undefined
  * being cut.
  */
 export function findTarget(
-  { flying, ownShip, myShip, rules, canCut }: Situation,
+  { flying, ownShip, myShip, rules, canCut, systems }: Situation,
   field: AsteroidField,
   sight: { forward(): Vector3 },
   surface: RockSurface,
@@ -48,13 +51,13 @@ export function findTarget(
     .fromArray(rules.cuttingHead)
     .applyQuaternion(ownShip.orientation)
     .add(ownShip.position);
+  // Hold on to the rock being cut; otherwise follow the line of sight.
+  const job = myShip.cutting.mode === "kerf" ? myShip.cutting.target : null;
   const laser = {
-    range: rules.beamRange,
+    range: rules.beamRange * (job === null ? (systems?.limits.sensorRange ?? 1) : 1),
     arc: rules.laserArc,
     nose: new Vector3(0, 0, -1).applyQuaternion(ownShip.orientation),
   };
-  // Hold on to the rock being cut; otherwise follow the line of sight.
-  const job = myShip.cutting.mode === "kerf" ? myShip.cutting.target : null;
   if (!canCut && job === null) return null;
   const target = pickTarget(field, head, sight.forward(), laser, job);
   if (!target || (!canCut && target.asteroid.id !== job)) return null;
@@ -98,7 +101,8 @@ export function pickTarget(
     const inArc =
       centreDistance <= a.radius ||
       angleBetween(dir, laser.nose) - Math.asin(a.radius / centreDistance) <= laser.arc;
-    if (a.id === current && inRange && inArc) return { asteroid: a, distance, inRange, inArc };
+    const target = { asteroid: a, distance, inRange, reach: laser.range, inArc };
+    if (a.id === current && inRange && inArc) return target;
 
     // Angle from the line of sight to the rock's nearest edge.
     const angle = Math.max(
@@ -110,7 +114,7 @@ export function pickTarget(
     const score = (inRange ? 0 : 10) + angle + distance / 20_000;
     if (score < bestScore) {
       bestScore = score;
-      best = { asteroid: a, distance, inRange, inArc };
+      best = target;
     }
   }
   return best;

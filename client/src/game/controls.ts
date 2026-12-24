@@ -46,6 +46,7 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   KeyV: { kind: "nextCamera" },
   KeyN: { kind: "cabinLights" },
   KeyH: { kind: "help" },
+  KeyR: { kind: "openSystem", system: null },
 };
 
 /**

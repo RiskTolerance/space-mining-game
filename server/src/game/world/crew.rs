@@ -4,6 +4,7 @@ use std::f64::consts::PI;
 
 use super::docking::Dock;
 use super::ship::Ship;
+use super::upkeep::Desk;
 use super::{MAX_PLAYERS, World};
 use crate::protocol::{DockPhase, EntityId, PlayerId, Seat};
 
@@ -16,6 +17,7 @@ pub(super) struct Player {
     pub(super) slot: u32,
     pub(super) ship: EntityId,
     pub(super) seat: Seat,
+    pub(super) desk: Desk,
     /// Seconds since the player last touched the game.
     untouched: f64,
     /// Which way the player's head is turned (`PlayerState::head`).
@@ -73,7 +75,8 @@ impl World {
             .find_map(|(&id, s)| free_seat(s).map(|seat| (id, seat)))?;
 
         self.board(player, ship, seat);
-        self.players.insert(player, Player { slot, ship, seat, untouched: 0.0, head: [0.0; 2] });
+        let desk = Desk::default();
+        self.players.insert(player, Player { slot, ship, seat, desk, untouched: 0.0, head: [0.0; 2] });
         self.empty_for = None;
         Some(ship)
     }
@@ -118,6 +121,9 @@ impl World {
             self.board(player, ship, seat);
         }
         let moved = self.players.get_mut(&player).expect("checked above");
+        if moved.ship != ship {
+            moved.desk = moved.desk.moved();
+        }
         moved.ship = ship;
         moved.seat = seat;
         true

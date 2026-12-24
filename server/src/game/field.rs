@@ -424,6 +424,7 @@ fn power_law(rng: &mut Rng, min: f64, max: f64, q: f64) -> f64 {
 
 /// SplitMix64: tiny, fast, and good enough for level layout. Not for anything secret.
 /// Shared with the other game modules that need repeatable randomness.
+#[derive(Clone)]
 pub(super) struct Rng(u64);
 
 impl Rng {

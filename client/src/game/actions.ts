@@ -1,12 +1,11 @@
 import { type InputFocus, leaveTextField } from "../input/focus";
-import { REPAIR_PAGES } from "../cab/pages/repair";
 import type { CabDisplay } from "../cab/display";
 import type { Pointer } from "../input/pointer";
 import type { CutterJob } from "../net/protocol/CutterJob";
 import type { PanelName, UiAction } from "../ui/actions";
 import type { Ui } from "../ui/state.svelte";
 import type { Cab } from "./cab";
-import { holder, otherSeat, SEAT_NAMES, SEATS } from "./crew";
+import { holder, otherSeat, SEATS } from "./crew";
 import { atBoard, type Session, type Situation } from "./session";
 import type { Target } from "./targeting";
 
@@ -128,17 +127,20 @@ export class Actions {
       case "cabinLights":
         this.cab.toggleLights();
         break;
-      case "openSystem": {
-        const seat = me && SEAT_NAMES[me.seat];
-        const panel = Object.entries(REPAIR_PAGES).find(
-          ([name, { system }]) => system === action.system && name.includes(` ${seat} `),
-        );
-        if (panel) this.cab.focusScreen(panel[0], s);
-        break;
-      }
       case "help":
         this.ui.keysList.toggle();
         this.ui.showHelp = this.ui.keysList.shown;
+        break;
+      case "openSystem":
+        if (!me) break;
+        this.focus.openPanel("systems");
+        this.session.openSystem(action.system);
+        break;
+      case "interact":
+        if (me) this.session.send({ type: "interact", action: action.action });
+        break;
+      case "patchIn":
+        if (me) this.session.patchIn(action.ship);
         break;
       default:
         action satisfies never;
@@ -172,8 +174,12 @@ export class Actions {
   }
 
   private closePanel(panel: PanelName): void {
-    if (panel === "screen") this.cab.leaveScreen();
-    else this.focus.closePanel(panel);
+    if (panel === "screen") {
+      this.cab.leaveScreen();
+      return;
+    }
+    if (panel === "systems") this.session.leaveSystems();
+    this.focus.closePanel(panel);
   }
 
   /** Asks for a cutter job if the cutter's controls are ours and the tug is out of the bay. */

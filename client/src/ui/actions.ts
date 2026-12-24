@@ -1,4 +1,6 @@
-import type { SystemName } from "../cab/warnings";
+import type { EntityId } from "../net/protocol/EntityId";
+import type { SystemAction } from "../net/protocol/SystemAction";
+import type { TugSystem } from "../net/protocol/TugSystem";
 import type { Settings } from "./settings";
 
 /**
@@ -47,13 +49,17 @@ export type UiAction =
   | { kind: "nextCamera" }
   /** The cabin's lights up or down. */
   | { kind: "cabinLights" }
-  /** Ease the view onto the repair panel for `system` in the player's own seat. */
-  | { kind: "openSystem"; system: SystemName }
   /** Show or hide the list of keys. */
-  | { kind: "help" };
+  | { kind: "help" }
+  /** Open the panel of one of the tug's systems; null opens the overview of all five. */
+  | { kind: "openSystem"; system: TugSystem | null }
+  /** Work a switch, valve or tool of our tug's systems. */
+  | { kind: "interact"; action: SystemAction }
+  /** Read the other tug's systems, or go back to our own with null. */
+  | { kind: "patchIn"; ship: EntityId | null };
 
 /** Panels over the whole view, which a component or key can open. */
-export type MenuName = "settings" | "board";
+export type MenuName = "settings" | "board" | "systems";
 
 /**
  * The panels that take the keyboard and mouse from flying while they're

@@ -18,6 +18,8 @@ Each stop starts with the tugs docked nose down in the Meridian's ventral bay. T
 
 Mining is cut and capture. The pilot brings the tug within 100 m of a rock and holds it there while the cutter scans the face (**F**) and picks one of three blocks (**1–3**). The beam runs along the block's cut line, and the cutter's job is to keep the face's charge in the material's window with the beam's power, sweep, spot and focus. Too cold and the face soaks the heat away; too hot and stone glazes, metal spatters and ice boils. Nickel-iron also needs a tight, bright spot, so past about 43 m the stock head can't cut it at all. The laser is invisible: what shows is its spot and what comes off the face. When the last segment goes, the block breaks free, drifting and tumbling. The cutter despins it with pulses aimed off its centre, and the pilot catches it on the open cargo deck, slowly and with its corners barely turning. A sloppy cut frees a tumbler, and a block whose spin lies along the beam can't be despun from where you are, so the pilot has to move round it. Rocks spin, so a cut pauses while its face is turned away. They never shrink either: each block leaves a scar. Alone in a tug you fly while the auto-cutter cuts and despins (at about 60% of a skilled hand's pace); take the cutter seat (**Tab**) to cut by hand while the flight computer holds the tug. The departure board counts standard tonnes: a block's mass scaled by its grade against the material's typical grade, so a rich block counts for more than it weighs. Fill the tug's 60 t hold, and fly back to the Meridian's ventral bay: in the bay or just under it, cargo unloads and the tanks refill automatically. Nothing in space slows you down, so the tug's flight computer does: it holds the velocity you steer for and brakes to a stop when you let go. It also caps your speed at what full thrust can stop in under two seconds. Every burn, braking included, spends propellant. The tug's whole mass (hull, propellant and cargo) sets how hard it accelerates, so a full hold makes it sluggish and slower. Press **X** to switch the computer off for raw thrust where momentum carries. Run the tanks dry and cold-gas thrusters will only crawl you home.
 
+The tugs wear as they work. Cutting coats the laser's window, heats the coolant and throws fragments, and faults follow: a dirty window, a tripped or shorted breaker, a radiator leak, a hole in the cabin, a jet that sticks on. Five lights at the top of the view say what the tug's sensors know, which is never the cause, and **R** opens the panels where the crew finds the cause by isolation and fixes it or works round it. Either seat works every panel, so a player alone can do all of it, one thing at a time. The Meridian's bay finishes the job while a tug is docked, and every wait overhauls both tugs ([maintenance.md](docs/design/systems/maintenance.md#in-the-game-2026-12-24)).
+
 The Meridian leaves when her crew decides to. Each line on the departure board has a floor, the least she can leave with, and a target, enough to arrive on time and owe nothing. With every crewed tug docked, press **B** for the board and vote. Waiting skips days at once: the Meridian's drones gather loose ice meanwhile, but water's target rises, the belt spreads (up to 2.7 times as wide) and the 60-day burn window runs down. The board shows what any wait would bring before anyone votes. Leaving below a target costs the next stop: borrowed shield water, a late arrival or a bigger target there. Both votes need every connected player, except anyone who has been idle for two minutes. When the window closes the Meridian burns regardless, and below a floor that ends the expedition. The amounts are interim ones that one to four players can haul by hand ([burn-window.md](docs/design/systems/burn-window.md#in-the-game)).
 
 ## Getting started
@@ -31,28 +33,29 @@ bun run dev
 
 Then open http://localhost:5173. Open more tabs for more crew (up to four; a fifth is told the crew is full and retries every few seconds). Players fill Tug 1 (pilot, then cutter) before Tug 2. An empty tug waits in its berth in the Meridian's ventral bay, and whoever boards it starts there.
 
-| Input       |                                                                                |
-| ----------- | ------------------------------------------------------------------------------ |
-| Mouse       | Look around from your seat (click the view to capture the mouse; Esc frees it) |
-| **W A S D** | Fly toward where you look (the tug turns its nose to match)                    |
-| **Q / E**   | Thrust down / up                                                               |
-| **Shift**   | Burn harder (3× thrust and speed limit, 3× propellant a second)                |
-| **X**       | Flight assist on/off (off: raw thrust, no braking, no limit)                   |
-| **L**       | Launch from the berth, while docked (pilot)                                    |
-| **B**       | Departure board, while docked: wait or leave (its own keys are on the board)   |
-| **F**       | Scan the rock you're looking at (cutter)                                       |
-| **1 2 3**   | Pick a scanned block and start the cut (cutter)                                |
-| **Space**   | Fire the beam; on a freed block, despin pulses where you look (cutter)         |
-| **C**       | Auto-cutter on/off (on by default when you're alone in a tug)                  |
-| **G**       | Despin the free block nearest the deck (cutter)                                |
-| **⌫**       | Stop the cut (cutter)                                                          |
-| **W / S**   | In the cutter seat: beam power                                                 |
-| **A / D**   | In the cutter seat: sweep speed                                                |
-| **Q / E**   | In the cutter seat: spot size (Q tighter)                                      |
-| Wheel       | In the cutter seat: focus distance                                             |
-| **Tab**     | Switch seats in your tug (swaps with whoever sits there)                       |
-| **T**       | Change tug: take a free seat in the other one, at the Meridian                 |
-| `` ` ``     | Debug overlay                                                                  |
+| Input       |                                                                                 |
+| ----------- | ------------------------------------------------------------------------------- |
+| Mouse       | Look around from your seat (click the view to capture the mouse; Esc frees it)  |
+| **W A S D** | Fly toward where you look (the tug turns its nose to match)                     |
+| **Q / E**   | Thrust down / up                                                                |
+| **Shift**   | Burn harder (3× thrust and speed limit, 3× propellant a second)                 |
+| **X**       | Flight assist on/off (off: raw thrust, no braking, no limit)                    |
+| **L**       | Launch from the berth, while docked (pilot)                                     |
+| **B**       | Departure board, while docked: wait or leave (its own keys are on the board)    |
+| **F**       | Scan the rock you're looking at (cutter)                                        |
+| **1 2 3**   | Pick a scanned block and start the cut (cutter)                                 |
+| **Space**   | Fire the beam; on a freed block, despin pulses where you look (cutter)          |
+| **C**       | Auto-cutter on/off (on by default when you're alone in a tug)                   |
+| **G**       | Despin the free block nearest the deck (cutter)                                 |
+| **⌫**       | Stop the cut (cutter)                                                           |
+| **W / S**   | In the cutter seat: beam power                                                  |
+| **A / D**   | In the cutter seat: sweep speed                                                 |
+| **Q / E**   | In the cutter seat: spot size (Q tighter)                                       |
+| Wheel       | In the cutter seat: focus distance                                              |
+| **R**       | The tug's systems: warnings, gauges and repairs (each panel shows its own keys) |
+| **Tab**     | Switch seats in your tug (swaps with whoever sits there)                        |
+| **T**       | Change tug: take a free seat in the other one, at the Meridian                  |
+| `` ` ``     | Debug overlay                                                                   |
 
 `bun run dev` runs the Rust server on `:3000` and the Vite+ dev server on `:5173`. The dev server proxies `/ws` to the Rust server, so the client always connects same-origin. The client reconnects automatically while the server is compiling or restarting.
 
@@ -90,12 +93,14 @@ server/src/
                    ship.rs, crew.rs (players and seats), flight.rs (thrust, collisions), docking.rs
                    (berths, launching, unloading, refuelling), mining.rs (each tug's cutter, blocks and catches),
                    mission.rs (a stop's phases, from arrival to the next one), window.rs (the departure board,
-                   skipped time, and the hooks for systems that join them)
+                   skipped time, and the hooks for systems that join them), upkeep.rs (the tugs' systems, their
+                   repairs, and who is told about them)
   game/burn_window.rs  a stop's window: days, waits, floors, targets and votes
   game/campaign.rs     the voyage: stage plans, what a departure costs, and (not wired yet) shop and saves
   game/mid_belt.rs     the interim amounts the mid belt plays on
   game/rocks.rs    spinning rocks, scars, freed blocks: their flight, despin aim and catch
   game/cutter.rs   the beam: scan, Kerf Line, Despin, the charge window and the auto-cutter
+  game/maintenance.rs  a tug's systems, hidden faults and the fault director, repairs, and the bay's jobs
   game/field.rs    seeded asteroid belt generation
 client/src/
   main.ts          wires everything together; the order of a frame's work
@@ -108,7 +113,7 @@ client/src/
                    asteroids and their scars, freed blocks, drive plumes, the cutter's spot and
                    plume, particles, backdrop, the planet in the sky
   input/           keyboard, captured mouse, and who has them (flying, a panel or a text field)
-  ui/              Svelte HUD: App.svelte and its panels, the marker layer,
+  ui/              Svelte HUD: App.svelte and its panels, the tug's systems (systems/), the marker layer,
                    state.svelte.ts (the game ↔ UI bridge), actions.ts (what the UI can ask of the
                    game), markers.ts (screen projection)
   dev/             development-only stand-ins (?demo), left out of builds
@@ -130,6 +135,7 @@ View ◄─ SnapshotBuffer ◄── Snapshot ◄── ws ── net.rs writer 
 - **Snapshots are full state, every tick,** except for asteroids. Each snapshot is serialized once and fanned out to all clients. A slow client misses snapshots rather than holding up the tick.
 - **The asteroid field is sent once, then as changes.** Rocks don't drift, so a client gets the whole field (`Field`) when it joins when a stop starts and after each wait, and each snapshot lists only the rocks that changed that tick (a block cut free, a new scar). Each rock turns at a fixed rate from an angle given at a tick, so every client turns it in step without updates. A client that misses a snapshot is flagged and sent the whole field again, so it can't drift out of step.
 - **Freed blocks are entities,** in every snapshot with their spin. **Scans** go out only when they change (`Scan`, and in `Field` for a resync), since a scan is a few kilobytes. **Mining events** (a segment cut, a block freed, a catch) ride in the snapshot of their tick and play on the client's delayed clock; they're for effects only, so a client that misses one loses nothing.
+- **A tug's systems are private.** Snapshots say nothing about them. Each player gets their own `Systems` message about ten times a second, with only what that player may know, and never where a fault is ([maintenance.md](docs/design/systems/maintenance.md#protocol)).
 - **The client renders the past.** It estimates the server clock from snapshot arrival times and draws about 100 ms behind it, interpolating between the two surrounding snapshots. The client predicts your own tug's turning (`client/src/game/attitude.ts`) but not its movement, so your tug answers thrust after a round trip plus that 100 ms delay; locally, the delay is most of it. While a berth holds your tug there is nothing to predict, so its attitude is the server's, interpolated like its position.
 - **The UI reads state and sends actions.** The game loop stays imperative. Each frame `main.ts` writes plain snapshots into one reactive `Ui` object (`ui/state.svelte.ts`): HUD data about ten times a second, marker positions every frame. Svelte components render from that and nothing else, so they never import three.js or the network code, and the game never touches the UI's DOM. The other way, a component calls `ui.act(action)`; keys and the cab's switches send the same actions, and the game loop carries them out once a frame (`game/actions.ts`). [docs/design/cockpit-ui.md](docs/design/cockpit-ui.md) shows how to add an action, a cab control, a screen or a panel over one.
 - **Floating origin.** The view draws everything relative to your ship, so world coordinates can get very large without losing float precision on the GPU. The server uses `f64` throughout.
@@ -144,14 +150,15 @@ Messages are JSON tagged unions (`{"type": "snapshot", ...}`) so they're easy to
 
 Server environment variables:
 
-| Variable          | Default                        |                                                                                                                                       |
-| ----------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `BIND_ADDR`       | `127.0.0.1:3000`               | Listen address                                                                                                                        |
-| `STATIC_DIR`      | `client/dist`                  | Built client to serve at `/`                                                                                                          |
-| `RUST_LOG`        | `server=debug,tower_http=info` | Log filter                                                                                                                            |
-| `FIELD_SEED`      | the clock                      | Seed for the first asteroid belt (each new stop adds one)                                                                             |
-| `QUOTA_SCALE`     | `1`                            | Multiplies every amount on the departure board. Try `0.05` for a quick solo run                                                       |
-| `ALLOWED_ORIGINS` | none                           | Comma-separated page origins allowed to open the WebSocket besides the server's own host and loopback (for a client hosted elsewhere) |
+| Variable          | Default                        |                                                                                                                                          |
+| ----------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `BIND_ADDR`       | `127.0.0.1:3000`               | Listen address                                                                                                                           |
+| `STATIC_DIR`      | `client/dist`                  | Built client to serve at `/`                                                                                                             |
+| `RUST_LOG`        | `server=debug,tower_http=info` | Log filter                                                                                                                               |
+| `FIELD_SEED`      | the clock                      | Seed for the first asteroid belt (each new stop adds one)                                                                                |
+| `QUOTA_SCALE`     | `1`                            | Multiplies every amount on the departure board. Try `0.05` for a quick solo run                                                          |
+| `FAULT_DRILL`     | none                           | Faults to plant in each tug one after another, in place of the random ones: `film,short:sensors,leak:1:5` (`Director::drill` lists them) |
+| `ALLOWED_ORIGINS` | none                           | Comma-separated page origins allowed to open the WebSocket besides the server's own host and loopback (for a client hosted elsewhere)    |
 
 Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/ws`).
 

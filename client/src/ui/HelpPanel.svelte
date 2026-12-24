@@ -50,6 +50,7 @@
     cutter: { keys: ["Tab"], action: "switch seat · to fly" },
   };
   const CREW: Control[] = [
+    { keys: ["R"], action: "tug systems · repairs" },
     { keys: ["T"], action: "change tug · at the Meridian" },
     { keys: ["Esc"], action: "free the mouse · settings" },
     { keys: ["H"], action: "show or hide this list" },

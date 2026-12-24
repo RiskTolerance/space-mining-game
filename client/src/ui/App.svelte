@@ -10,6 +10,8 @@
   import SettingsPanel from "./SettingsPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
+  import SystemLights from "./systems/SystemLights.svelte";
+  import SystemsPanel from "./systems/SystemsPanel.svelte";
   import TimeSkip from "./TimeSkip.svelte";
 
   let { ui }: { ui: Ui } = $props();
@@ -34,8 +36,11 @@
     {#if !ui.onCab}
       <Markers markers={ui.markers} />
     {/if}
-    {#if me && !ui.showSettings && !ui.showBoard}
+    {#if me && ui.panels.length === 0}
       <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
+    {/if}
+    {#if me && working && ui.systems.own && !ui.showBoard && !ui.showSystems}
+      <SystemLights tug={ui.systems.own} />
     {/if}
 
     {#if ui.showHelp && !ui.showBoard}
@@ -64,6 +69,9 @@
   {/if}
   {#if ui.showDebug}
     <DebugPanel {hud} />
+  {/if}
+  {#if ui.showSystems && myShip}
+    <SystemsPanel systems={ui.systems} {hud} ship={myShip} act={(action) => ui.act(action)} />
   {/if}
   {#if ui.showSettings}
     <SettingsPanel
