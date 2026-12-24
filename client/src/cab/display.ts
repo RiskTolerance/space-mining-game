@@ -11,7 +11,8 @@ import { FeedPicker, FEEDS } from "./feeds";
 import { loadCabFonts } from "./fonts";
 import { readoutsOf } from "./readouts";
 import { CabScreens } from "./screens";
-import { Visor } from "./visor";
+import { type Behind, MIDDLES, Visor } from "./visor";
+import { visorScale } from "./visor-layout";
 import { type CabZone, cabZones, zoneAt } from "./zones";
 
 /** The readouts' numbers change this often at most, ms: any faster and they can't be read. */
@@ -96,12 +97,29 @@ export class CabDisplay {
       this.data = cabDataOf(s, target, course, view.cab.bright, this.data);
       const system = focused && screenSystem(focused.name);
       const readouts = this.data && view.cab.hasScreens ? readoutsOf(this.data, system) : null;
-      drawn = this.visor.show(readouts, view.renderSize, camera.fov, focused !== null);
+      drawn = this.visor.show(
+        readouts,
+        view.renderSize,
+        camera.fov,
+        focused !== null,
+        this.behind(this.data?.seat ?? "pilot"),
+      );
     }
     if (!this.data || drawn) return;
     const focal = view.renderSize.height / 2 / Math.tan((camera.fov * Math.PI) / 360);
     if (this.film(focal, focused, now)) return;
     this.screens.update(this.data, camera, focal, focused, now);
+  }
+
+  /** Which of the readouts round the crosshair have part of the cab behind them. */
+  private behind(seat: Seat): Behind {
+    const { width, height } = this.view.renderSize;
+    const scale = visorScale(height, this.view.cab.camera.fov);
+    const meets = ([x, y]: [number, number]) => {
+      const at = this.view.cab.sight((2 * x * scale) / width, (-2 * y * scale) / height, _sight);
+      return this.meetsCab(seat, at);
+    };
+    return { left: meets(MIDDLES.left), right: meets(MIDDLES.right), under: meets(MIDDLES.under) };
   }
 
   /** Has the view draw the chosen camera's picture when the next one is due. */
@@ -126,3 +144,5 @@ export class CabDisplay {
     return true;
   }
 }
+
+const _sight = new THREE.Vector3();

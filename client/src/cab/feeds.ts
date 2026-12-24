@@ -14,7 +14,8 @@ export interface Feed {
 
 export const FEEDS: Record<FeedName, Feed> = {
   CamDock: { title: "DOCKING CAMERA", on: "tug", width: 70 },
-  CamDeck: { title: "DECK CAMERA", on: "tug", width: 75 },
+  // As wide as it takes to hold the capture point over the deck with both stow places.
+  CamDeck: { title: "DECK CAMERA", on: "tug", width: 91 },
   CamHead: { title: "HEAD CAMERA", on: "tug", width: 40 },
   CamBay: { title: "MERIDIAN · BAY", on: "meridian", width: 80 },
   CamMouth: { title: "MERIDIAN · BAY MOUTH", on: "meridian", width: 80 },

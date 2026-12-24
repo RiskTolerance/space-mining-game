@@ -12,11 +12,14 @@ import {
   SCALE_TEXT,
   VISOR_HALF,
   visorScale,
+  warningRise,
   WARNINGS,
 } from "./visor-layout";
 
 /** Seconds the numbers take to make way for a screen, and to come back. */
 const FADE = 0.12;
+/** The dark a readout stands on where its own dark edge isn't enough. */
+const BACKING = "rgb(8 11 14 / 0.82)";
 /** Room between the warnings and the edge of the view, while they keep to it. */
 const EDGE = 8;
 /** Metres from the middle of the docking scale to its end. */
@@ -45,6 +48,10 @@ export class Visor {
   private readonly texture: THREE.CanvasTexture;
   private readonly material: THREE.ShaderMaterial;
   private shown = "";
+  /** How far the canvas goes up while a cab part is looked at, and while a screen fills the view. */
+  private rise = 0;
+  private toTop = 0;
+  private upClose = false;
   private readonly size = new THREE.Vector2();
 
   constructor() {
@@ -99,14 +106,16 @@ export class Visor {
   /**
    * Shows `readouts`, or nothing. `view` is the picture's size in device
    * pixels, and `fov` its vertical field of view in degrees. With `upClose`, a
-   * screen fills the view, and the warnings keep to its top edge. Returns
-   * whether the canvas was drawn again.
+   * screen fills the view, and the warnings keep to its top edge. `overCab`
+   * says which readouts have a cab part behind them. Returns whether the
+   * canvas was drawn again.
    */
   show(
     readouts: Readouts | null,
     view: { width: number; height: number },
     fov: number,
-    upClose = false,
+    upClose: boolean,
+    overCab: Behind,
   ): boolean {
     this.object.visible = readouts !== null && !isBlank(readouts);
     if (!readouts || !this.object.visible) return false;
@@ -115,8 +124,10 @@ export class Visor {
     const side = 2 * Math.round(VISOR_HALF * scale);
     this.material.uniforms.uSize!.value.set(side / view.width, side / view.height);
     const top = view.height / 2 + (WARNINGS.at(-1)!.y - EDGE) * scale;
-    this.material.uniforms.uUp!.value = upClose ? (2 * top) / view.height : 0;
-    const key = JSON.stringify([side, readouts]);
+    this.toTop = (2 * top) / view.height;
+    this.rise = (2 * warningRise(view.height, fov) * scale) / view.height;
+    this.upClose = upClose;
+    const key = JSON.stringify([side, readouts, overCab]);
     if (key === this.shown) return false;
     this.shown = key;
     if (side !== this.size.x) {
@@ -124,7 +135,11 @@ export class Visor {
       this.size.setScalar(side);
       this.texture.dispose(); // its storage has a fixed size
     }
-    draw(new Ink(this.ctx, 2 * VISOR_HALF, 2 * VISOR_HALF, side / (2 * VISOR_HALF)), readouts);
+    draw(
+      new Ink(this.ctx, 2 * VISOR_HALF, 2 * VISOR_HALF, side / (2 * VISOR_HALF)),
+      readouts,
+      overCab,
+    );
     this.texture.needsUpdate = true;
     return true;
   }
@@ -134,6 +149,7 @@ export class Visor {
     const numbers = this.material.uniforms.uNumbers!;
     const step = dt / FADE;
     numbers.value = THREE.MathUtils.clamp(numbers.value + (onCab ? -step : step), 0, 1);
+    this.material.uniforms.uUp!.value = this.upClose ? this.toTop : this.rise * (1 - numbers.value);
   }
 }
 
@@ -141,11 +157,29 @@ function isBlank({ left, right, alignment, kerf, warnings }: Readouts): boolean 
   return !left && !right && !alignment && !kerf && warnings.length === 0;
 }
 
+/** Which readouts cross a part of the cab, whose own lettering would run into theirs. */
+export type Behind = Record<"left" | "right" | "under", boolean>;
+/** Where each of them is, for finding out: the middle of its box. */
+export const MIDDLES: Record<keyof Behind, [number, number]> = {
+  left: middleOf(NUMBERS.left),
+  right: middleOf(NUMBERS.right),
+  under: middleOf(SCALE_TEXT),
+};
+
+function middleOf({ x, y, width, height }: Box): [number, number] {
+  return [x + width / 2, y + height / 2];
+}
+
 /** Draws every readout; `ink` spans the canvas, with the crosshair in its middle. */
-function draw(ink: Ink, readouts: Readouts): void {
+function draw(ink: Ink, readouts: Readouts, overCab: Behind): void {
   ink.clear();
   ink.ctx.save();
   ink.ctx.translate(VISOR_HALF, VISOR_HALF);
+  if (readouts.left && overCab.left) back(ink, NUMBERS.left);
+  if (readouts.right && overCab.right) back(ink, NUMBERS.right);
+  if (readouts.alignment && overCab.under) {
+    back(ink, { ...SCALE_TEXT, y: SCALE.y, height: SCALE_TEXT.y + SCALE_TEXT.height - SCALE.y });
+  }
   ink.halo = 2;
   if (readouts.left) number(ink, readouts.left, NUMBERS.left, "right");
   if (readouts.right) number(ink, readouts.right, NUMBERS.right, "left");
@@ -157,6 +191,10 @@ function draw(ink: Ink, readouts: Readouts): void {
     warn(ink, WARNINGS[i]!, warning.level === "warning", warning.text + more);
   });
   ink.ctx.restore();
+}
+
+function back(ink: Ink, { x, y, width, height }: Box): void {
+  ink.solid(Ink.cut(x - 6, y - 5, width + 12, height + 10, 6), BACKING);
 }
 
 function number(ink: Ink, r: Readout, box: Box, align: "left" | "right"): void {
@@ -237,7 +275,7 @@ function warn(ink: Ink, box: Box, now: boolean, text: string): void {
   const outline = Ink.cut(x, box.y + 1, w, box.height - 2, 4);
   const color = now ? "#ffffff" : INK.caution;
   const halo = ink.halo;
-  ink.solid(outline, now ? INK.warning : "rgb(8 11 14 / 0.82)");
+  ink.solid(outline, now ? INK.warning : BACKING);
   ink.halo = 0;
   if (!now) ink.shape(outline, INK.caution, 1.5);
   const middle = box.y + box.height / 2;

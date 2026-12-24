@@ -51,6 +51,16 @@ export function visorScale(height: number, fov: number): number {
   return Math.max(focal / FOCAL_1080, SMALLEST);
 }
 
+/**
+ * How far the warnings go up, in units, while the player looks at a cab
+ * screen: to 12° above the line of sight, where they clear the screen's edge.
+ */
+export function warningRise(height: number, fov: number): number {
+  const focal = height / 2 / Math.tan((fov * Math.PI) / 360);
+  const top = (Math.tan((12 * Math.PI) / 180) * focal) / visorScale(height, fov);
+  return top + WARNINGS.at(-1)!.y;
+}
+
 /** How far from the line of sight `units` are, in degrees, in the same view. */
 export function visorAngle(units: number, height: number, fov: number): number {
   const focal = height / 2 / Math.tan((fov * Math.PI) / 360);

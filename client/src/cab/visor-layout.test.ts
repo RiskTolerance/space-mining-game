@@ -12,6 +12,7 @@ import {
   VISOR_RADIUS,
   visorAngle,
   visorScale,
+  warningRise,
   WARNINGS,
 } from "./visor-layout";
 
@@ -46,6 +47,16 @@ describe("the windscreen's layout", () => {
     }
     for (const [w, h] of WINDOWS) {
       expect(visorAngle(VISOR_RADIUS, h, fov(w, h)), `${w}×${h}`).toBeLessThanOrEqual(12);
+    }
+  });
+
+  it("lifts the warnings clear of a screen in the middle of the view", () => {
+    // Main's and the Camera screen's top edges are at most 6.6° above their middles.
+    for (const [w, h] of WINDOWS) {
+      const rise = warningRise(h, fov(w, h));
+      const lowest = -WARNINGS[0]!.y - WARNINGS[0]!.height + rise;
+      expect(visorAngle(lowest, h, fov(w, h)), `${w}×${h}`).toBeGreaterThan(6.6);
+      expect(visorAngle(rise - WARNINGS.at(-1)!.y, h, fov(w, h))).toBeCloseTo(12);
     }
   });
 
