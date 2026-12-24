@@ -45,7 +45,7 @@ struct Config {
     static_dir: PathBuf,
     /// `FIELD_SEED`, default from the clock. Lays out the first asteroid belt.
     seed: u64,
-    /// `QUOTA_SCALE`, default 1. Multiplies the resources the mothership needs.
+    /// `QUOTA_SCALE`, default 1. Multiplies every amount on the departure board.
     quota_scale: f64,
     /// `ALLOWED_ORIGINS`, comma-separated, default none. Origins (like
     /// `https://play.example`) of pages hosted elsewhere that may connect.

@@ -381,16 +381,12 @@ In rough build order:
    - **Propellant and mass.** Each tug carries propellant at hydrogen-oxygen's real exhaust speed, and acceleration comes from its total mass.
    - **Flight computer.** It is on by default, and X toggles it. It holds the commanded velocity, brakes when the pilot lets go, and caps speed at what full thrust can stop in about 1.7 s, so a laden tug is slower. All of that spends propellant. `LINEAR_DRAG` is gone, and with the computer off, momentum carries.
    - **HUD.** Tugs refuel in the delivery zone. The HUD shows tonnes, Δv, speed against the limit, and a bingo mark (the propellant needed to get home).
-   - **One interim.** Refuelling draws on the Meridian's stores, counted as "propellant issued" on the mission panel. It moves to the water line with the burn window (step 4).
+   - **The water line pays.** Refuelling a tug takes the propellant's water out of the Meridian's tanks (step 4).
 3. **Cockpit** (the cutter and maintenance work build on it):
    - stages 0–2 of the cockpit note (**done**, on whitebox models until the final tug lands): a two-seat whitebox cab, the seat camera **replacing** the chase camera (no view toggle), mouse look under pointer lock with the head clamped in the seat, thrust toward the line of sight, the cab drawn in its own pass, client-side prediction of the tug's attitude (`Rules.turnRate`), and Hermite smoothing of snapshot positions. Departure is now watched from the seat inside the bay until the feeds exist;
    - external camera feeds and the helmet HUD, moved forward from stage 4, since without a chase view they're needed from the start;
    - then stage 4: screens and `ClientMsg::Interact`. The reticle raycast, focus mode and the UI action channel are **done** ([cockpit-ui.md](cockpit-ui.md)), and wait for the tug model's named switches and screens.
-4. **Burn window:**
-   - R(x), floors and targets, and the wait on the server;
-   - departure board and wait screen in `Ui`;
-   - `ClientMsg::VoteWait` and `ClientMsg::VoteLeave`;
-   - the Recall phase goes: the Meridian burns with everyone aboard.
+4. **Burn window** (done 2026-12-24, on interim numbers until the harvesters land): R(x), floors and targets, waits and votes on the server, and the departure board with the wait preview. Recall is gone: the Meridian burns with everyone aboard. A crew choice between the shield loan and the long way round is still to come. See [burn-window.md](systems/burn-window.md#in-the-game).
 5. **Rocks** (done 2026-11-21, ahead of the burn window): a dynamic mass alongside workable tonnage, spin turned in step on every client, scars where blocks came off, and worked-out rocks that stay. Face maps cross the wire in the scan (a few kilobytes, sent only when it changes) rather than being generated on both sides. See [rocks.md](systems/rocks.md).
 6. **Cutter** (done 2026-11-21, but Crazing waits for the water line): `ClientMsg::Cutter` from the cutter seat and `ClientMsg::CutterJob`, with the auto-cutter for a tug's lone crew. The panels are Svelte HUD panels for now; the laser camera's canvas comes with the cockpit's screens. See [cutter.md](systems/cutter.md).
 7. **Blocks** (done 2026-11-21): `EntityKind::Block` with spin, pushed by the cutter's impulses, despun and caught on the cargo deck.

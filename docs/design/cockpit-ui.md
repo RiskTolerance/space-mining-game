@@ -110,7 +110,12 @@ Any code can move the view: `ui.act({ kind: "focusScreen", name })` goes to a sc
 - **Leaving `flying`** lets go of every held key, tells the server (`Controls.release`, which also releases the beam's trigger) and frees the mouse. Coming back captures the mouse again if the view had it.
 - **Text fields** need nothing special: any input, textarea, select or editable element that takes the DOM focus counts as typing.
 - **A panel that shouldn't stop the flying**, such as a HUD panel with a button, needs no state either. A panel that takes over opens with `{ kind: "openPanel", panel }`.
+- **A panel with keys of its own** listens on the window while it is in front, as the departure board does (`ui/BoardView.svelte`). The game hears none of those keys, so a key can mean one thing on the board and another in flight.
 - **Esc** backs out one level at a time: the text field, the panel in front, the captured mouse, and then it opens the settings. Browsers handle Esc themselves while the mouse is captured, and only free the mouse.
+
+## The departure board
+
+B opens the board while the tug is docked at a stop that's still on, and `Actions.keepUp` closes the board when the tug leaves its berth or the Meridian leaves. `BoardView.svelte` holds the board's contents and keys and fills its container, and `BoardPanel.svelte` places the view over the cab. To put the board on a cab screen, add a component to `SCREEN_PANELS` that renders `BoardView` with `front` set to `focus.settled`. The rules behind the board are in [burn-window.md](systems/burn-window.md#client).
 
 ## Trying the cockpit without a finished model
 
