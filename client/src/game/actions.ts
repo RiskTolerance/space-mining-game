@@ -1,0 +1,134 @@
+import { type InputFocus, leaveTextField } from "../input/focus";
+import type { Pointer } from "../input/pointer";
+import type { CutterJob } from "../net/protocol/CutterJob";
+import type { PanelName, UiAction } from "../ui/actions";
+import type { Ui } from "../ui/state.svelte";
+import type { Cab } from "./cab";
+import { holder, otherSeat, SEATS } from "./crew";
+import type { Session, Situation } from "./session";
+import type { Target } from "./targeting";
+
+/**
+ * Carries out what the UI, the keys and the cab's controls ask for
+ * (`UiAction`): a message to the server, or a change on this client. An
+ * action that doesn't fit the situation is dropped, as the server would.
+ */
+export class Actions {
+  private readonly session: Session;
+  private readonly ui: Ui;
+  private readonly focus: InputFocus<PanelName>;
+  private readonly pointer: Pointer;
+  private readonly cab: Cab;
+
+  constructor(session: Session, ui: Ui, focus: InputFocus<PanelName>, pointer: Pointer, cab: Cab) {
+    this.session = session;
+    this.ui = ui;
+    this.focus = focus;
+    this.pointer = pointer;
+    this.cab = cab;
+  }
+
+  /** To add an action, add its case here (and its member to `UiAction`). */
+  perform(action: UiAction, s: Situation, target: Target | null): void {
+    const { me, myShip } = s;
+    switch (action.kind) {
+      case "back":
+        this.back();
+        break;
+      case "openPanel":
+        this.focus.openPanel(action.panel);
+        break;
+      case "closePanel":
+        this.closePanel(action.panel);
+        break;
+      case "control": {
+        const asked = this.cab.press(action.name, s);
+        if (asked) this.perform(asked, s, target);
+        break;
+      }
+      case "focusScreen":
+        this.cab.focusScreen(action.name, s);
+        break;
+      case "leaveScreen":
+        this.closePanel("screen");
+        break;
+      case "toggleDebug":
+        this.ui.showDebug = !this.ui.showDebug;
+        break;
+      case "settings":
+        this.ui.updateSettings(action.change);
+        break;
+      case "assist":
+        // The tug holds the setting, so this works from whatever is in force now.
+        if (s.canPilot && myShip) {
+          this.session.send({ type: "assist", on: action.on ?? !myShip.assist });
+        }
+        break;
+      case "launch":
+        if (s.canPilot && myShip?.dock === "docked") this.session.send({ type: "launch" });
+        break;
+      case "switchSeat":
+        if (me) this.session.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
+        break;
+      case "changeTug": {
+        // The server refuses unless both tugs are at the Meridian.
+        const other = me && s.ships.find((ship) => ship.id !== me.ship);
+        const seat = other && SEATS.find((x) => holder(other, x) === null);
+        if (other && seat) this.session.send({ type: "takeSeat", ship: other.id, seat });
+        break;
+      }
+      case "scan":
+        if (target?.inRange && target.inArc) {
+          this.cutterJob(s, { kind: "scan", rock: target.asteroid.id });
+        }
+        break;
+      case "cutBlock":
+        if (s.scan?.blocks[action.block]) {
+          this.cutterJob(s, { kind: "kerf", rock: s.scan.rock, block: action.block });
+        }
+        break;
+      case "autoCutter":
+        if (myShip) this.cutterJob(s, { kind: "auto", on: action.on ?? !myShip.cutting.auto });
+        break;
+      case "stopCut":
+        if (myShip && myShip.cutting.mode !== "idle") this.cutterJob(s, { kind: "stop" });
+        break;
+      case "despin":
+        if (myShip?.catch) this.cutterJob(s, { kind: "despin", block: myShip.catch.block });
+        break;
+      default:
+        action satisfies never;
+    }
+  }
+
+  /** Backs out one level: the text field, the panel in front, the captured mouse, then the menu. */
+  private back(): void {
+    const step = this.focus.back(this.pointer.locked);
+    switch (step.kind) {
+      case "stopTyping":
+        leaveTextField();
+        break;
+      case "closePanel":
+        this.closePanel(step.panel);
+        break;
+      case "freeMouse":
+        this.pointer.release();
+        break;
+      case "openMenu":
+        this.focus.openPanel("settings");
+        break;
+      default:
+        step satisfies never;
+    }
+  }
+
+  private closePanel(panel: PanelName): void {
+    if (panel === "screen") this.cab.leaveScreen();
+    else this.focus.closePanel(panel);
+  }
+
+  /** Asks for a cutter job if the cutter's controls are ours and the tug is out of the bay. */
+  private cutterJob(s: Situation, job: CutterJob): void {
+    if (s.flying && s.canCut && s.rules) this.session.send({ type: "cutterJob", job });
+  }
+}

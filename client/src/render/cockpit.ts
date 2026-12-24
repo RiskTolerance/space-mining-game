@@ -1,8 +1,11 @@
 import * as THREE from "three";
 
 import type { Seat } from "../net/protocol/Seat";
+import { CabParts } from "./cab-parts";
+import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
+import { type Rect, rectOnView, screenPlane } from "./screen-plane";
 
 /** Near and far planes for the tug: it's drawn in its own pass, so it can sit right at the eye. */
 const NEAR = 0.02;
@@ -25,9 +28,19 @@ const NEAR_SHADOW_FADE = 0.8;
 const LIGHTS_ONLY = 31;
 /** Until the tug model loads: roughly where the Sidecar's seats are. */
 const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
-  pilot: new THREE.Vector3(-5.5, 1.4, -6.1),
-  cutter: new THREE.Vector3(-3.6, 1.4, -6.1),
+  pilot: new THREE.Vector3(-5.5, 1.17, -6.1),
+  cutter: new THREE.Vector3(-3.6, 1.17, -6.1),
 };
+
+/** A cab screen the camera is square on, or easing onto. */
+export interface FocusedScreen {
+  /** The screen's name in the tug model. */
+  name: string;
+  /** The rectangle the screen covers, in CSS pixels; null while part of the screen is behind the camera. */
+  rect: Rect | null;
+  /** The camera has arrived. */
+  settled: boolean;
+}
 
 /**
  * The local player's own tug, drawn over the world with its own camera
@@ -40,15 +53,21 @@ const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
  * are its own copies that add the sun's glare themselves.
  *
  * Everything here is ship-local and never moves. The camera sits at the
- * seat's eye, turned by the head; the world camera takes the same pose with
- * the ship's attitude applied (`placeWorldCamera`). The sun comes in from
+ * seat's eye, turned by the head, unless it's on a screen (`focusScreen`);
+ * the world camera takes the same pose with the ship's attitude applied
+ * (`placeWorldCamera`). The sun comes in from
  * wherever it is relative to the ship, so the window frames' shadows sweep
  * across the cab as the tug turns.
  */
 export class Cockpit implements CabPass {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
+  /** The switches and screens the player can aim at. */
+  readonly parts = new CabParts();
 
+  private readonly focus = new FocusCamera();
+  /** The name of the screen the camera is on or heading to. */
+  private focused: string | null = null;
   private tug: THREE.Object3D | null = null;
   /** The tug's materials, copied so they can add the glare; disposed with the tug. */
   private materials: THREE.Material[] = [];
@@ -107,6 +126,7 @@ export class Cockpit implements CabPass {
       this.sun.target,
       this.nearSun,
       this.nearSun.target,
+      this.parts.highlight,
     );
     this.fitShadows();
 
@@ -132,6 +152,8 @@ export class Cockpit implements CabPass {
     this.materials = withOwnMaterials(this.tug, this.glare);
     showTugNumber(this.tug, this.tugNumber);
     this.scene.add(this.tug);
+    this.leaveScreen(true); // measured on the model before
+    this.parts.setModel(this.tug);
     this.eyes = {
       pilot: model.anchors.get("EyePilot") ?? DEFAULT_EYES.pilot,
       cutter: model.anchors.get("EyeCutter") ?? DEFAULT_EYES.cutter,
@@ -175,19 +197,58 @@ export class Cockpit implements CabPass {
   }
 
   /**
-   * Puts the camera at `seat`'s eye looking along `head` (ship-local), and
-   * turns the sun and the reflections to match the ship's `attitude`.
-   * `sunDirection` points at the sun in world axes.
+   * Eases the camera square onto the screen named `name`, from the seat or
+   * another screen. Returns false if the tug has no such screen.
+   */
+  focusScreen(name: string): boolean {
+    const meshes = this.parts.get(name);
+    if (!meshes) return false;
+    // Whichever seat a screen is for, both eyes are in front of it.
+    const plane = screenPlane(meshes, this.eyes.pilot) ?? screenPlane(meshes, this.eyes.cutter);
+    if (!plane) return false;
+    if (name === this.focused) return true;
+    this.focused = name;
+    this.focus.headFor(plane, this.camera);
+    return true;
+  }
+
+  /** Eases the camera back to the seat, or puts it there `atOnce`. */
+  leaveScreen(atOnce = false): void {
+    this.focused = null;
+    if (atOnce) this.focus.reset();
+    else this.focus.headFor(null, this.camera);
+  }
+
+  /** The screen the camera is on or heading to, over a view of `width` × `height` CSS pixels. */
+  focusedScreen(width: number, height: number): FocusedScreen | null {
+    if (this.focused === null || !this.focus.screen) return null;
+    return {
+      name: this.focused,
+      rect: rectOnView(this.focus.screen, this.camera, width, height),
+      settled: this.focus.settled,
+    };
+  }
+
+  /** The part under the reticle and within reach, while the camera is in the seat. */
+  aimedPart(): string | null {
+    if (this.focus.screen || !this.focus.settled) return null;
+    return this.parts.under(this.camera);
+  }
+
+  /**
+   * Puts the camera at `seat`'s eye looking along `head` (ship-local), or
+   * moves it `dt` seconds along its way to or from a screen, and turns the
+   * sun and the reflections to match the ship's `attitude`. `sunDirection`
+   * points at the sun in world axes.
    */
   update(
     seat: Seat,
     head: THREE.Quaternion,
     attitude: THREE.Quaternion,
     sunDirection: THREE.Vector3,
+    dt: number,
   ): void {
-    this.camera.position.copy(this.eye(seat));
-    this.camera.quaternion.copy(head);
-    this.camera.updateMatrixWorld();
+    this.focus.place(this.camera, this.eye(seat), head, dt);
 
     this.inverse.copy(attitude).invert();
     const toSun = this.toSun.copy(sunDirection).applyQuaternion(this.inverse);

@@ -13,7 +13,7 @@ import type { Seat } from "../net/protocol/Seat";
 import { AsteroidRenderer } from "./asteroids";
 import { BlockRenderer } from "./blocks";
 import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "./backdrop";
-import { Cockpit } from "./cockpit";
+import { Cockpit, type FocusedScreen } from "./cockpit";
 import { FrameTimer, type FrameStats } from "./frame-timer";
 import { GravelRenderer } from "./gravel";
 import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
@@ -111,6 +111,8 @@ export class View {
   private readonly cockpit: Cockpit;
   /** Whether the own tug is drawn this frame: the local player is aboard it. */
   private seated = false;
+  /** Where the local player looks from, in scene coordinates: their seat, wherever the camera is. */
+  private readonly eye = new THREE.Vector3();
   private readonly timer = new THREE.Timer();
   private readonly sky: Sky;
   /** The world hanging in the sky, if this level has one. */
@@ -340,12 +342,15 @@ export class View {
     if (this.seated && state.seat && own) {
       const { seat, head, attitude } = state.seat;
       this.cockpit.setTug(states.get(own.id)?.tug ?? 0);
-      this.cockpit.update(seat, head, attitude, SUN_DIRECTION);
+      this.cockpit.update(seat, head, attitude, SUN_DIRECTION, dt);
       this.cockpit.placeWorldCamera(this.camera, attitude);
+      this.eye.copy(this.cockpit.eye(seat)).applyQuaternion(attitude);
     } else {
+      this.cockpit.leaveScreen(true);
       this.camera.position.set(0, 0, 0);
       this.camera.quaternion.copy(state.gaze);
       this.camera.updateMatrixWorld();
+      this.eye.copy(this.camera.position);
     }
 
     this.mothership.sync(
@@ -418,6 +423,47 @@ export class View {
   /** The camera's position in world coordinates. */
   cameraWorld(out = new THREE.Vector3()): THREE.Vector3 {
     return out.copy(this.camera.position).add(this.origin);
+  }
+
+  /**
+   * Where the local player looks from, in world coordinates. This is the seat's
+   * eye even while the camera is on a screen, so it goes with the gaze.
+   */
+  eyeWorld(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this.eye).add(this.origin);
+  }
+
+  /**
+   * The cab's interactive part under the reticle and within reach, by its name
+   * in the tug model. Casts a ray, so call it once a frame, after `sync`.
+   */
+  aimedPart(): string | null {
+    return this.seated ? this.cockpit.aimedPart() : null;
+  }
+
+  /** Lights the cab part named `name`, or none; `ready` is whether it can be used. */
+  lightPart(name: string | null, ready = true): void {
+    this.cockpit.parts.light(name, ready);
+  }
+
+  /**
+   * Eases the camera square onto a cab screen, by its name in the tug model,
+   * until the screen fills most of the view. False if there's no such screen
+   * or the player isn't in a seat. The player's gaze doesn't move.
+   */
+  focusScreen(name: string): boolean {
+    return this.seated && this.cockpit.focusScreen(name);
+  }
+
+  /** Eases the camera back to the seat. */
+  leaveScreen(): void {
+    this.cockpit.leaveScreen();
+  }
+
+  /** The screen `focusScreen` put the camera on, and where the screen is over the view. */
+  focusedScreen(): FocusedScreen | null {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    return this.cockpit.focusedScreen(clientWidth, clientHeight);
   }
 
   /** A drawn rock: where it is, how big it is, and where its surface is. */

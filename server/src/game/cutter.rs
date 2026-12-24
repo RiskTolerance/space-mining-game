@@ -389,7 +389,7 @@ impl Material {
     /// What a block counts for on the departure board: contained tonnes,
     /// restated so a block of typical grade counts its mass (decided
     /// 2026-11-19). A rich veined block counts for more, which pays for its
-    /// slower cut. world.rs applies it to each block rocks reports caught.
+    /// slower cut. The world applies it to each block rocks reports caught.
     pub fn standard_tonnes(self, tonnes: f64, grade: f64) -> f64 {
         tonnes * grade / self.typical_grade()
     }
@@ -761,7 +761,7 @@ impl Conditions {
 }
 
 /// A freed block as the rocks system sees it, passed in each tick while
-/// despinning. world.rs fills it from `rocks::Block`.
+/// despinning. The world fills it from `rocks::Block`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockView {
     pub id: EntityId,
@@ -1207,7 +1207,7 @@ impl Cutter {
         self.job = Job::Despin(Despin { block, initial: None, pulse_left: 0.0, cooldown: 0.0 });
     }
 
-    /// Starts crazing `rock`'s face. world.rs checks first that the rock has a
+    /// Starts crazing `rock`'s face. The world checks first that the rock has a
     /// face left to crack (`rocks::ParentRock::faces_left`).
     pub fn start_crazing(&mut self, rock: EntityId, face: &Face) -> Result<(), Refusal> {
         if face.material != Material::Ice {
@@ -1242,7 +1242,7 @@ impl Cutter {
     }
 
     /// The impulse of one full-power despin pulse on `material` under these
-    /// conditions, kN·s, on the cut-rate bend. world.rs passes it to
+    /// conditions, kN·s, on the cut-rate bend. The world passes it to
     /// `rocks::Block::despin_aim`, so the aim it hands back in the
     /// [`BlockView`] doesn't overshoot.
     pub fn pulse_impulse(&self, material: Material, at: &Conditions) -> f64 {

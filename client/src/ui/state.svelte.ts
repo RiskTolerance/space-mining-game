@@ -1,5 +1,6 @@
 import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
+import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
@@ -8,7 +9,10 @@ import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
+import { ActionQueue, type PanelName, type UiAction } from "./actions";
 import { loadSettings, saveSettings, type Settings } from "./settings";
+
+export type { PanelName, UiAction };
 
 // The protocol types the components read, so they import game state from
 // here and nowhere in net/.
@@ -19,8 +23,9 @@ export type { CatchCheck } from "../net/protocol/CatchCheck";
 export type { BlockPlanState } from "../net/protocol/BlockPlanState";
 export type { SegmentState } from "../net/protocol/SegmentState";
 export type { CutterState } from "../net/protocol/CutterState";
+export type { DockPhase } from "../net/protocol/DockPhase";
 export type { Regime } from "../net/protocol/Regime";
-export type { MissionState, PlayerId, PlayerState, Rules, ScanState, Seat, ShipState };
+export type { MissionState, PlayerId, PlayerState, Rect, Rules, ScanState, Seat, ShipState };
 
 /**
  * The bridge between the game loop and the Svelte UI.
@@ -31,8 +36,9 @@ export type { MissionState, PlayerId, PlayerState, Rules, ScanState, Seat, ShipS
  * game never touches the DOM. Fields are `$state.raw`: they're replaced
  * wholesale rather than mutated, which keeps updates cheap (no deep proxies).
  *
- * `settings` runs the other way: the settings panel changes it (through a
- * callback from `App`) and the game reads it each frame.
+ * `act` runs the other way: a component asks the game for something with a
+ * `UiAction`, and the game loop carries it out on its next frame
+ * (game/actions.ts).
  */
 export class Ui {
   /** Game state for the panels. Refreshed ~10 times a second so numbers are readable. */
@@ -40,16 +46,56 @@ export class Ui {
   /** Screen-space markers over the 3D view. Refreshed every frame. */
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
-  showSettings = $state(false);
+  /** The open panels that take the keyboard and mouse, the one in front last. */
+  panels = $state.raw<readonly PanelName[]>([]);
   /** Whether the mouse is captured for looking around (a click on the view takes it). */
   pointerLocked = $state(false);
+  /** The cab control or screen under the reticle. */
+  aimed = $state.raw<AimedControl | null>(null);
+  /** The cab screen the view is on, for the panel drawn over that screen. Refreshed every frame. */
+  focus = $state.raw<FocusView | null>(null);
   settings = $state.raw<Settings>(loadSettings());
 
-  /** Applies a change and saves it, so it survives a reload. */
+  private readonly actions = new ActionQueue<UiAction>();
+
+  /** Asks the game for `action`. */
+  act(action: UiAction): void {
+    this.actions.push(action);
+  }
+
+  /** For the game loop: the actions asked for since the last call. */
+  takeActions(): readonly UiAction[] {
+    return this.actions.take();
+  }
+
+  get showSettings(): boolean {
+    return this.panels.includes("settings");
+  }
+
+  /** Applies a change and saves it, so it survives a reload. The game loop calls this. */
   updateSettings(change: Partial<Settings>): void {
     this.settings = { ...this.settings, ...change };
     saveSettings(this.settings);
   }
+}
+
+/** A cab control under the reticle: what a click on it would do. */
+export interface AimedControl {
+  /** The control's name in the tug model. */
+  name: string;
+  label: string;
+  /** Why a click does nothing now; null when the control is ready. */
+  blocked: string | null;
+}
+
+/** The cab screen the view is on, or easing onto (focus mode). */
+export interface FocusView {
+  /** The screen's name in the tug model. */
+  screen: string;
+  /** Where the screen is over the view, in CSS pixels. */
+  rect: Rect;
+  /** The view has arrived: the screen is square on and keeps still. */
+  settled: boolean;
 }
 
 export interface Size {

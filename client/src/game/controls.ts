@@ -1,0 +1,190 @@
+import { Vector3 } from "three";
+
+import { boostHeld, firingHeld, type Keyboard, movementAxes } from "../input/keyboard";
+import type { Vec3 } from "../net/protocol/Vec3";
+import type { UiAction } from "../ui/actions";
+import { CutterInput, type CutterSettings, settingsChanged } from "./cutter";
+import type { Look } from "./look";
+import type { Session, Situation } from "./session";
+
+interface SentInput {
+  thrust: Vec3;
+  aim: Vec3;
+  boost: boolean;
+}
+const NO_INPUT: SentInput = { thrust: [0, 0, 0], aim: [0, 0, 0], boost: false };
+
+/**
+ * What this client is asking the tug to do this frame, sent or not (input
+ * goes out at most once a tick), in world axes. The attitude prediction runs
+ * on it.
+ */
+export interface Intent {
+  readonly thrust: Vector3;
+  readonly aim: Vector3;
+}
+
+/**
+ * Keys that ask for something once per press. Held keys (thrust, burn, the
+ * beam's trigger and knobs) are read in `fly` and `cut`.
+ */
+const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
+  Escape: { kind: "back" },
+  Backquote: { kind: "toggleDebug" },
+  Tab: { kind: "switchSeat" },
+  KeyT: { kind: "changeTug" },
+  KeyX: { kind: "assist" },
+  KeyL: { kind: "launch" },
+  KeyF: { kind: "scan" },
+  Digit1: { kind: "cutBlock", block: 0 },
+  Digit2: { kind: "cutBlock", block: 1 },
+  Digit3: { kind: "cutBlock", block: 2 },
+  KeyC: { kind: "autoCutter" },
+  Backspace: { kind: "stopCut" },
+  KeyG: { kind: "despin" },
+};
+
+/**
+ * Turns the keys and the seat they're pressed in into flight input and the
+ * cutter's settings for the server, and presses into actions.
+ */
+export class Controls {
+  readonly intent: Intent = { thrust: new Vector3(), aim: new Vector3() };
+
+  private readonly keys: Keyboard;
+  private readonly look: Look;
+  private readonly session: Session;
+  private readonly cutter = new CutterInput();
+
+  private lastInput = NO_INPUT;
+  private lastInputAt = -Infinity;
+  /** Changes whenever the seat or what it controls does. */
+  private lastSeatKey = "";
+  private lastCutter: CutterSettings | null = null;
+  private lastCutterAt = -Infinity;
+
+  constructor(keys: Keyboard, look: Look, session: Session) {
+    this.keys = keys;
+    this.look = look;
+    this.session = session;
+  }
+
+  /** The server gave us a fresh seat: nothing sent before counts. */
+  reset(): void {
+    this.lastCutter = null;
+    this.lastInput = NO_INPUT;
+    this.lastSeatKey = "";
+  }
+
+  /**
+   * Lets go of every control at once, the beam's trigger included, and tells
+   * the server straight away. Used when a panel or text field takes the
+   * keyboard, and when the tab loses focus or is hidden: the frame loop that
+   * normally sends input stops in a hidden tab, which would leave the tug
+   * burning.
+   */
+  release(): void {
+    this.keys.releaseAll();
+    const now = performance.now();
+    if (this.session.send({ type: "input", ...NO_INPUT })) {
+      this.lastInput = NO_INPUT;
+      this.lastInputAt = now;
+    }
+    this.cutter.firing = false;
+    if (this.lastCutter?.firing) {
+      const settings = { ...this.lastCutter, firing: false };
+      if (this.session.send({ type: "cutter", ...settings })) {
+        this.lastCutter = settings;
+        this.lastCutterAt = now;
+      }
+    }
+  }
+
+  /**
+   * What the keys pressed since the last frame ask for. Read every frame, so
+   * a press can't linger until the next time it's allowed.
+   */
+  takeActions(): UiAction[] {
+    return this.keys.takePressed().flatMap((code) => KEY_ACTIONS[code] ?? []);
+  }
+
+  /**
+   * Sends the control state when it changes, at most once per tick. Only the
+   * parts this seat controls are filled in; the server ignores the rest anyway.
+   * A seat change makes the server drop what that seat was doing, so the new
+   * state goes out straight away.
+   */
+  fly(now: number, { me, flying, flies, canPilot, canCut }: Situation): void {
+    const { thrust, aim } = this.intent;
+    const fly = flying && flies;
+    // Thrust is relative to where you look, not to the tug: W burns toward
+    // your line of sight, and the nose swings round onto it.
+    if (fly) movementAxes(this.keys, thrust).applyQuaternion(this.look.gaze);
+    else thrust.set(0, 0, 0);
+    // The nose follows the aim only while thrusting, so leave it out otherwise:
+    // looking around shouldn't send anything.
+    if (thrust.lengthSq() > 0) this.look.forward(aim);
+    else aim.set(0, 0, 0);
+
+    const seatKey = me ? `${me.ship}:${me.seat}:${canPilot}:${canCut}` : "";
+    const reseated = seatKey !== this.lastSeatKey;
+    if (!reseated && now - this.lastInputAt < this.session.inputIntervalMs) return;
+    const last = this.lastInput;
+    const input: SentInput = {
+      thrust: thrust.toArray(),
+      aim: aim.toArray(),
+      boost: fly && boostHeld(this.keys),
+    };
+    const same =
+      !reseated &&
+      input.boost === last.boost &&
+      near(input.thrust, last.thrust) &&
+      near(input.aim, last.aim);
+    if (same) return;
+    if (this.session.send({ type: "input", ...input })) {
+      this.lastInput = input;
+      this.lastInputAt = now;
+      this.lastSeatKey = seatKey;
+    }
+  }
+
+  /**
+   * Runs the beam by hand while the auto-cutter doesn't have it. `notches` is
+   * how far the wheel turned since the last frame, and `eye` where the player
+   * looks from (world).
+   */
+  cut(now: number, dt: number, notches: number, s: Situation, eye: Vector3): void {
+    const { myShip, rules } = s;
+    if (myShip) this.cutter.follow(myShip.cutting);
+    if (!s.flying || !s.canCut || !myShip || !rules) {
+      this.lastCutter = null;
+      return;
+    }
+    const cutting = myShip.cutting;
+    if (cutting.auto) return;
+    if (s.me?.seat === "cutter") this.cutter.adjust(this.keys, dt, notches, rules.cutter);
+    this.cutter.firing = firingHeld(this.keys);
+    const block =
+      cutting.mode === "despin" ? s.frame?.entities.find((e) => e.id === cutting.target) : null;
+    if (block) this.cutter.aimAlong(eye, this.look.forward(_aim), _block.copy(block.position));
+    this.sendCutter(now);
+  }
+
+  /** Sends the cutter seat's settings when they change, at most once a tick. */
+  private sendCutter(now: number): void {
+    const settings = this.cutter.settings();
+    if (this.lastCutter && !settingsChanged(settings, this.lastCutter)) return;
+    if (now - this.lastCutterAt < this.session.inputIntervalMs) return;
+    if (this.session.send({ type: "cutter", ...settings })) {
+      this.lastCutter = settings;
+      this.lastCutterAt = now;
+    }
+  }
+}
+
+function near(a: Vec3, b: Vec3): boolean {
+  return a.every((v, i) => Math.abs(v - b[i]!) < 1e-3);
+}
+
+const _aim = new Vector3();
+const _block = new Vector3();

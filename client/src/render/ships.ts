@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { held } from "../game/dock";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
@@ -16,6 +17,14 @@ import type { Particles } from "./particles";
  * its interior meshes (about 40% of the model) aren't drawn.
  */
 const INTERIOR_RANGE = 300; // m
+/** The model's cabin meshes: its rooms and the screens in them. */
+const INTERIOR_PARTS = /^(Interior|Screen)/;
+/**
+ * Beyond this a tug's switches, a few centimetres each, aren't drawn. Each
+ * switch is its own mesh, so together they'd cost about 100 draw calls.
+ */
+const CONTROL_RANGE = 40; // m
+const CONTROL_PARTS = /^Control/;
 const PLUME_RADIUS = 0.9; // m at the nozzle
 const PLUME_LENGTH = 20; // m at throttle 1
 /** Plume particles per second off the spot, in the window. */
@@ -67,6 +76,7 @@ interface ShipVisual {
   body: THREE.Object3D;
   /** The body's cabin meshes, drawn only up close. */
   interior: THREE.Object3D[];
+  controls: THREE.Object3D[];
   /** One plume and glow per nozzle; the plumes share a material. */
   plumes: THREE.Mesh[];
   nozzleGlows: THREE.Sprite[];
@@ -126,16 +136,17 @@ export class ShipRenderer {
         showTugNumber(visual.body, tug);
       }
 
-      // A stowed tug rides in its berth in the Meridian's open bay, engines off.
-      const docked = state?.docked ?? false;
+      // A tug in its berth in the Meridian's open bay, or on the way in, has its engines off.
+      const off = state !== undefined && held(state.dock);
       visual.body.visible = ship.id !== ownShip;
       visual.root.position.copy(ship.position);
       visual.root.quaternion.copy(ship.orientation);
-      const close = ship.position.distanceTo(viewer) < INTERIOR_RANGE;
-      for (const part of visual.interior) part.visible = close;
+      const range = ship.position.distanceTo(viewer);
+      for (const part of visual.interior) part.visible = range < INTERIOR_RANGE;
+      for (const part of visual.controls) part.visible = range < CONTROL_RANGE;
 
-      this.updatePlume(visual, docked ? 0 : ship.throttle, time);
-      this.updateSpot(visual, docked ? null : (state?.cutting ?? null), targets, dt);
+      this.updatePlume(visual, off ? 0 : ship.throttle, time);
+      this.updateSpot(visual, off ? null : (state?.cutting ?? null), targets, dt);
     }
 
     for (const [id, visual] of this.visuals) {
@@ -163,6 +174,7 @@ export class ShipRenderer {
       spotGlow,
       body: new THREE.Group(),
       interior: [],
+      controls: [],
       tug: -1,
       sparkDebt: 0,
     };
@@ -178,7 +190,8 @@ export class ShipRenderer {
     body.visible = visual.body.visible;
     showTugNumber(body, Math.max(visual.tug, 0));
     visual.body = body;
-    visual.interior = body.children.filter((child) => child.name.startsWith("Interior"));
+    visual.interior = body.children.filter((child) => INTERIOR_PARTS.test(child.name));
+    visual.controls = body.children.filter((child) => CONTROL_PARTS.test(child.name));
     visual.root.add(body);
 
     for (const glow of visual.nozzleGlows) glow.material.dispose();

@@ -69,6 +69,9 @@ pub enum Command {
         ship: EntityId,
         seat: Seat,
     },
+    Launch {
+        player_id: PlayerId,
+    },
     Cutter {
         player_id: PlayerId,
         controls: CutterControls,
@@ -185,6 +188,10 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
         Command::SetAssist { player_id, on } => world.set_assist(player_id, on),
         Command::Cutter { player_id, controls } => world.set_cutter(player_id, controls),
         Command::CutterJob { player_id, job } => world.cutter_job(player_id, job),
+        Command::Launch { player_id } => {
+            let launched = world.launch(player_id);
+            debug!(player = player_id.0, launched, "launch");
+        }
         Command::TakeSeat { player_id, ship, seat } => {
             let moved = world.take_seat(player_id, ship, seat);
             debug!(player = player_id.0, ship = ship.0, ?seat, moved, "seat change");

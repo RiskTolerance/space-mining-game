@@ -1,5 +1,6 @@
 <script lang="ts">
   import { controls } from "../game/crew";
+  import { held } from "../game/dock";
   import Banner from "./Banner.svelte";
   import CrewPanel from "./CrewPanel.svelte";
   import CutterPanel from "./CutterPanel.svelte";
@@ -9,6 +10,7 @@
   import MissionPanel from "./MissionPanel.svelte";
   import PilotCues from "./PilotCues.svelte";
   import Reticle from "./Reticle.svelte";
+  import ScreenPanel from "./ScreenPanel.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ShipPanel from "./ShipPanel.svelte";
   import type { Ui } from "./state.svelte";
@@ -22,36 +24,46 @@
   const pilot = $derived(me !== null && myShip !== null && controls(myShip, me.id, "pilot"));
   const cutter = $derived(me !== null && myShip !== null && controls(myShip, me.id, "cutter"));
   const seat = $derived(hud.seat ?? me?.seat ?? null);
+  const flying = $derived(myShip !== null && !held(myShip.dock));
+  /** The level is still on: once the Meridian is leaving, the crew has nothing left to do. */
+  const working = $derived(hud.mission?.phase === "mining" || hud.mission?.phase === "recall");
+  /** The view is on a cab screen, which takes the place of the HUD. */
+  const onScreen = $derived(ui.panels.includes("screen"));
 </script>
 
 <!-- The whole overlay ignores the pointer so clicks reach the 3D view (they take the mouse). -->
 <div class="pointer-events-none fixed inset-0 overflow-hidden text-[13px] text-ink text-shadow-hud">
-  <Markers markers={ui.markers} />
-  {#if me && !ui.showSettings}
-    <Reticle locked={ui.pointerLocked} />
-  {/if}
+  {#if !onScreen}
+    <Markers markers={ui.markers} />
+    {#if me && !ui.showSettings}
+      <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
+    {/if}
 
-  {#if hud.mission}
-    <MissionPanel mission={hud.mission} />
-  {/if}
-  <CrewPanel ships={hud.ships} players={hud.players} playerId={hud.playerId} rules={hud.rules} />
-  {#if me && myShip && !myShip.docked && hud.rules}
-    <ShipPanel
-      {me}
-      ship={myShip}
-      rules={hud.rules}
-      target={hud.target}
-      scan={hud.scan}
-      seat={seat ?? me.seat}
-      speed={hud.speed}
-      dockDistance={hud.dockDistance}
-    />
-    {#if pilot}
-      <PilotCues ship={myShip} rules={hud.rules} target={hud.target} scan={hud.scan} {cutter} />
+    {#if hud.mission}
+      <MissionPanel mission={hud.mission} />
     {/if}
-    {#if cutter}
-      <CutterPanel ship={myShip} scan={hud.scan} hands={seat === "cutter"} />
+    <CrewPanel ships={hud.ships} players={hud.players} playerId={hud.playerId} rules={hud.rules} />
+    {#if me && myShip && working && hud.rules}
+      <ShipPanel
+        {me}
+        ship={myShip}
+        rules={hud.rules}
+        target={hud.target}
+        scan={hud.scan}
+        seat={seat ?? me.seat}
+        speed={hud.speed}
+        dockDistance={hud.dockDistance}
+      />
+      {#if pilot && flying}
+        <PilotCues ship={myShip} rules={hud.rules} target={hud.target} scan={hud.scan} {cutter} />
+      {/if}
+      {#if cutter && flying}
+        <CutterPanel ship={myShip} scan={hud.scan} hands={seat === "cutter"} />
+      {/if}
     {/if}
+    <HelpPanel seat={me ? seat : null} {pilot} {cutter} docked={myShip?.dock === "docked"} />
+  {:else if ui.focus}
+    <ScreenPanel {ui} focus={ui.focus} />
   {/if}
   <Banner {hud} {myShip} />
   {#if hud.mission?.phase === "complete"}
@@ -62,7 +74,6 @@
       playerId={hud.playerId}
     />
   {/if}
-  <HelpPanel seat={me ? seat : null} {pilot} {cutter} />
   {#if ui.showDebug}
     <DebugPanel {hud} />
   {/if}
@@ -71,8 +82,8 @@
       settings={ui.settings}
       renderSize={hud.renderSize}
       nativeSize={hud.nativeSize}
-      onchange={(change) => ui.updateSettings(change)}
-      onclose={() => (ui.showSettings = false)}
+      onchange={(change) => ui.act({ kind: "settings", change })}
+      onclose={() => ui.act({ kind: "closePanel", panel: "settings" })}
     />
   {/if}
 </div>
