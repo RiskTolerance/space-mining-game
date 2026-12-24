@@ -21,17 +21,52 @@ The expedition ship as the game draws it. Of the three Meridian layouts studied 
 - **Geometry:** the bevel modifiers are applied and labels become meshes. The study paints parts it copies per object, so materials come from each object's slots, not its mesh.
 - **Materials:** reduced to the study's flat Principled values; the bump noise is dropped. A shader the study left unwired to its output (the flight deck's windscreen, which exported as white metal) is wired up. They're single-sided except the labels.
 - **Normals:** the study has 155 parts modelled inside out, which drew dark from outside, the habitat worst. The build turns every closed part outward and fails if any stay inverted.
-- **The drive truss:** the study leaves the drive standing 15 m clear of the thrust frame with nothing between them. The build bridges the gap with four cross-braced longerons in the panel charcoal, a stand-in until the study closes it.
-- **Meshes:** joined per material, 23 in all, about 121k triangles. `meridian.glb` is about 4.3 MB.
-- **The client's anchor:** `Drive`, the nozzle exit, where the departure plume starts.
+- **The drive truss:** the study leaves the drive standing 15 m clear of the thrust frame with nothing between them. The build's truss runs from the aft ends of the four thrust rails, through a ring at y -137, to four pads on the shadow shield's face, tapering as it goes. All four faces of both bays are cross-braced, and the reactor's service trunk and coolant mains run down the middle.
+- **Loose parts:** the study leaves parts hanging in space. `CORRECTIONS` in the build moves some onto the hull behind them (the landers' sensor housings and rails, shutters, the gas feed, service rails, flags, guide lights and number plates). `repairs` joins the rest: the power core and its conversion units, the nozzle's coil spines, the debris shield, the bunker's ice, two keel frames, and two radiator wings' booms.
+- **Lettering** stands 3 cm off the surface behind it (`LETTERING_GAP`), so it doesn't flicker from a distance.
+- **Meshes:** joined per material, 23 in all, about 135k triangles. `meridian.glb` is about 5.3 MB.
+
+### The bay
+
+The build fits out the ventral bay for the crews who start and finish every sortie docked in it (`bay`, `cradles`). The bay uses only the materials the ship already has, and only its strips, markings and numbers glow.
+
+- **The walls** carry ribs, stringers, conduit, light strips, each berth's number and an umbilical arm. A second arm reaches down beside each tug from the service spine, under the seam between the two starboard hoods.
+- **The rear wall** has the crew airlock (a lit doorway with its door parked open beside it), lockers, the bay's control room and each berth's number, large enough to read from the approach.
+- **The mouth** has a numbered guide post between the berths, chevrons and a lit sill. Two lit guide booms per berth run 15 m out of the mouth, below the tugs' path, with the berth's number on a board across their far end.
+- **The cradles** are two pairs of pads under each tug. The build measures `assets/tug/tug.blend` and makes each pad as tall as the lowest part of the belly that passes over it, so the tugs rest within 5 mm of the pads and leave without scraping them.
+- **The way out:** the build fails if a docked tug clips anything, in its berth or leaving, or if anything stands within 2 m of its hull on either side or above for 60 m (`check_berths`). The deck is 1.4 m under a docked tug's crew module.
+- **The sun:** the game's shadow bias comes to about a metre, so sunlight leaks through thin walls onto whatever touches their inner faces. Slabs buried near the outer faces of the bay's walls and hoods keep the bay dark.
+
+### Anchors
+
+`meridian.glb` carries these empties. Those with a rotation look along their own -Z with +Y up, as a three.js camera does. `loadModel` keeps only an anchor's position, so code that needs a rotation takes the object from the scene: `scene.getObjectByName("CamBay")`.
+
+| Name                       | Place                                               | Rotation                                   |
+| -------------------------- | --------------------------------------------------- | ------------------------------------------ |
+| `Drive`                    | the nozzle's exit, where the departure plume starts | none                                       |
+| `Dock`                     | the delivery zone's centre                          | none                                       |
+| `Berth01`, `Berth02`       | the docked tugs' origins, as in `meridian.json`     | the tug's attitude                         |
+| `CamBay`                   | high in the bay's rear corner beside berth 1        | over both berths, out of the mouth         |
+| `CamMouth`                 | under the hoods' lip on the centreline              | down the approach guides                   |
+| `CamStern`                 | 80 m behind the nozzle's exit, to starboard         | into the nozzle, the ship beyond           |
+| `CamKeel`                  | 104 m below the thrust axis, to starboard           | up into the bay's mouth and along the keel |
+| `BayLight01`, `BayLight02` | over the bow of the tug in berth 1, berth 2         | down at that tug                           |
+| `BayLight03`               | over the crew aisle                                 | at the airlock                             |
+| `BayLight04`               | under the hoods' lip                                | down the approach guides                   |
+
+`CamBay` and `CamMouth` are framed for a 75° horizontal field of view (47° vertical at 16:9), `CamStern` and `CamKeel` for 60° (36° vertical).
+
+The `BayLight` empties mark where real lights would go, most useful first; the client doesn't light them yet. 200 cd in a warm white (`0xffe8d0`) reads well: point lights with a 45 m range at the first two, and spotlights with a 60 m range and a 1.15 rad cone at the others.
+
+### The server's files
 
 The build also writes what the server needs, in the game's frame (nose -Z, up +Y):
 
 - **`server/src/game/meridian.json`:**
-  - **Berths:** the study's docked Sidecars, shifted so the game tug's origin, not its hull box's centre, sits there. Tug 1 rides aft and tug 2 forward, both nose down out of the bay's mouth with their bellies on its floor.
+  - **Berths:** the study's docked Sidecars, shifted so the game tug's origin, not its hull box's centre, sits there. Tug 1 rides aft and tug 2 forward, both nose down out of the bay's mouth, roofs to starboard, resting on their cradles.
   - **The delivery zone:** a sphere of 45 m radius centred 24 m under the bay's mouth, so it reaches up past both berths. A tug unloads and refuels anywhere from its berth to about 70 m under the bay.
   - **Launch points:** inside the zone, 44 m under the bay's mouth and 30 m from the zone's centre towards the belt, level with each berth, nose towards the belt.
-- **`server/src/game/meridian_hull.bin`:** the signed distance from a surface 1.1 m off the hull, on a 2 m grid (100 × 82 × 230 samples, 641 KB run-length encoded). It's positive outside, and negative in enclosed space (such as the habitat jacket and the tanks) and within 1.1 m of any part. That margin makes the thinnest parts, the radiator panels, read as solid slabs on a 2 m grid. The enclosed space is found by flood-filling the outside from the grid's edges.
+- **`server/src/game/meridian_hull.bin`:** the signed distance from a surface 1.1 m off the hull, on a 2 m grid (100 × 82 × 230 samples, 661 KB run-length encoded). It's positive outside, and negative in enclosed space (such as the habitat jacket and the tanks) and within 1.1 m of any part. That margin makes the thinnest parts, the radiator panels, read as solid slabs on a 2 m grid. The enclosed space is found by flood-filling the outside from the grid's edges. The tugs' cradles are left out of the field: a docked tug touches them, and would otherwise sit inside that margin.
 
 ## In the game
 
@@ -47,17 +82,14 @@ The build also writes what the server needs, in the game's frame (nose -Z, up +Y
 ## Known gaps
 
 - **Lighting:** under level 1's sun, which comes mostly from behind the stern, the habitat's starboard flank is lit only at a grazing angle and sits in the radiator wings' shadow. Lighting it from the belt means turning the ship or the sun. That's an art-direction call ([belt-rendering.md](belt-rendering.md) sets the sun).
-- **The bay is dark inside:** only its emissive strips glow. A real light there would cost every lit material in the scene a little.
+- **The bay's surfaces are nearly black:** the strips, markings and numbers read from every seat, but the walls, arms and airlock door barely show until the client puts lights at the `BayLight` anchors. Each light would cost every lit material in the scene a little.
 - **Collisions:** holding thrust into the hull bounces the tug off it (`BOUNCE`) and burns propellant.
-- **The radiator booms:** the study leaves gaps between the radiator panels at their booms, 2.9 m and 6.1 m. A tug can slip through the wider one. Closing or keeping them is for the study.
-- **The drive truss** is the build's stand-in (above).
-- **Download size:** the model is 4.3 MB uncompressed; meshopt or Draco compression would shrink it.
-- **Source file:** the build reads the study's `.blend` (`assets/concepts/meridian-layouts/meridian-layouts.blend`), so moving or changing that file changes the game model. `assets/meridian/meridian.blend` keeps the processed model.
+- **Under a docked tug:** the server doesn't collide with the cradles, so a tug pushed down in its berth sinks into the pads by up to 0.15 m before the deck's margin stops it.
+- **The radiator wings:** two wings stand 2.9 m and 6.1 m off the hull. Their booms now cross those openings, but the openings stay open between the booms.
+- **Download size:** the model is 5.3 MB uncompressed; meshopt or Draco compression would shrink it.
+- **Source files:** the build reads the study's `.blend` (`assets/concepts/meridian-layouts/meridian-layouts.blend`) and the tug's (`assets/tug/tug.blend`), so changing either changes the game model on the next build. `assets/meridian/meridian.blend` keeps the processed model.
 - **The landers** are the study's placeholders.
 - **Smaller things from the model review,** none blocking:
   - the tanks' tessellation shows up close;
-  - keel frames and the ice fill float clear of the hull in places;
-  - the thrust rails z-fight;
-  - the task lights' emission;
-  - decal offsets;
-  - a 0.8 m slit between the two starboard bay hoods shows sky from inside the bay, probably the intended seam.
+  - some parts of the same material share a plane, such as the thrust rails and their cross members, which doesn't show while materials are flat colours but would with textures;
+  - the bay floor's strips and trim stand only 1.4 cm off the floor.
