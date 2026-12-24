@@ -65,11 +65,19 @@ const ROUGHNESS: Record<Regime, number> = {
   spatter: 0.9,
 };
 
+/** Life support's place in the breaker board's lists (the protocol's `Circuit`). */
+const LIFE_SUPPORT = 4;
+
 export const LOOPS = {
   /** Fans, pumps and air behind everything: the cab is alive. */
   lifeSupport: {
     gain: -30,
-    drive: ({ waiting }) => ({ level: waiting ? 0.3 : 1 }),
+    drive: ({ waiting, systems }) => {
+      // With no power the fans stop, and the quiet is news in itself.
+      const { main, breakers } = systems?.switches ?? { main: true, breakers: [] };
+      const powered = main && (breakers[LIFE_SUPPORT] ?? true);
+      return { level: waiting ? 0.3 : powered ? 1 : 0.12 };
+    },
     build: (kit) => {
       const out = kit.ctx.createGain();
       const air = noise(kit, "white");

@@ -14,10 +14,16 @@ const AROUND = 1.5;
 /** Where the tug's machinery sits, in its frame (metres, nose -Z, up +Y). */
 export const PLACES = {
   drives: [-0.6, 0.1, 9],
-  cutter: [2.4, -1, -8],
+  /** The cutting head, with its output window: the `Laser` anchor. */
+  cutter: [-4.5, -0.5, -9.1],
   deck: [0, -0.8, 0],
   tanks: [-5, -0.5, 5],
   berthClamps: [0, 2.5, 2],
+  breakers: [-3.35, 0.8, 0],
+  pumps: [-5.9, 0.4, 1.3],
+  radiators: [2.35, 2.6, 7.2],
+  cockpitHatch: [-4.5, 0, -2.4],
+  tunnelHatch: [-4.5, 0, 2.9],
 } satisfies Record<string, Vec3>;
 
 /**

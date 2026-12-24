@@ -279,6 +279,112 @@ export const SHOTS = {
       }),
   },
 
+  // --- The tug's systems, and the crew's hands on them ---
+  /** A breaker opening by itself: a crack from the board behind the seats. */
+  breakerTrip: {
+    level: -13,
+    takes: 2,
+    make: (random) =>
+      shot(0.5, (out) => {
+        strike(out, LATCH, random, { gain: 1, soft: 0.0008, pitch: 0.72 });
+        strike(out, HULL, random, { at: 0.004, gain: 0.45, soft: 0.002, pitch: 1.3 });
+        strike(out, LATCH, random, { at: 0.05, gain: 0.4, pitch: 0.95 });
+        burst(out, random, { gain: 0.3, low: 300, high: 5000, fall: 0.05 });
+      }),
+  },
+  /** A breaker or a switch on its board thrown by hand. */
+  breaker: {
+    level: -18,
+    takes: 3,
+    make: (random) =>
+      shot(0.35, (out) => {
+        strike(out, LATCH, random, { gain: 0.5, pitch: 1.2 });
+        strike(out, LATCH, random, { at: 0.028, gain: 0.9, pitch: 0.85 });
+        strike(out, HULL, random, { at: 0.03, gain: 0.2, soft: 0.002, pitch: 1.4 });
+      }),
+  },
+  /** A coolant or vent valve: a small motor turns it home. */
+  valve: {
+    level: -19,
+    takes: 2,
+    make: (random) =>
+      shot(0.95, (out) => {
+        // Small speakers start above 200 Hz: the overtones carry the motor there.
+        for (const [over, gain] of [
+          [1, 0.12],
+          [3, 0.09],
+          [5, 0.05],
+        ] as const) {
+          tone(out, { hz: 138 * over, to: 163 * over, length: 0.38, gain, soft: 0.03, fall: 0.08 });
+        }
+        burst(out, random, { gain: 0.14, low: 200, high: 900, soft: 0.06, fall: 0.5 });
+        strike(out, HULL, random, { at: 0.42, gain: 0.6, soft: 0.004, pitch: 1.2 });
+        strike(out, LATCH, random, { at: 0.425, gain: 0.35, pitch: 0.75 });
+      }),
+  },
+  /** A pressure hatch: it swings to, its dogs turn and the seal takes up. */
+  hatch: {
+    level: -13,
+    make: (random) =>
+      shot(1.2, (out) => {
+        burst(out, random, { gain: 0.12, low: 100, high: 700, soft: 0.06, fall: 0.3 });
+        strike(out, HULL, random, { at: 0.18, gain: 1, soft: 0.004, pitch: 0.85 });
+        strike(out, LATCH, random, { at: 0.34, gain: 0.4, pitch: 0.7 });
+        strike(out, LATCH, random, { at: 0.45, gain: 0.35, pitch: 0.74 });
+        burst(out, random, { at: 0.36, gain: 0.1, low: 1500, high: 5000, soft: 0.02, fall: 0.4 });
+      }),
+  },
+  /** The coolant loop changing pumps: one runs down, the other up. */
+  pumpOver: {
+    level: -21,
+    make: (random) =>
+      shot(1.9, (out) => {
+        strike(out, LATCH, random, { gain: 0.35, pitch: 0.8 });
+        strike(out, LATCH, random, { at: 0.66, gain: 0.35, pitch: 0.9 });
+        for (const [over, gain] of [
+          [1, 0.16],
+          [3, 0.1],
+          [5, 0.05],
+        ] as const) {
+          const down = { hz: 118 * over, to: 58 * over, length: 0.55, soft: 0.02, fall: 0.15 };
+          const up = { hz: 56 * over, to: 122 * over, length: 0.7, soft: 0.12, fall: 0.4 };
+          tone(out, { at: 0.03, gain, ...down });
+          tone(out, { at: 0.7, gain, ...up });
+        }
+        burst(out, random, { at: 0.8, gain: 0.12, low: 250, high: 900, soft: 0.2, fall: 0.6 });
+      }),
+  },
+  /** A puff of gas across the laser's output window. */
+  purge: {
+    level: -19,
+    make: (random) =>
+      shot(1.2, (out) => {
+        strike(out, LATCH, random, { gain: 0.3, pitch: 1.1 });
+        burst(out, random, { at: 0.01, gain: 0.5, low: 700, high: 5500, soft: 0.02, fall: 0.95 });
+        burst(out, random, { at: 0.01, gain: 0.3, low: 120, high: 500, soft: 0.02, fall: 0.5 });
+      }),
+  },
+  /** The carousel of cover slides turning, tooth by tooth. */
+  slideTurn: {
+    level: -20,
+    make: (random) =>
+      shot(1.8, (out) => {
+        tone(out, { hz: 94, length: 1.5, gain: 0.13, soft: 0.08, fall: 0.15 });
+        for (let at = 0.06; at < 1.5; at += 0.16) {
+          strike(out, LATCH, random, { at, gain: 0.3 + 0.12 * random(), pitch: 1.25 });
+        }
+      }),
+  },
+  /** A fresh slide seating over the window. */
+  slideIn: {
+    level: -17,
+    make: (random) =>
+      shot(0.6, (out) => {
+        strike(out, HULL, random, { gain: 0.45, soft: 0.003, pitch: 1.35 });
+        strike(out, LATCH, random, { at: 0.004, gain: 0.6, pitch: 0.8 });
+      }),
+  },
+
   // --- The console ---
   /** A scan came back. */
   toneScan: {
@@ -348,6 +454,33 @@ export const SHOTS = {
         [0.3, 932, 0.11],
         [0.45, 698, 0.11],
       ]),
+  },
+  /** Something has gone, and stays gone until it's fixed: falling, lower and longer. */
+  toneFailure: {
+    level: -16,
+    console: true,
+    make: () =>
+      pips(
+        [
+          [0, 466, 0.16],
+          [0.24, 370, 0.16],
+          [0.48, 277, 0.36],
+        ],
+        0.3,
+      ),
+  },
+  /** The hull probe's contact with a panel. */
+  probeTouch: { level: -28, console: true, make: () => pips([[0, 1568, 0.012]], 0.05) },
+  /** What the hull probe hears of a hole, brought down to where people hear. As loud as its reading. */
+  probeHiss: {
+    level: -16,
+    console: true,
+    takes: 2,
+    make: (random) =>
+      shot(1, (out) => {
+        burst(out, random, { gain: 1, low: 1600, high: 4500, soft: 0.05, fall: 1.1 });
+        burst(out, random, { gain: 0.3, low: 700, high: 1500, soft: 0.08, fall: 0.8 });
+      }),
   },
   /** Someone's vote is in on the departure board. */
   toneVote: {

@@ -12,6 +12,7 @@ import type { Heard } from "./heard";
 import { type Drive, LOOP_NAMES, type LoopName, loopOf } from "./loops";
 import { PLACES } from "./pan";
 import type { ShotName } from "./shots";
+import { UpkeepEars } from "./upkeep-ears";
 
 /** One sound to play once. */
 export interface Cue {
@@ -63,6 +64,7 @@ export class Ears {
   private awake = -Infinity;
   /** How hard the frame has lately been pushed about; makes it creak. */
   private strain = 0;
+  private readonly upkeep = new UpkeepEars();
 
   constructor(private readonly random: () => number = Math.random) {}
 
@@ -80,11 +82,13 @@ export class Ears {
       this.strain = 0;
       this.coming = [];
       this.awake = -Infinity;
+      this.upkeep.reset();
     }
     const cues: Cue[] = [];
     if (last) this.changes(last, heard, cues);
     this.jetsAndDrive(last, heard, cues);
     this.creaks(last, heard, dt, cues);
+    cues.push(...this.upkeep.listen(last, heard, this.clock));
     for (const event of events) this.event(event, heard.ship.id, cues);
     if (last) this.mission(last, heard, cues);
     for (const { at, cue } of this.coming) if (at <= this.clock) cues.push(cue);

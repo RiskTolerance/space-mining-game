@@ -63,6 +63,9 @@ function tug({ ship, ...rest }: Change = {}): Heard {
     yaw: 0,
     lock: false,
     scan: null,
+    systems: null,
+    log: [],
+    probes: [],
     ...rest,
   };
 }

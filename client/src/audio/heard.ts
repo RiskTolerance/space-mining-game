@@ -6,6 +6,8 @@ import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { SystemsState } from "../net/protocol/SystemsState";
+import type { SystemsView } from "../ui/systems/view";
 
 /**
  * Everything the sounds are made from: one frame of the player's own tug.
@@ -31,6 +33,11 @@ export interface Heard {
   /** A rock the player's cutter can reach is in the sights. */
   lock: boolean;
   scan: ScanState | null;
+  /** The tug's systems, as far as the player knows them. */
+  systems: SystemsState | null;
+  /** What the crew did to the systems and what tripped, and what the player's hull probe read. */
+  log: SystemsView["log"];
+  probes: SystemsView["probes"];
 }
 
 /** What the player hears this frame, or null while they aren't aboard a tug. */
@@ -39,6 +46,7 @@ export function hear(
   jets: TugJets | undefined,
   yaw: number,
   target: Target | null,
+  { log, probes }: SystemsView,
 ): Heard | null {
   const { me, myShip, ownShip, rules } = s;
   if (!me || !myShip || !ownShip || !rules) return null;
@@ -53,5 +61,8 @@ export function hear(
     yaw,
     lock: s.canCut && target !== null && target.inRange && target.inArc,
     scan: s.scan,
+    systems: s.systems,
+    log,
+    probes,
   };
 }
