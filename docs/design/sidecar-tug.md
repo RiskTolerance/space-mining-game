@@ -29,12 +29,12 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - `Harness · Pilot` and `Harness · Cutter`, each empty seat's laid-out harness (the client hides a seat's while somebody sits in it, wearing their own);
   - the displays and the controls, each a mesh of its own (see [Screens and controls](#screens-and-controls)).
 - Labels become meshes, double-sided, their outlines simplified to within a 25th of a capital's height. Every other material is single-sided.
-- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 41 joined meshes, 16 displays, 23 controls and 2 control trims, 82 meshes in all, and about 47k triangles. The two harnesses have two materials each; every other mesh has one. The interior is 66% of the triangles, most of it the cab.
+- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 41 joined meshes, 16 displays, 22 controls and 2 control trims, 81 meshes in all, and about 56k triangles. The two harnesses have two materials each; every other mesh has one. The interior is 68% of the triangles, most of it the cab, which has about 32k with its displays and controls.
 - Only the displays have texture coordinates, and only the controls have extras.
 - Empties mark what the client needs:
   - each nozzle exit, which gets a plume;
   - the cutting head, where the beam starts;
-  - the seated eyes, 1.28 m above the deck and 0.87 m above the cushion. Straight ahead of either seat, the glass runs from 18.7° above the horizon, at the upper band's edge, to 18.6° below it, at the lower band's (ray casts from `EyePilot` and `EyeCutter` at azimuth 0; the two seats measure the same). The nose, the thrust and the crosshair point along the horizon, so they sit in the window's middle;
+  - the seated eyes, 1.28 m above the deck and 0.87 m above the cushion. Straight ahead of either seat, the glass runs from 18.5° above the horizon, at the lower edge of the camera's case, to 18.0° below it, at the main screen's hood (ray casts from `EyePilot` and `EyeCutter` at azimuth 0; the two seats measure the same). The nose, the thrust and the crosshair point along the horizon, so they sit in the window's middle;
   - the cabin light;
   - the capture point over the cargo deck, where blocks are caught (the server's `CATCH_POINT`);
   - the two stow positions, where the first two blocks lie (see [Blocks on the deck](#blocks-on-the-deck));
@@ -64,7 +64,7 @@ These changed from the study:
 
 ## The cab
 
-The user approved the layout "Bands" on 2026-12-24 (`docs/design/concepts/cab-bands.jpg`, `assets/concepts/cab-layouts/bands.py`). Three rules shaped it, and they hold for any later cab:
+The user approved the layout "Bands" on 2026-12-24 (`docs/design/concepts/cab-bands.jpg`, `assets/concepts/cab-layouts/bands.py`), then asked for more depth than its flat rows of screens and picked "Wings and Steps" (`assets/tug/concepts/wings-and-steps/`), which the cab now has. Three rules shaped both layouts, and they hold for any later cab:
 
 1. Critical information sits in the line of sight or right beside it.
 2. Nothing makes getting into or out of a seat awkward. The floor between, beside and behind the seats stays clear.
@@ -72,35 +72,45 @@ The user approved the layout "Bands" on 2026-12-24 (`docs/design/concepts/cab-ba
 
 What the cab holds:
 
-- **The lower band** carries each seat's main screen, a screen either side of it, and four keys on a ledge below. It stands on the windscreen's foot and runs into both side sills. Its middle has the crew's checklist card and the windscreen's air outlet, and each end has a grab handle.
-- **The upper band** carries each seat's camera screen with a strip of caution lights above it. It fills the corner between the roof and the windscreen's top frame. Between the camera screens are two oxygen mask lockers, the cabin's air outlet and the tug's name plate.
+- **The frame below the glass** is a low body on the windscreen's foot, with two titanium rails and eight uprights in front of it. Every screen below the glass hangs from this frame in a case of its own.
+- **Main** stands proud in the middle of each seat's three lower screens, tilted back 10°, with a hood over its glass and its four keys on a chin below. Two brackets hold the case to bars between the rails, two latches a side let it go, and two pairs of cables drop from it to the frame.
+- **Left and Right** are the wings. Each swings in 30° on an arm from an upright, tilted back 14°, with an orange lever that locks the arm. The outboard wing is the higher and has a grab handle; the inboard one has a pull tab.
+- **The checklist** is on a narrow lectern between the seats, lower than the screens round it, with an air outlet at its foot.
+- **Above the glass**, each seat's camera screen and caution lights share one case, hung from the roof in a yoke with a friction knob either side. Outboard of the case is a reading lamp and inboard of it an oxygen mask locker. The cabin's air outlet and the tug's name plate fill the middle.
 - **The repair panels** stand on the sill outboard of each seat, three to a seat, with a rail along their near edge. Each display is above the controls it reports on.
 - **The seats** have a five-point harness laid ready, an armrest each side that hinges up, and a hand controller where each hand falls: the left hand's moves the tug or the beam's spot, and the right hand's turns the tug or fires the beam. The cutter's trigger has a guard. Two foot treads, 5 cm at their highest, are the only things on the floor ahead of a seat.
-- **Stowed on the sills:** a tablet and a torch on the pilot's side, a lens case and a driver on the cutter's.
+- **Stowed on the sills:** a tablet and a torch on the pilot's side, a lens case and a driver on the cutter's, and a drink bulb in a sprung ring on both.
+- **Scenery:** the DIM, VIEW and LAMP knobs, the latches, the arm levers and the thumb screws do nothing, so none is a `Control`.
 
-Breaker levers, position ticks and panel lettering are luminous (`Text`), because the sun is off the panels for much of a flight. So are the yellow flags (`Flag`) that show what needs attention: a tripped breaker's lever uncovers one marked OFF, and a shut valve's handle uncovers two on its pipe. While everything is healthy, no flag shows from either seat or in a panel's close view.
+Breaker levers, position ticks and panel lettering are luminous (`Text`), because the sun is off the panels for much of a flight. So are the yellow flags (`Flag`) that show what needs attention: a tripped breaker's lever uncovers one marked OFF, and a shut hatch's lever uncovers two on its duct. While everything is healthy, no flag shows from either seat or in a panel's close view.
 
 ### The cab's measurements
 
 `assets/tug/cab_checks.py` measures the cab during the build and stops it, with every fault listed, if a limit is broken.
 
-| Measurement                                          | Limit        | Pilot        | Cutter       |
-| ---------------------------------------------------- | ------------ | ------------ | ------------ |
-| Clear share of the frame looking ahead (100° across) | ≥ 58%, ≥ 55% | 58.7%        | 55.2%        |
-| Glass above and below straight ahead                 | 18.9° ± 0.5° | 18.7°, 18.6° | 18.7°, 18.6° |
-| Repair panels' displays from the seat's eye          | 1.00–1.15 m  | 1.02–1.13 m  | 1.02–1.13 m  |
-| The seat's front edge to the lower band              | ≥ 1.0 m      | 1.04 m       | 1.04 m       |
-| Aisle between the seats' armrests                    | ≥ 1.05 m     | 1.09 m       | 1.09 m       |
+| Measurement                                                        | Limit        | Pilot       | Cutter      |
+| ------------------------------------------------------------------ | ------------ | ----------- | ----------- |
+| Clear share of the frame looking ahead (100° across)               | ≥ 58%, ≥ 55% | 58.6%       | 55.2%       |
+| Glass above straight ahead                                         | 18.5° ± 0.4° | 18.5°       | 18.5°       |
+| Glass below straight ahead                                         | 18.0° ± 0.4° | 18.0°       | 18.0°       |
+| Repair panels' displays from the seat's eye                        | 1.00–1.15 m  | 1.02–1.13 m | 1.02–1.13 m |
+| The farthest corner of any control from the seat's eye             | ≤ 1.60 m     | 1.55 m      | 1.55 m      |
+| The seat's cushion to the nearest instrument, any way a leg swings | ≥ 1.0 m      | 1.01 m      | 1.01 m      |
+| Aisle between the seats' armrests                                  | ≥ 1.05 m     | 1.09 m      | 1.09 m      |
+| The seats' front edges to the lectern, along the aisle             | ≥ 0.86 m     | 0.88 m      | 0.88 m      |
+| Headroom under the overhead units                                  | ≥ 1.75 m     | 1.75 m      | 1.75 m      |
 
 The checks also fail the build when:
 
 - a named part is missing, doubled, the wrong size, turned the wrong way or hidden from its own seat;
 - a part stands on the clear floor, cuts the glass, reaches outside the pressure shell or runs into a seat;
-- a control touches anything in its travel;
-- a closed breaker or an open valve shows any of its yellow flags, from either seat or in the close view of any of that seat's repair panels, or a tripped or shut one hides more than a tenth of them from its seat;
+- a control touches anything in its travel, or less than 70% of the control is open to its own seat's eye or to that seat's nearer hand;
+- a closed breaker or an open hatch's lever shows any of its yellow flags, from either seat or in the close view of any of that seat's repair panels, or a tripped or shut one hides more than a tenth of them from its seat;
 - a part of the cab or of a camera floats: nothing joins it to the tug, within 1.5 mm (3 mm round a control);
-- a cable ends in the open;
-- a harness strap cuts into anything but its slot, anchor or buckle, or a stowed thing into anything but its holder;
+- a panel's lettering is covered while everything is healthy, from the nearest seat or in that panel's close view (the OFF behind each breaker is meant to be);
+- a cable ends in the open, or a bracket, stay or hanger meets nothing at one of its ends;
+- one instrument touches another;
+- a harness strap cuts into anything but its slot, anchor or buckle, or a stowed thing, a cable or a hanger into anything but what holds it;
 - a screw sits under a bezel, or a small fitting is mostly buried;
 - a surface shows its back to either seat;
 - two surfaces lie in one plane, within 0.4 mm.
@@ -162,7 +172,7 @@ A display's coordinates run from 0 to 1 across its face, upright and unmirrored 
 
 ### Motion
 
-Each control carries three glTF extras, which three.js puts in `userData`: `motion`, how the control moves; `axis`, a unit vector in the game's frame; and `travel`, how far it goes. The controls are unrotated, so a client can use `axis` as it stands. The model holds each control in its healthy state: keys up, breakers closed, valves open, pumps running. The other end of its travel is the other state.
+Each control carries three glTF extras, which three.js puts in `userData`: `motion`, how the control moves; `axis`, a unit vector in the game's frame; and `travel`, how far it goes. The controls are unrotated, so a client can use `axis` as it stands. The model holds each control in its healthy state: keys up, breakers closed, hatches open, pumps running. The other end of its travel is the other state.
 
 | `motion` | `axis` points         | The control's origin | The control moves by                                                  | `travel`                             |
 | -------- | --------------------- | -------------------- | --------------------------------------------------------------------- | ------------------------------------ |
@@ -172,37 +182,38 @@ Each control carries three glTF extras, which three.js puts in `userData`: `moti
 
 ### Displays
 
-Positions are the origins, in metres in the game's frame (nose -Z, up +Y). The cutter's band screens are the pilot's, 1.90 m to starboard; the cutter's repair panels mirror the pilot's.
+Positions are the origins, in metres in the game's frame (nose -Z, up +Y). The cutter's Main, Camera and Lights are the pilot's, 1.90 m to starboard; the cutter's wings and repair panels mirror the pilot's.
 
-| Name                                                     | Where                           | Pilot's position   | Cutter's position  | Face (m)      | Width ÷ height |
-| -------------------------------------------------------- | ------------------------------- | ------------------ | ------------------ | ------------- | -------------- |
-| `Screen · <Seat> · Main`                                 | Lower band, under the crosshair | -5.53, 0.51, -7.47 | -3.63, 0.51, -7.47 | 0.660 × 0.341 | 1.94           |
-| `Screen · <Seat> · Left`                                 | Lower band, left of Main        | -6.08, 0.51, -7.47 | -4.18, 0.51, -7.47 | 0.400 × 0.341 | 1.17           |
-| `Screen · <Seat> · Right`                                | Lower band, right of Main       | -4.98, 0.51, -7.47 | -3.08, 0.51, -7.47 | 0.400 × 0.341 | 1.17           |
-| `Screen · <Seat> · Camera`                               | Upper band, over the crosshair  | -5.53, 1.80, -7.47 | -3.63, 1.80, -7.47 | 0.660 × 0.295 | 2.24           |
-| `Screen · <Seat> · Lights`                               | Upper band, along Camera's top  | -5.53, 1.97, -7.44 | -3.63, 1.97, -7.44 | 0.660 × 0.040 | 16.5           |
-| `Screen · Pilot · Jets`, `Screen · Cutter · Optics`      | Side sill, the forward panel    | -6.33, 0.58, -6.64 | -2.83, 0.58, -6.64 | 0.276 × 0.226 | 1.22           |
-| `Screen · Pilot · Pressure`, `Screen · Cutter · Coolant` | Side sill, the middle panel     | -6.38, 0.62, -6.32 | -2.78, 0.62, -6.32 | 0.276 × 0.106 | 2.60           |
-| `Screen · <Seat> · Bus`                                  | Side sill, the aft panel        | -6.38, 0.62, -6.00 | -2.78, 0.62, -6.00 | 0.276 × 0.106 | 2.60           |
+| Name                                                     | Where                                | Pilot's position      | Cutter's position     | Face (m)      | Width ÷ height |
+| -------------------------------------------------------- | ------------------------------------ | --------------------- | --------------------- | ------------- | -------------- |
+| `Screen · <Seat> · Main`                                 | Below the glass, under the crosshair | -5.530, 0.522, -7.451 | -3.630, 0.522, -7.451 | 0.660 × 0.341 | 1.94           |
+| `Screen · <Seat> · Left`                                 | The wing left of Main                | -6.134, 0.536, -7.446 | -4.234, 0.502, -7.446 | 0.372 × 0.317 | 1.17           |
+| `Screen · <Seat> · Right`                                | The wing right of Main               | -4.926, 0.502, -7.446 | -3.026, 0.536, -7.446 | 0.372 × 0.317 | 1.17           |
+| `Screen · <Seat> · Camera`                               | Above the glass, over the crosshair  | -5.530, 1.799, -7.472 | -3.630, 1.799, -7.472 | 0.660 × 0.295 | 2.24           |
+| `Screen · <Seat> · Lights`                               | Along Camera's top                   | -5.530, 1.974, -7.441 | -3.630, 1.974, -7.441 | 0.660 × 0.040 | 16.5           |
+| `Screen · Pilot · Jets`, `Screen · Cutter · Optics`      | Side sill, the forward panel         | -6.33, 0.58, -6.64    | -2.83, 0.58, -6.64    | 0.276 × 0.226 | 1.22           |
+| `Screen · Pilot · Pressure`, `Screen · Cutter · Coolant` | Side sill, the middle panel          | -6.38, 0.62, -6.32    | -2.78, 0.62, -6.32    | 0.276 × 0.106 | 2.60           |
+| `Screen · <Seat> · Bus`                                  | Side sill, the aft panel             | -6.38, 0.62, -6.00    | -2.78, 0.62, -6.00    | 0.276 × 0.106 | 2.60           |
 
-The bands' screens are 10° off upright, their tops leaning away from the crew below the glass and towards them above it. The repair panels face up and inboard, 39° off flat.
+Main leans 10° off upright, its top away from the crew; Camera and Lights lean 10° the other way. The wings lean back 14° and are turned 30° towards their seat's line. The repair panels face up and inboard, 39° off flat.
 
 ### Controls
 
-| Names                                                                 | Where                                                    | Origins                                                     | `motion` |
-| --------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------- | -------- |
-| `Control · Pilot · Softkey 1` to `4`                                  | On the lower band's ledge, under the pilot's Main        | x -5.778, -5.613, -5.448, -5.283; y 0.323; z -7.420         | `press`  |
-| `Control · Cutter · Softkey 1` to `4`                                 | On the ledge, under the cutter's Main                    | x -3.878, -3.713, -3.548, -3.383; y 0.323; z -7.420         | `press`  |
-| `Control · Bus · Breaker A1` to `A5`                                  | Pilot's Bus panel                                        | x -6.289; y 0.549; z -5.890, -5.945, -6.000, -6.055, -6.110 | `toggle` |
-| `Control · Bus · Breaker B1` to `B5`                                  | Cutter's Bus panel                                       | x -2.871; y 0.549; z -6.110, -6.055, -6.000, -5.945, -5.890 | `toggle` |
-| `Control · Pressure · Valve 1` to `3`                                 | Pilot's Pressure panel; in line with its pipe is open    | x -6.282; y 0.553; z -6.228, -6.320, -6.412                 | `turn`   |
-| `Control · Coolant · Pump 1`, `Pump 2` (each with a `Trim`, the grip) | Cutter's Coolant panel; in line with the pipe is running | x -2.879; y 0.554; z -6.388, -6.252                         | `turn`   |
+| Names                                                                 | Where                                                                                  | Origins                                                     | `motion` |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- | -------- |
+| `Control · Pilot · Softkey 1` to `4`                                  | On the chin under the pilot's Main                                                     | x -5.770, -5.610, -5.450, -5.290; y 0.327; z -7.383         | `press`  |
+| `Control · Cutter · Softkey 1` to `4`                                 | On the chin under the cutter's Main                                                    | x -3.870, -3.710, -3.550, -3.390; y 0.327; z -7.383         | `press`  |
+| `Control · Bus · Breaker A1` to `A5`                                  | Pilot's Bus panel                                                                      | x -6.289; y 0.549; z -5.890, -5.945, -6.000, -6.055, -6.110 | `toggle` |
+| `Control · Bus · Breaker B1` to `B5`                                  | Cutter's Bus panel                                                                     | x -2.871; y 0.549; z -6.110, -6.055, -6.000, -5.945, -5.890 | `toggle` |
+| `Control · Pressure · Valve 1`                                        | Pilot's Pressure panel: the cockpit–cabin hatch's lever; in line with the duct is open | x -6.280; y 0.555; z -6.252                                 | `turn`   |
+| `Control · Pressure · Valve 2`                                        | Pilot's Pressure panel: the cabin–tunnel hatch's lever                                 | x -6.280; y 0.555; z -6.388                                 | `turn`   |
+| `Control · Coolant · Pump 1`, `Pump 2` (each with a `Trim`, the grip) | Cutter's Coolant panel; in line with the pipe is running                               | x -2.879; y 0.554; z -6.388, -6.252                         | `turn`   |
 
 The breakers are labelled in the order of `Circuit::ALL` in `server/src/game/maintenance.rs`: laser, pumps, jets, sensors, air.
 
 The hand controllers are part of the joined interior, and so are the systems room's and airlock's stations, which are scenery.
 
-**Reach.** From its own seat's eye, a repair panel's control is 0.98–1.02 m away and a softkey 1.55–1.58 m.
+**Reach.** From its own seat's eye, a repair panel's control is 0.98–1.01 m away. A softkey's farthest corner is 1.55 m away, the farthest of any control.
 
 ### Adding a display or a control
 
@@ -215,7 +226,7 @@ The names the build expects are listed at the top of `cab_checks.py`, so a new p
 
 ### Drawing cost
 
-Each separate mesh is one more draw in the main pass and in every shadow map that covers it. The tug has 41 of them: 16 displays, 23 controls and 2 trims.
+Each separate mesh is one more draw in the main pass and in every shadow map that covers it. The tug has 40 of them: 16 displays, 22 controls and 2 trims.
 Beyond 40 m, `ships.ts` leaves another tug's controls out (`CONTROL_RANGE`), since a softkey is under 3 pixels wide there. Controls that cast no shadow would save most of the own tug's extra draws, at the price of the small shadows round the levers.
 
 ## Review
@@ -291,4 +302,4 @@ A tug's hull striking a rock, a landmark, the Meridian or a freed block is an `i
 - Looking back over your shoulder (past about 110°), the seat backs fill much of the view. The eye doesn't move as the head turns.
 - The screens are dark glass until the game draws them.
 - The cab's lettering is set in macOS's DIN faces, like the client's. The visual identity's Sofia Sans Extra Condensed isn't in the repository yet.
-- In shadow the cab is lit by one dim cabin light behind the seats, so the pump grips and valve handles are dark red on black there. Their luminous ticks still show which way each is turned.
+- In shadow the cab is lit by one dim cabin light behind the seats, so the pump grips and hatch levers are dark red on black there. Their luminous ticks still show which way each is turned.
