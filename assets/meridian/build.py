@@ -432,6 +432,9 @@ def repairs(kit):
     for y in (-28.0, 26.0):
         kit.bar((-9.5, y, -20.0), (9.5, y, -20.0), 3.4, charcoal, bevel=0.2)
     for side in (-1, 1):
+        # The forward pair of keel frames runs past the lower thrust rails with
+        # nothing at its upper ends: a strut ties each to the upper rail.
+        kit.bar((side * 27.6, 26.0, 13.6), (side * 19.5, 26.0, 17.0), 3.0, charcoal, bevel=0.15)
         # Lander cradle rails with no cassette beside them reach the payload
         # bearer, the stores and the spares locker.
         kit.bar((side * 61.6, 136.1, -16.3), (side * 53.0, 136.1, -19.0), 1.2, charcoal)
@@ -444,6 +447,13 @@ def repairs(kit):
         for side, z, land in ((1, 0.92, 2.6), (-1, -5.24, 2.0)):
             kit.bar((side * 44.0, y, z), (side * 19.0, y, land), 2.0, charcoal)
             kit.pipe([(side * 44.0, y + 1, z + 1), (side * 19.0, y + 1, land + 1)], 0.44, ribs, 10)
+    # The other two forward booms end 4 m ahead of a tank: an elbow takes each
+    # into the tank's dome, with its coolant pipe.
+    for side, z, tank in ((1, -19.6, -16.0), (-1, 15.3, 16.0)):
+        kit.box((side * 43.2, -12.0, z), (2.5, 2.5, 2.5), charcoal, 0.15)
+        kit.bar((side * 43.2, -12.0, z), (side * 39.0, -18.5, tank), 2.0, charcoal)
+        kit.pipe([(side * 43.6, -11.0, z + 1), (side * 42.6, -11.2, z + 1.25), (side * 39.0, -18.0, tank + 1.3)],
+                 0.44, ribs, 10)
 
 
 # --- The bay --------------------------------------------------------------------------
@@ -665,9 +675,10 @@ def runway(kit, lane, y):
         kit.span((tip - 0.18, by - 0.25, top + 0.08), (tip + 0.18, by + 0.25, top + 0.2), "Warm task lights")
     kit.bar((tip, y - 7.4, top - 0.35), (tip, y + 7.4, top - 0.35), 0.36, ribs, bevel=0.05)
     kit.bar((31.0, y - 7.4, top - 0.4), (31.0, y + 7.4, top - 0.4), 0.3, ribs, bevel=0.04)
-    # The board leans back at the crew leaving the berth.
+    # The board hangs under the bar at the tips, which would cross its number
+    # from one side or the other, and leans back at the crew leaving the berth.
     turn = Matrix.Rotation(radians(-24), 3, "Y")
-    centre = Vector((tip, y, top - 0.75))
+    centre = Vector((tip, y, top - 0.5)) - turn @ Vector((0, 0, 0.95))
     kit.box(centre, (0.2, 4.2, 1.9), charcoal, 0.05, turn)
     for way in (-1, 1):
         normal = turn @ Vector((way, 0, 0))

@@ -11,4 +11,9 @@ slot: number,
 /**
  * The tug this player is aboard.
  */
-ship: EntityId, seat: Seat, };
+ship: EntityId, seat: Seat, 
+/**
+ * The player hasn't touched the game for two minutes. Votes at the
+ * departure board pass without them until they are back.
+ */
+idle: boolean, };
