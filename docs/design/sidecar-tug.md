@@ -26,9 +26,10 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - `Glass`, the cab's panes, at alpha 0.15;
   - `Interior`, the crew module's rooms;
   - `Numeral01` and `Numeral02`, the hull numbers (the client shows one per tug);
+  - `Harness · Pilot` and `Harness · Cutter`, each empty seat's laid-out harness (the client hides a seat's while somebody sits in it, wearing their own);
   - the displays and the controls, each a mesh of its own (see [Screens and controls](#screens-and-controls)).
-- Labels become meshes, double-sided. Every other material is single-sided.
-- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 38 joined meshes, 16 displays, 23 controls and 2 control trims, 79 meshes in all, and about 48.5k triangles. The interior is 65% of those, most of it the cab, and the lettering about 22%.
+- Labels become meshes, double-sided, their outlines simplified to within a 25th of a capital's height. Every other material is single-sided.
+- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 41 joined meshes, 16 displays, 23 controls and 2 control trims, 82 meshes in all, and about 47k triangles. The two harnesses have two materials each; every other mesh has one. The interior is 66% of the triangles, most of it the cab.
 - Only the displays have texture coordinates, and only the controls have extras.
 - Empties mark what the client needs:
   - each nozzle exit, which gets a plume;
@@ -40,7 +41,7 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - the three cameras whose pictures the camera screens show. Each anchor's -Z points along its view and its +Y up the picture:
     - `CamDock`, on the bumper's nose, looks ahead;
     - `CamHead`, on the cutting head's fixed collar, looks along the head's rest direction;
-    - `CamDeck`, on the crew module's roof edge, looks 59° down across the cargo deck, with the nose to the picture's left. A picture 75° across holds both stow positions.
+    - `CamDeck`, on an arm out from the crew module's roof, looks 59° down across the cargo deck, with the nose to the picture's left. A picture 75° across holds both stow positions.
 - Materials are the study's flat colours, without its noise and bump. Material and texture work waits until the model is final.
 
 These changed from the study:
@@ -76,7 +77,7 @@ What the cab holds:
 - **The seats** have a five-point harness laid ready, an armrest each side that hinges up, and a hand controller where each hand falls: the left hand's moves the tug or the beam's spot, and the right hand's turns the tug or fires the beam. The cutter's trigger has a guard. Two foot treads, 5 cm at their highest, are the only things on the floor ahead of a seat.
 - **Stowed on the sills:** a tablet and a torch on the pilot's side, a lens case and a driver on the cutter's.
 
-Breaker levers, position ticks and panel lettering are luminous (`Text`), because the sun is off the panels for much of a flight.
+Breaker levers, position ticks and panel lettering are luminous (`Text`), because the sun is off the panels for much of a flight. So are the yellow flags (`Flag`) that show what needs attention: a tripped breaker's lever uncovers one marked OFF, and a shut valve's handle uncovers two on its pipe. While everything is healthy, no flag shows from either seat or in a panel's close view.
 
 ### The cab's measurements
 
@@ -95,8 +96,15 @@ The checks also fail the build when:
 - a named part is missing, doubled, the wrong size, turned the wrong way or hidden from its own seat;
 - a part stands on the clear floor, cuts the glass, reaches outside the pressure shell or runs into a seat;
 - a control touches anything in its travel;
-- a closed breaker shows its yellow OFF flag, or a tripped one hides it;
+- a closed breaker or an open valve shows any of its yellow flags, from either seat or in the close view of any of that seat's repair panels, or a tripped or shut one hides more than a tenth of them from its seat;
+- a part of the cab or of a camera floats: nothing joins it to the tug, within 1.5 mm (3 mm round a control);
+- a cable ends in the open;
+- a harness strap cuts into anything but its slot, anchor or buckle, or a stowed thing into anything but its holder;
+- a screw sits under a bezel, or a small fitting is mostly buried;
+- a surface shows its back to either seat;
 - two surfaces lie in one plane, within 0.4 mm.
+
+The close views repeat the client's own rule (`planeRound` and `squareOn` in `client/src/render/screen-plane.ts`), so a change to that rule belongs in `close_view` in the checks too.
 
 ## The crew figure
 
@@ -184,7 +192,7 @@ The bands' screens are 10° off upright, their tops leaning away from the crew b
 | `Control · Bus · Breaker A1` to `A5`                                  | Pilot's Bus panel                                        | x -6.289; y 0.549; z -5.890, -5.945, -6.000, -6.055, -6.110 | `toggle` |
 | `Control · Bus · Breaker B1` to `B5`                                  | Cutter's Bus panel                                       | x -2.871; y 0.549; z -6.110, -6.055, -6.000, -5.945, -5.890 | `toggle` |
 | `Control · Pressure · Valve 1` to `3`                                 | Pilot's Pressure panel; in line with its pipe is open    | x -6.282; y 0.553; z -6.228, -6.320, -6.412                 | `turn`   |
-| `Control · Coolant · Pump 1`, `Pump 2` (each with a `Trim`, the grip) | Cutter's Coolant panel; in line with the pipe is running | x -2.878; y 0.555; z -6.388, -6.252                         | `turn`   |
+| `Control · Coolant · Pump 1`, `Pump 2` (each with a `Trim`, the grip) | Cutter's Coolant panel; in line with the pipe is running | x -2.879; y 0.554; z -6.388, -6.252                         | `turn`   |
 
 The breakers are labelled in the order of `Circuit::ALL` in `server/src/game/maintenance.rs`: laser, pumps, jets, sensors, air.
 
