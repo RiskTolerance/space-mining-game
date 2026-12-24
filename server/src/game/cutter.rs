@@ -1441,7 +1441,10 @@ impl Cutter {
         let ice = Material::Ice.spec();
         if self.auto {
             let (cell, firing) = auto_craze(craze.auto_time);
-            craze.auto_time += dt;
+            // Heat goes with power and the root of the time, so a weak beam
+            // has to dwell longer for the same crack, and none waits.
+            let share = at.delivered(&self.head, self.head.power) / self.head.power;
+            craze.auto_time += if firing { dt * share.powi(2) } else { dt };
             self.controls = Controls { firing, power: self.head.power, cell, ..self.controls };
         }
         craze.spot = at.target;
@@ -1689,7 +1692,7 @@ fn auto_settings(head: &Head, material: Material, standoff: f64, delivered: f64)
     Controls { firing: true, power: head.power, sweep, spot, focus: standoff, ..Controls::default() }
 }
 
-/// Where the auto-crazer is `time` seconds into its pattern: the cell it
+/// Where the auto-crazer is `time` seconds of full beam into its pattern: the cell it
 /// works, and whether the beam is on or it's pausing to re-aim. It works the
 /// checkerboard's 32 cells row by row, round and round.
 fn auto_craze(time: f64) -> ((usize, usize), bool) {
@@ -2289,6 +2292,24 @@ mod tests {
         assert_eq!(loose, skilled_loose, "both stop at the first share past 85%");
         let pace = skilled_time / auto_time;
         assert!((pace - AUTO_SPEED).abs() < 0.05, "pace {pace}: {skilled_time} s against {auto_time} s");
+    }
+
+    #[test]
+    fn the_auto_crazer_finishes_on_whatever_beam_the_tug_can_give() {
+        for (power_cap, transmission) in [(1.0, 1.0), (1.0, 0.8), (0.7, 1.0), (0.6, 0.9), (0.45, 1.0), (0.35, 0.9)] {
+            let mut cutter = Cutter::new(Head::STOCK);
+            cutter.auto = true;
+            cutter.start_crazing(ROCK, &face(Material::Ice)).unwrap();
+            let weak = Conditions { power_cap, transmission, ..at(50.0) };
+            let (seconds, events) = run(&mut cutter, &weak, 1200.0, |_| {});
+            assert!(
+                cracked(&events).is_some(),
+                "cap {power_cap}, optics {transmission}: not cracked in {seconds:.0} s"
+            );
+            // A weaker beam takes longer, but never more than its heat accounts for.
+            let share: f64 = power_cap * transmission;
+            assert!((90.0..95.0 / share.powi(2)).contains(&seconds), "{seconds:.0} s with {share:.2} of the beam");
+        }
     }
 
     #[test]

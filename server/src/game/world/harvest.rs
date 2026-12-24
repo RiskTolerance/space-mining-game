@@ -265,10 +265,11 @@ mod tests {
     use crate::game::campaign::Lines;
     use crate::game::cutter::Controls;
     use crate::game::harvesters::{self as line, MIN_LOOSE};
+    use crate::game::maintenance::Director;
     use crate::game::world::WorldConfig;
     use crate::game::world::docking::Dock;
     use crate::game::world::test_support::*;
-    use crate::protocol::{CutterJob, CutterMode, Line, MissionPhase, PlayerId};
+    use crate::protocol::{CutterJob, CutterMode, Line, MissionPhase, PlayerId, SystemPage, TugSystem};
 
     /// P1 alone in a tug, 50 m off the nearest ice rock, which holds still.
     fn at_ice() -> (World, EntityId) {
@@ -347,6 +348,35 @@ mod tests {
         assert_eq!(f64::from(loose) / 64.0, state.sites[0].loose);
         steps(&mut world, 1.0);
         assert!(world.take_harvest().is_none(), "nothing more to tell until a drone gets there");
+    }
+
+    #[test]
+    fn crazing_heats_the_tug_and_frosts_its_window_as_cutting_ice_does() {
+        // Frost on the window and heat in the sink after `job` has run for half a minute.
+        let after = |job: fn(EntityId) -> CutterJob| {
+            let (mut world, rock) = at_ice();
+            world.set_drill(Director::Scripted(Vec::new()));
+            world.cutter_job(P1, CutterJob::Scan { rock });
+            world.cutter_job(P1, job(rock));
+            let mut fired = 0.0;
+            while fired < 15.0 {
+                world.step(DT);
+                fired += if ship(&world, P1).beam_on { DT } else { 0.0 };
+                assert_ne!(*ship(&world, P1).laser.job(), Job::Idle, "done after {fired:.0} s of beam");
+            }
+            let systems = &ship(&world, P1).systems;
+            let SystemPage::Optics(optics) = systems.page(TugSystem::Optics) else { unreachable!() };
+            let SystemPage::Thermal(thermal) = systems.page(TugSystem::Thermal) else { unreachable!() };
+            (optics.deposits, optics.transmission, thermal.sink)
+        };
+        let ([frost, film, grit], transmission, sink) = after(|rock| CutterJob::Craze { rock });
+        assert!(frost > 0.0 && (film, grit) == (0.0, 0.0), "ice leaves frost: {frost} {film} {grit}");
+        assert!(transmission < 1.0, "which dims the beam");
+        assert!(sink > 0.05, "and heat: the sink is {sink:.2} full");
+        let ([cut_frost, ..], _, cut_sink) = after(|rock| CutterJob::Kerf { rock, block: 0 });
+        // A cell gives off vapour only once it's hot, so part of each pulse leaves no frost.
+        assert!((0.5..1.0).contains(&(frost / cut_frost)), "crazing's frost {frost:.4}, cutting's {cut_frost:.4}");
+        assert!(sink < cut_sink, "the pauses between cells give the radiators time: {sink:.3}, {cut_sink:.3}");
     }
 
     #[test]

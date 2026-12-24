@@ -8,6 +8,11 @@
 //! on long legs, and pauses to look before each cut, as a player would. It
 //! hauls metal and ore home, and cracks ice faces for the drones. The crew is
 //! done once every tug is home and some wait would leave the whole board full.
+//!
+//! The tugs break down as they do in play. A pilot whose tug asks for a hand
+//! lets go of the stick and repairs it from the player's messages alone
+//! (`crew_bot.rs`), while the auto-cutter works on, and lets the bay finish
+//! its jobs before flying again.
 
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_4;
@@ -18,11 +23,16 @@ use super::docking::Dock;
 use super::mining::{CATCH_POINT, CUTTING_HEAD};
 use super::test_support::*;
 use super::{Controls, World, WorldConfig};
+use crate::game::crew_bot::{Panels, tend};
 use crate::game::cutter::Job;
 use crate::game::harvesters::{FaceCracked, FaceFrame, ProjectedDay};
+use crate::game::maintenance::Director;
 use crate::game::meridian::LAYOUT;
 use crate::game::rocks::ParentRock;
-use crate::protocol::{CrazeCheck, CutterJob, DockPhase, EntityId, Line, PlayerId, Resource, Seat, Vec3};
+use crate::protocol::{
+    CrazeCheck, CutterJob, DockPhase, EntityId, Line, PlayerId, Resource, Seat, ServerMsg, SwitchStates, Symptom,
+    SystemAction, SystemAlert, SystemPage, SystemStatus, SystemsState, TugSystem, Vec3,
+};
 
 /// s a player takes to read a scan and pick a block.
 const LOOK_TIME: f64 = 8.0;
@@ -32,6 +42,11 @@ const LINE_UP_TIME: f64 = 5.0;
 const BOOST_LEG: f64 = 300.0;
 /// A hold with less room than this, t, goes home.
 const LEAST_ROOM: f64 = 18.0;
+/// A tug with less propellant than this, t, goes home for more.
+const LOW_PROPELLANT: f64 = 8.0;
+/// s a player takes to notice a light, and to wait for the bay at most.
+const NOTICE_TIME: f64 = 4.0;
+const BAY_TIME: f64 = 150.0;
 /// The pilot leaves rocks that turn faster than this alone, rad/s.
 const MOST_SPIN: f64 = 0.03;
 
@@ -56,6 +71,10 @@ pub struct Miner {
     /// The side of the rock the pilot works from.
     side: DVec3,
     given_up: BTreeSet<EntityId>,
+    /// s alongside the Meridian so far.
+    in_bay: f64,
+    /// Holding fire until the heat sink has cooled.
+    cooling: bool,
     /// Sides of the rock tried and found cracked already.
     tries: u32,
     pub trips: u32,
@@ -74,6 +93,8 @@ impl Miner {
             spent: 0.0,
             side: DVec3::NEG_X,
             given_up: BTreeSet::new(),
+            in_bay: 0.0,
+            cooling: false,
             tries: 0,
             trips: 0,
             blocks: 0,
@@ -166,8 +187,16 @@ impl Miner {
         {
             return;
         }
+        self.mind_heat(world);
         match self.doing {
             Doing::Choosing => {
+                if ship(world, self.player).effects.cutter_power <= 0.0 {
+                    // Nothing aboard brings the laser back: the bay has to.
+                    return self.start(Doing::GoingHome);
+                }
+                if ship(world, self.player).propellant < LOW_PROPELLANT {
+                    return self.start(Doing::GoingHome);
+                }
                 let here = ship(world, self.player).position;
                 let room = 60.0 - ship(world, self.player).cargo.total();
                 let ice = self.wants == Resource::Ice;
@@ -199,8 +228,10 @@ impl Miner {
             }
             Doing::Travelling { rock } => {
                 let r = world.rocks.parent(rock).unwrap();
-                let standoff = if self.wants == Resource::Iron { 32.0 } else { 50.0 };
                 let s = ship(world, self.player);
+                // Sensors on their backup don't see as far.
+                let reach = 90.0 * s.effects.sensor_range;
+                let standoff = if self.wants == Resource::Iron { 32.0 } else { f64::min(50.0, reach) };
                 let head = r.position + self.side * (r.surface_along(self.side) + standoff);
                 let target = head - s.orientation * CUTTING_HEAD;
                 let look = (r.position - s.position).normalize_or_zero();
@@ -280,11 +311,31 @@ impl Miner {
                 self.fly(world, Self::home(world), DVec3::ZERO, None);
                 let s = ship(world, self.player);
                 let alongside = dock_phase(world, self.player) != DockPhase::Out;
-                if alongside && s.cargo.total() == 0.0 && s.propellant > 12.0 {
+                self.in_bay = if alongside { self.in_bay + DT } else { 0.0 };
+                let bay = s.systems.bay(world.stock());
+                let served = bay.is_some_and(|b| b.job.is_none() && b.queue.is_empty()) || self.in_bay > BAY_TIME;
+                if alongside && served && s.cargo.total() == 0.0 && s.propellant > 12.0 {
                     self.trips += 1;
                     self.start(Doing::Choosing);
                 }
             }
+        }
+    }
+
+    /// Holds fire once the laser derates and fires again when the heat sink's
+    /// light goes out. Left to itself the auto-cutter fires on at the power the
+    /// radiators can carry, which is too little to cut metal.
+    fn mind_heat(&mut self, world: &mut World) {
+        let hot = |s: &SystemAlert| s.symptom == Symptom::SinkHot || s.symptom == Symptom::SinkFull;
+        let light = ship(world, self.player).systems.alerts().into_iter().find(hot).map(|a| a.status);
+        let firing = matches!(self.doing, Doing::Cutting { .. } | Doing::Crazing { .. });
+        self.cooling = firing && if self.cooling { light.is_some() } else { light >= Some(SystemStatus::Warning) };
+        if ship(world, self.player).laser.auto == self.cooling {
+            world.cutter_job(self.player, CutterJob::Auto { on: !self.cooling });
+        }
+        if self.cooling {
+            // Waiting isn't getting nowhere.
+            self.spent -= DT;
         }
     }
 
@@ -409,6 +460,166 @@ fn minutes_short(world: &World, resource: Resource, goal: Goal) -> f64 {
     (goal.needs(world, line, 0.0) - world.held()[line] - coming).max(0.0) / per_minute
 }
 
+/// What a player has been told of their tug's systems.
+#[derive(Default)]
+struct News {
+    state: Option<SystemsState>,
+    heard: Option<f64>,
+    refused: bool,
+}
+
+/// Pilots at work in one belt, each alone in a tug. One repairs at a time: a
+/// second tug that asks for a hand waits until the first repair is done.
+struct Crew {
+    world: World,
+    miners: Vec<Miner>,
+    news: Vec<News>,
+    /// What the crew fills the board to; `None` leaves each pilot on one resource.
+    goal: Option<Goal>,
+    /// The pilot at a panel, who isn't flying.
+    at_panel: Option<usize>,
+    repairs: u32,
+    /// s at the panels.
+    repairing: f64,
+    clock: f64,
+}
+
+impl Crew {
+    fn new(world: World, miners: Vec<Miner>, goal: Option<Goal>) -> Self {
+        let news = miners.iter().map(|_| News::default()).collect();
+        Self { world, miners, news, goal, at_panel: None, repairs: 0, repairing: 0.0, clock: 0.0 }
+    }
+
+    /// One tick: whoever isn't at a panel flies on.
+    fn tick(&mut self) {
+        for i in 0..self.miners.len() {
+            let player = self.miners[i].player;
+            self.world.touch(player);
+            if self.at_panel == Some(i) {
+                self.world.set_input(player, aimed(DVec3::ZERO, DVec3::ZERO));
+                continue;
+            }
+            if self.miners[i].doing == Doing::Choosing {
+                self.choose(i);
+            }
+            self.miners[i].play(&mut self.world);
+        }
+        self.world.step(DT);
+        self.clock += DT;
+        self.repairing += if self.at_panel.is_some() { DT } else { 0.0 };
+        for (to, msg) in self.world.take_private() {
+            let Some(i) = self.miners.iter().position(|m| m.player == to) else { continue };
+            match msg {
+                ServerMsg::Systems(state) => self.news[i].state = Some(state),
+                ServerMsg::Probe { signal, .. } => self.news[i].heard = Some(signal),
+                ServerMsg::SystemRefused { .. } => self.news[i].refused = true,
+                _ => {}
+            }
+        }
+    }
+
+    /// Sends pilot `i` after what the board lacks most.
+    fn choose(&mut self, i: usize) {
+        let Some(goal) = self.goal else { return };
+        // Two pilots start from opposite ends of the list.
+        let mut short: Vec<_> = Resource::ALL.map(|r| (minutes_short(&self.world, r, goal), r)).into();
+        short.sort_by(|a, b| b.0.total_cmp(&a.0));
+        short.retain(|(minutes, _)| *minutes > 0.0);
+        match short.get(i).or(short.first()) {
+            Some(&(_, wants)) => self.miners[i].wants = wants,
+            None => self.miners[i].start(Doing::GoingHome),
+        }
+    }
+
+    /// Flies on, and sees to every tug that asks for a hand.
+    fn work(&mut self) {
+        self.tick();
+        for i in 0..self.miners.len() {
+            let asks = |s: &SystemsState| s.bay.is_none() && s.alerts.iter().any(|a| a.status >= SystemStatus::Caution);
+            if !self.news[i].state.as_ref().is_some_and(asks) {
+                continue;
+            }
+            for _ in 0..(NOTICE_TIME / DT) as u32 {
+                self.tick();
+            }
+            self.at_panel = Some(i);
+            self.repairs += u32::from(tend(&mut AtPanels { crew: self, pilot: i }));
+            self.at_panel = None;
+            let player = self.miners[i].player;
+            self.world.open_system(player, None);
+        }
+    }
+}
+
+/// One pilot at the panels of their own tug.
+struct AtPanels<'a> {
+    crew: &'a mut Crew,
+    pilot: usize,
+}
+
+impl AtPanels<'_> {
+    fn player(&self) -> PlayerId {
+        self.crew.miners[self.pilot].player
+    }
+
+    fn news(&mut self) -> &mut News {
+        &mut self.crew.news[self.pilot]
+    }
+}
+
+impl Panels for AtPanels<'_> {
+    fn alerts(&self) -> Vec<SystemAlert> {
+        self.crew.news[self.pilot].state.as_ref().map(|s| s.alerts.clone()).unwrap_or_default()
+    }
+
+    fn switches(&self) -> SwitchStates {
+        self.crew.news[self.pilot].state.as_ref().expect("told by now").switches
+    }
+
+    fn page(&mut self, system: TugSystem) -> SystemPage {
+        let player = self.player();
+        self.crew.world.open_system(player, Some(system));
+        self.news().state = None;
+        loop {
+            self.crew.tick();
+            if let Some(page) = self.news().state.as_ref().and_then(|s| s.page.clone()) {
+                return page;
+            }
+        }
+    }
+
+    fn act(&mut self, action: SystemAction) -> bool {
+        let player = self.player();
+        self.news().refused = false;
+        self.crew.world.interact(player, action);
+        self.wait(0.2);
+        !self.news().refused
+    }
+
+    fn probe(&mut self, zone: u32, panel: u32) -> f64 {
+        let player = self.player();
+        self.news().heard = None;
+        loop {
+            self.crew.world.interact(player, SystemAction::Probe { zone, panel });
+            self.wait(0.2);
+            if let Some(signal) = self.news().heard {
+                return signal;
+            }
+        }
+    }
+
+    fn hold_fire(&mut self, hold: bool) {
+        let player = self.player();
+        self.crew.world.cutter_job(player, CutterJob::Auto { on: !hold });
+    }
+
+    fn wait(&mut self, seconds: f64) {
+        for _ in 0..(seconds / DT).round() as u32 {
+            self.crew.tick();
+        }
+    }
+}
+
 struct Stop {
     /// Minutes of play until the crew could vote for the wait that fills the board.
     minutes: f64,
@@ -417,12 +628,19 @@ struct Stop {
     /// The best wait, days, and the water it leaves over what the goal needs, kt.
     wait: f64,
     over: f64,
+    /// Repairs made, and minutes at the panels.
+    repairs: f64,
+    repairing: f64,
 }
 
 /// Plays a stop until `pilots` players, each alone in a tug, have done what
-/// `goal` takes, or `None` after two hours.
-fn play_stop(seed: u64, pilots: u32, goal: Goal) -> Option<Stop> {
+/// `goal` takes, or `None` after two hours. Without `faults` nothing breaks
+/// down, though the cutting still dirties the lasers' windows.
+fn play_stop(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Option<Stop> {
     let mut world = World::new(WorldConfig { seed, quota_scale: 1.0 });
+    if !faults {
+        world.set_drill(Director::Scripted(Vec::new()));
+    }
     world.add_player(P1);
     let mut miners = vec![Miner::new(P1, Resource::Iron)];
     if pilots == 2 {
@@ -431,32 +649,44 @@ fn play_stop(seed: u64, pilots: u32, goal: Goal) -> Option<Stop> {
         assert!(world.take_seat(P2, other, Seat::Pilot));
         miners.push(Miner::new(P2, Resource::Ice));
     }
-    for tick in 0..(120.0 * 60.0 / DT) as u32 {
-        for (i, miner) in miners.iter_mut().enumerate() {
-            if miner.doing == Doing::Choosing {
-                // Two pilots start from opposite ends of the list.
-                let mut short: Vec<_> = Resource::ALL.map(|r| (minutes_short(&world, r, goal), r)).into();
-                short.sort_by(|a, b| b.0.total_cmp(&a.0));
-                short.retain(|(minutes, _)| *minutes > 0.0);
-                match short.get(i).or(short.first()) {
-                    Some(&(_, wants)) => miner.wants = wants,
-                    None => miner.start(Doing::GoingHome),
-                }
-            }
-            miner.play(&mut world);
-        }
-        world.step(DT);
+    let mut crew = Crew::new(world, miners, Some(goal));
+    while crew.clock < 120.0 * 60.0 {
+        crew.work();
+        let world = &crew.world;
         let home = world.ships.values().all(|s| world.mothership.dock_phase(s) != DockPhase::Out);
-        let hauled = [Line::NickelIron, Line::PgmOre].iter().all(|&l| world.held()[l] >= goal.needs(&world, l, 0.0));
-        if home && hauled {
-            let (wait, over) = best_wait(&world, goal);
+        // A wait overhauls the tugs, and the nickel-iron for that is off the board.
+        let bill = |l| if l == Line::NickelIron { world.overhaul_bill().nickel_iron } else { 0.0 };
+        let hauled = || {
+            let full = |&l: &Line| world.held()[l] - bill(l) >= goal.needs(world, l, 0.0);
+            [Line::NickelIron, Line::PgmOre].iter().all(full)
+        };
+        if home && hauled() {
+            let (wait, over) = best_wait(world, goal);
             if over >= 0.0 {
-                let faces = world.harvest.sites().len() as f64;
-                return Some(Stop { minutes: f64::from(tick) * DT / 60.0, faces, wait, over });
+                return Some(Stop {
+                    minutes: crew.clock / 60.0,
+                    faces: world.harvest.sites().len() as f64,
+                    wait,
+                    over,
+                    repairs: f64::from(crew.repairs),
+                    repairing: crew.repairing / 60.0,
+                });
             }
         }
     }
     None
+}
+
+/// Plays the same stop in eight belts at once.
+fn play_belts(pilots: u32, goal: Goal, faults: bool) -> Vec<Stop> {
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = (1..=8).map(|seed| scope.spawn(move || play_stop(seed, pilots, goal, faults))).collect();
+        runs.into_iter().map(|run| run.join().unwrap().expect("done within two hours")).collect()
+    })
+}
+
+fn mean(of: &[f64]) -> f64 {
+    of.iter().sum::<f64>() / of.len() as f64
 }
 
 /// The owner's range: 40 to 55 minutes for one player to every target, 25 to
@@ -473,14 +703,12 @@ fn a_crew_can_fill_the_board() {
         (2, Goal::Targets, 25.0..35.0, 18.0..40.0),
         (2, Goal::Floors, 12.0..24.0, 9.0..25.0),
     ] {
-        let stops: Vec<_> = std::thread::scope(|scope| {
-            let runs: Vec<_> = (1..=8).map(|seed| scope.spawn(move || play_stop(seed, pilots, goal))).collect();
-            runs.into_iter().map(|run| run.join().unwrap().expect("done within two hours")).collect()
-        });
+        let stops = play_belts(pilots, goal, true);
         let of = |f: fn(&Stop) -> f64| stops.iter().map(f).collect::<Vec<_>>();
         let (minutes, waits) = (of(|s| s.minutes), of(|s| s.wait));
-        let mean = minutes.iter().sum::<f64>() / minutes.len() as f64;
+        let mean = mean(&minutes);
         println!("{pilots} pilot(s), {goal:?}: {mean:.0} min on average, {minutes:.0?}");
+        println!("  {:.0?} repairs, {:.1?} min at the panels", of(|s| s.repairs), of(|s| s.repairing));
         println!("  {:.0?} faces, best wait {waits:.0?} days, {:.1?} kt over", of(|s| s.faces), of(|s| s.over));
         assert!(average.contains(&mean), "{mean:.0} min on average, not in {average:?}");
         assert!(minutes.iter().all(|m| single.contains(m)), "{minutes:.0?} min, not in {single:?}");
@@ -488,6 +716,25 @@ fn a_crew_can_fill_the_board() {
         match goal {
             Goal::Targets => targets = mean,
             Goal::Floors => assert!((0.45..0.7).contains(&(mean / targets)), "{:.2} of the way", mean / targets),
+        }
+    }
+}
+
+/// Prints what breaking down adds to a stop: the same belts with the fault
+/// director on and off.
+#[test]
+#[ignore = "prints what faults cost and checks nothing"]
+fn measure_faults() {
+    for (pilots, goal) in [(1, Goal::Targets), (2, Goal::Targets)] {
+        for faults in [true, false] {
+            let stops = play_belts(pilots, goal, faults);
+            let of = |f: fn(&Stop) -> f64| mean(&stops.iter().map(f).collect::<Vec<_>>());
+            println!(
+                "{pilots} pilot(s), {goal:?}, faults {faults}: {:.1} min, {:.1} repairs, {:.1} min at the panels",
+                of(|s| s.minutes),
+                of(|s| s.repairs),
+                of(|s| s.repairing),
+            );
         }
     }
 }
@@ -514,12 +761,11 @@ fn measure_rates() {
         for seed in 1..=5 {
             let mut world = World::new(WorldConfig { seed, quota_scale: 100.0 });
             world.add_player(P1);
-            let mut miners = [Miner::new(P1, resource)];
-            for _ in 0..(20.0 * 60.0 / DT) as u32 {
-                miners[0].play(&mut world);
-                world.step(DT);
+            let mut crew = Crew::new(world, vec![Miner::new(P1, resource)], None);
+            while crew.clock < 20.0 * 60.0 {
+                crew.work();
             }
-            let m = &miners[0];
+            let (world, m) = (&crew.world, &crew.miners[0]);
             if resource == Resource::Ice {
                 let faces: Vec<_> = world.harvest.sites().iter().map(|s| world.harvest.distance(s)).collect();
                 println!("Ice seed {seed}: {} faces in 20 min, {faces:.0?} m out, {:.0?} s", m.faces, m.times);

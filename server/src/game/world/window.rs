@@ -781,13 +781,13 @@ mod tests {
         assert_eq!((left.reason, left.ended, left.late_days), (LeaveReason::Voted, false, 0.0));
         assert!((left.shield_loan - 4_900.0).abs() < 0.1, "a quarter of the leg's 19,600 t");
         assert!(left.lines.iter().all(|l| l.standing == Standing::BetweenFloorAndTarget && l.surplus == 0.0));
-        assert!((left.lines[1].owed - 22.5).abs() < 1e-9);
+        assert!((left.lines[1].owed - 18.75).abs() < 1e-9);
 
         step_until(&mut world, 60.0, |w| w.mission.on_station());
         world.step(DT);
         let board = world.board_state();
-        assert!((board.lines[0].target - 24_500.0).abs() < 0.2 && (board.lines[1].target - 112.5).abs() < 1e-9);
-        assert!((board.lines[1].floor - 54.0).abs() < 1e-9, "what's owed never raises a floor");
+        assert!((board.lines[0].target - 24_500.0).abs() < 0.2 && (board.lines[1].target - 93.75).abs() < 1e-9);
+        assert!((board.lines[1].floor - 45.0).abs() < 1e-9, "what's owed never raises a floor");
         assert!(board.notes.iter().any(|n| n.label == "Shield loan" && n.value == "4900 t"));
     }
 
@@ -830,7 +830,7 @@ mod tests {
         world.vote_wait(P2, true);
         world.step(DT);
         // Metal and ore are in; water is at its floor, further under its risen target than one loan covers.
-        world.bring_in(Lines { water: 6.65, nickel_iron: 90.0, pgm_ore: 70.0, ..Lines::ZERO });
+        world.bring_in(Lines { water: 6.65, nickel_iron: 75.0, pgm_ore: 70.0, ..Lines::ZERO });
         world.step(DT);
         world.vote_leave(P1, true);
         world.vote_leave(P2, true);

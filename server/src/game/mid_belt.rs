@@ -14,8 +14,8 @@ use super::campaign::StagePlan;
 /// leaves it to the stop.
 const WATER_ABOARD: f64 = 3.0;
 /// INTERIM. Targets, standard t. The stage table's are 900 and 240. Their
-/// floors are the campaign's share of them (0.6): 54 and 42 t.
-const NICKEL_IRON: f64 = 90.0;
+/// floors are the campaign's share of them (0.6): 45 and 42 t.
+const NICKEL_IRON: f64 = 75.0;
 const PGM_ORE: f64 = 70.0;
 /// INTERIM. The long way round is offered only while it leaves at least this
 /// many days of the next window, which is the mid belt's again until the outer
@@ -54,7 +54,7 @@ mod tests {
     fn the_floors_and_targets_on_arrival() {
         let plan = plan();
         for (line, floor, target) in
-            [(Line::Water, 9.6, 19.6), (Line::NickelIron, 54.0, 90.0), (Line::PgmOre, 42.0, 70.0)]
+            [(Line::Water, 9.6, 19.6), (Line::NickelIron, 45.0, 75.0), (Line::PgmOre, 42.0, 70.0)]
         {
             assert!((plan.floor(line, 0.0) - floor).abs() < 1e-9, "{line:?}");
             assert!((plan.target(line, 0.0) - target).abs() < 1e-9, "{line:?}");

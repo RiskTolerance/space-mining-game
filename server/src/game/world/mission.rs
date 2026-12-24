@@ -189,7 +189,7 @@ mod tests {
 
     /// Fills every line to its target, and docks everyone.
     fn ready_to_leave(world: &mut World) {
-        world.bring_in(Lines { water: 19.6, nickel_iron: 90.0, pgm_ore: 70.0, ..Lines::ZERO });
+        world.bring_in(Lines { water: 19.6, nickel_iron: 75.0, pgm_ore: 70.0, ..Lines::ZERO });
         for ship in world.ships.values_mut().filter(|s| s.is_crewed()) {
             ship.dock = Dock::Docked;
         }
@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(s.cargo, Tonnes::default());
         assert!((s.delivered.iron - 7.0).abs() < 1e-9);
         let iron = world.mission.departure.as_ref().unwrap().lines[1];
-        assert!((iron.held - 97.0).abs() < 1e-9 && (iron.surplus - 7.0).abs() < 1e-9, "it counts at the burn");
+        assert!((iron.held - 82.0).abs() < 1e-9 && (iron.surplus - 7.0).abs() < 1e-9, "it counts at the burn");
     }
 
     #[test]

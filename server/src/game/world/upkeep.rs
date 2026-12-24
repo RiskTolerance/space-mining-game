@@ -343,7 +343,7 @@ impl World {
 
     /// What the Meridian may spend on repairs: the board's nickel-iron and the
     /// campaign's spares, or nothing once she is departing.
-    fn stock(&self) -> RepairStock {
+    pub(super) fn stock(&self) -> RepairStock {
         if self.mission.on_station() {
             let spares = self.campaign.ledger().spares;
             RepairStock {
