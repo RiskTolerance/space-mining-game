@@ -1,16 +1,17 @@
 import type { Circuit } from "../net/protocol/Circuit";
 import type { CoolantPump } from "../net/protocol/CoolantPump";
 import type { PowerBus } from "../net/protocol/PowerBus";
+import type { SwitchStates } from "../net/protocol/SwitchStates";
 import type { TugSystem } from "../net/protocol/TugSystem";
 import { CIRCUIT_NAMES, CIRCUITS, SYSTEM_NAMES } from "../ui/systems/words";
 import type { ControlRegistry } from "./cab-controls";
 import type { Situation } from "./session";
 
 const BUSES: readonly PowerBus[] = ["a", "b"];
-const PUMPS: readonly { name: string; pump: CoolantPump }[] = [
-  { name: "Control · Coolant · Pump 1", pump: "a" },
-  { name: "Control · Coolant · Pump 2", pump: "b" },
-];
+export const PUMP_NAMES: Readonly<Record<string, CoolantPump>> = {
+  "Control · Coolant · Pump 1": "a",
+  "Control · Coolant · Pump 2": "b",
+};
 /** Parts that bring up a system's panel. A screen does so for whoever reaches it, from either seat. */
 const PANEL_PARTS: Readonly<Record<string, TugSystem>> = {
   "Screen · Pilot · Jets": "jets",
@@ -33,7 +34,7 @@ const PANEL_PARTS: Readonly<Record<string, TugSystem>> = {
 export function registerSystemControls(controls: ControlRegistry): void {
   for (const bus of BUSES) {
     CIRCUITS.forEach((circuit, i) => {
-      controls.register(`Control · Bus · Breaker ${bus.toUpperCase()}${i + 1}`, {
+      controls.register(breakerName(bus, i), {
         label: (s) =>
           `${CIRCUIT_NAMES[circuit]} breaker · ${breakerClosed(s, circuit) ? "closed" : "open"}`,
         blocked: (s) => {
@@ -47,7 +48,7 @@ export function registerSystemControls(controls: ControlRegistry): void {
       });
     });
   }
-  for (const { name, pump } of PUMPS) {
+  for (const [name, pump] of Object.entries(PUMP_NAMES)) {
     controls.register(name, {
       label: ({ systems }) =>
         `Coolant pump ${pump.toUpperCase()} · ${systems?.switches.pump === pump ? "running" : "standby"}`,
@@ -61,6 +62,31 @@ export function registerSystemControls(controls: ControlRegistry): void {
       press: () => ({ kind: "openSystem", system }),
     });
   }
+}
+
+function breakerName(bus: PowerBus, i: number): string {
+  return `Control · Bus · Breaker ${bus.toUpperCase()}${i + 1}`;
+}
+
+/** The system whose panel the screen named `name` belongs to, if it's a repair panel's. */
+export function screenSystem(name: string): TugSystem | null {
+  return name.startsWith("Screen") ? (PANEL_PARTS[name] ?? null) : null;
+}
+
+/**
+ * How the cab's breakers and pumps stand, by name: `true` for tripped or off,
+ * which is away from how the model has them. The bus off line keeps its
+ * breakers closed, ready for the crew to change over.
+ */
+export function thrownSwitches(switches: SwitchStates): Map<string, boolean> {
+  const over = new Map<string, boolean>();
+  for (const bus of BUSES) {
+    switches.breakers.forEach((closed, i) => {
+      over.set(breakerName(bus, i), bus === switches.bus && !closed);
+    });
+  }
+  for (const [name, pump] of Object.entries(PUMP_NAMES)) over.set(name, switches.pump !== pump);
+  return over;
 }
 
 function breakerClosed({ systems }: Situation, circuit: Circuit): boolean {

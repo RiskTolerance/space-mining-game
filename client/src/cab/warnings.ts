@@ -4,10 +4,8 @@ import { held } from "../game/dock";
 import { formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Situation } from "../game/session";
 import type { Blocked } from "../net/protocol/Blocked";
-
-/** A tug's five systems, each with a lamp on the strip over the Camera screen. */
-export type SystemName = "optics" | "thermal" | "power" | "hull" | "jets";
-export const SYSTEMS: readonly SystemName[] = ["optics", "thermal", "power", "hull", "jets"];
+import type { TugSystem } from "../net/protocol/TugSystem";
+import { SYSTEMS, systemWarnings } from "../ui/systems/words";
 
 /** `caution` asks a crew to act soon, and `warning` to act now. */
 export type Level = "caution" | "warning";
@@ -20,7 +18,7 @@ export interface Warning {
   /** What's wrong, in capitals and a few words: the windscreen has room for about 26 letters. */
   text: string;
   /** The system whose lamp the warning lights; the MASTER lamp lights for every warning. */
-  system?: SystemName;
+  system?: TugSystem;
 }
 
 /** Reads the warnings one feature raises off this frame's `Situation`. */
@@ -30,15 +28,18 @@ export type WarningSource = (s: Situation) => readonly Warning[];
  * Where the cab's warnings come from. To add a feature's warnings, add its
  * source here: the windscreen, the lamps and the Main screens show them.
  */
-export const WARNING_SOURCES: WarningSource[] = [propellant, berthing, beam, hold];
+export const WARNING_SOURCES: WarningSource[] = [propellant, berthing, systemTrouble, beam, hold];
+
+/** How a lamp is lit: for a warning, or with a `note` that needs nobody's hand. */
+export type LampLevel = Level | "note";
 
 /**
  * Lamps lit for something other than a warning, such as a system that's
  * working round a fault. To light one, add its source here; the worst level
  * of a lamp's sources shows.
  */
-export type LampSource = (s: Situation) => Partial<Record<SystemName, Level>>;
-export const LAMP_SOURCES: LampSource[] = [];
+export type LampSource = (s: Situation) => Partial<Record<TugSystem, LampLevel>>;
+export const LAMP_SOURCES: LampSource[] = [systemLights];
 
 /** Every warning in force, the worst first, then in the order of the sources. */
 export function warningsOf(s: Situation, sources = WARNING_SOURCES): Warning[] {
@@ -50,7 +51,9 @@ export function warningsOf(s: Situation, sources = WARNING_SOURCES): Warning[] {
   return [...all.values()].sort((a, b) => rank(a) - rank(b));
 }
 
-export type Lamps = Record<SystemName | "master", Level | null>;
+export type Lamps = Record<TugSystem | "master", LampLevel | null>;
+
+const RANK: Record<LampLevel, number> = { note: 1, caution: 2, warning: 3 };
 
 /** How each lamp of the strip is lit. */
 export function lampsOf(s: Situation, warnings: readonly Warning[], sources = LAMP_SOURCES): Lamps {
@@ -62,15 +65,16 @@ export function lampsOf(s: Situation, warnings: readonly Warning[], sources = LA
     jets: null,
     master: null,
   };
-  const light = (lamp: keyof Lamps, level: Level) => {
-    if (lamps[lamp] !== "warning") lamps[lamp] = level;
+  const light = (lamp: keyof Lamps, level: LampLevel) => {
+    const lit = lamps[lamp];
+    if (lit === null || RANK[level] > RANK[lit]) lamps[lamp] = level;
   };
   for (const { system, level } of warnings) {
     light("master", level);
     if (system) light(system, level);
   }
   for (const source of sources) {
-    for (const [system, level] of Object.entries(source(s))) light(system as SystemName, level);
+    for (const [system, level] of Object.entries(source(s))) light(system as TugSystem, level);
   }
   return lamps;
 }
@@ -104,6 +108,26 @@ function berthing({ myShip, ownShip, mothership, rules, flying }: Situation): Wa
   return closing > rules.berthSpeed
     ? [{ id: "berth", level: "warning", text: `TOO FAST · BERTH TAKES ${rules.berthSpeed} m/s` }]
     : [];
+}
+
+/** What the crew should mend: the server's alerts, as the systems panel lists them. */
+function systemTrouble({ systems }: Situation): Warning[] {
+  return systemWarnings(systems).map(({ system, severity, text }) => ({
+    id: `${system} ${text}`,
+    level: severity,
+    text: text.toUpperCase(),
+    system,
+  }));
+}
+
+function systemLights({ systems }: Situation): Partial<Record<TugSystem, LampLevel>> {
+  const lamps: Partial<Record<TugSystem, LampLevel>> = {};
+  systems?.lights.forEach((status, i) => {
+    if (status === "nominal") return;
+    const level = { advisory: "note", caution: "caution", warning: "warning", failed: "warning" };
+    lamps[SYSTEMS[i]!] = level[status] as LampLevel;
+  });
+  return lamps;
 }
 
 const BEAM_BLOCKED: Record<Blocked, string> = {

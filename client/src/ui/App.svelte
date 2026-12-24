@@ -10,7 +10,6 @@
   import SettingsPanel from "./SettingsPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
-  import SystemLights from "./systems/SystemLights.svelte";
   import SystemsPanel from "./systems/SystemsPanel.svelte";
   import TimeSkip from "./TimeSkip.svelte";
 
@@ -39,15 +38,12 @@
     {#if me && ui.panels.length === 0}
       <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
     {/if}
-    {#if me && working && ui.systems.own && !ui.showBoard && !ui.showSystems}
-      <SystemLights tug={ui.systems.own} />
-    {/if}
 
     {#if ui.showHelp && !ui.showBoard}
       <HelpPanel seat={me ? seat : null} {pilot} {cutter} docked={docked && working} />
     {/if}
   {:else if ui.focus}
-    <ScreenPanel {ui} focus={ui.focus} />
+    <ScreenPanel {ui} focus={ui.focus} front={ui.panels.at(-1) === "screen"} />
   {/if}
   <Banner {hud} />
   {#if hud.mission && ui.showBoard && working && docked}

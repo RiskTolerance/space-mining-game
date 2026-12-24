@@ -423,7 +423,7 @@ function catching(d: Drawing, { ship, s }: CabData): void {
 
 /** Nothing on the beam: the rock in sight, against the beam's reach. */
 function search(d: Drawing, { target, s }: CabData): void {
-  const reach = s.rules?.beamRange ?? 100;
+  const reach = target?.reach ?? s.rules?.beamRange ?? 100;
   if (!target) {
     d.text("NO ROCK IN SIGHT", MARGIN, TOP + 40, { cap: 24, color: INK.dim });
     d.text("LOOK AT A ROCK WITHIN 3.5 km", MARGIN, TOP + 76, { cap: 15, color: INK.dim });

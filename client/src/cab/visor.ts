@@ -17,6 +17,8 @@ import {
 
 /** Seconds the numbers take to make way for a screen, and to come back. */
 const FADE = 0.12;
+/** Room between the warnings and the edge of the view, while they keep to it. */
+const EDGE = 8;
 /** Metres from the middle of the docking scale to its end. */
 const SCALE_REACH = 6;
 
@@ -55,16 +57,19 @@ export class Visor {
         uReadouts: { value: this.texture },
         // The canvas's size as a share of the view's.
         uSize: { value: new THREE.Vector2() },
+        // How far up from the crosshair the canvas sits, as a share of half the view's height.
+        uUp: { value: 0 },
         // How much of the numbers shows; the warnings above uWarnings always do.
         uNumbers: { value: 1 },
         uWarnings: { value: 0.5 + (0.5 * (KERF_HALF + 12)) / VISOR_HALF },
       },
       vertexShader: /* glsl */ `
         uniform vec2 uSize;
+        uniform float uUp;
         varying vec2 vUv;
         void main() {
           vUv = uv;
-          gl_Position = vec4(position.xy * uSize, 0.0, 1.0);
+          gl_Position = vec4(position.xy * uSize + vec2(0.0, uUp), 0.0, 1.0);
         }
       `,
       // The canvas holds finished screen colours, so nothing converts them.
@@ -93,16 +98,24 @@ export class Visor {
 
   /**
    * Shows `readouts`, or nothing. `view` is the picture's size in device
-   * pixels, and `fov` its vertical field of view in degrees. Returns whether
-   * the canvas was drawn again.
+   * pixels, and `fov` its vertical field of view in degrees. With `upClose`, a
+   * screen fills the view, and the warnings keep to its top edge. Returns
+   * whether the canvas was drawn again.
    */
-  show(readouts: Readouts | null, view: { width: number; height: number }, fov: number): boolean {
+  show(
+    readouts: Readouts | null,
+    view: { width: number; height: number },
+    fov: number,
+    upClose = false,
+  ): boolean {
     this.object.visible = readouts !== null && !isBlank(readouts);
     if (!readouts || !this.object.visible) return false;
     const scale = visorScale(view.height, fov);
     // An even number of pixels, so the canvas's pixels fall on the view's.
     const side = 2 * Math.round(VISOR_HALF * scale);
     this.material.uniforms.uSize!.value.set(side / view.width, side / view.height);
+    const top = view.height / 2 + (WARNINGS.at(-1)!.y - EDGE) * scale;
+    this.material.uniforms.uUp!.value = upClose ? (2 * top) / view.height : 0;
     const key = JSON.stringify([side, readouts]);
     if (key === this.shown) return false;
     this.shown = key;

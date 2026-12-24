@@ -6,6 +6,7 @@ import type { PanelName, UiAction } from "../ui/actions";
 import type { Ui } from "../ui/state.svelte";
 import type { Cab } from "./cab";
 import { holder, otherSeat, SEATS } from "./crew";
+import { screenSystem } from "./system-controls";
 import { atBoard, type Session, type Situation } from "./session";
 import type { Target } from "./targeting";
 
@@ -147,9 +148,17 @@ export class Actions {
     }
   }
 
-  /** Closes the departure board once our tug has left its berth or the Meridian is leaving. */
+  /**
+   * Closes the departure board once our tug has left its berth or the Meridian
+   * is leaving, and asks for the gauges of the repair screen the view is on.
+   */
   keepUp(s: Situation): void {
     if (!atBoard(s)) this.closePanel("board");
+    // The server sends a system's gauges only while its panel is open. The
+    // systems panel sees to its own; a repair screen up close needs them too.
+    if (this.focus.panels.includes("systems")) return;
+    const system = this.ui.focus && screenSystem(this.ui.focus.screen);
+    if (s.me && system !== this.session.upkeep.opened) this.session.openSystem(system);
   }
 
   /** Backs out one level: the text field, the panel in front, the captured mouse, then the menu. */

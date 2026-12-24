@@ -3,12 +3,14 @@ import { Vector2 } from "three";
 import type { InputFocus } from "../input/focus";
 import type { Pointer } from "../input/pointer";
 import type { EntityId } from "../net/protocol/EntityId";
+import type { SystemsState } from "../net/protocol/SystemsState";
 import type { Switches } from "../render/switches";
 import type { View } from "../render/view";
 import type { PanelName, UiAction } from "../ui/actions";
 import type { AimedControl, FocusView, Ui } from "../ui/state.svelte";
 import type { ControlRegistry } from "./cab-controls";
 import type { Situation } from "./session";
+import { screenSystem, thrownSwitches } from "./system-controls";
 
 /**
  * The cab as something to work: finds the control under the reticle, turns a
@@ -21,6 +23,8 @@ export class Cab {
   private readonly controls: ControlRegistry;
   /** The seat the view went to a screen from. */
   private focusedFrom = "";
+  /** The systems the switches were last set by. */
+  private thrownFor: SystemsState | null = null;
 
   constructor(view: View, ui: Ui, focus: InputFocus<PanelName>, controls: ControlRegistry) {
     this.view = view;
@@ -36,11 +40,13 @@ export class Cab {
    */
   update(s: Situation, mouseCaptured: boolean, cursor: Pointer["cursor"]): void {
     this.updateScreen(s);
+    this.throwSwitches(s);
     const onScreen = this.focus.panels.at(-1) === "screen";
     const aiming = onScreen || (mouseCaptured && this.focus.state === "flying");
     const name = aiming ? this.view.aimedPart(cursor && _cursor.copy(cursor)) : null;
     // The screen the view is on already has nothing more to open.
-    const part = onScreen && name === this.view.focusedScreen()?.name ? null : name;
+    const spent = onScreen && name !== null && this.isOn(name) && !screenSystem(name);
+    const part = spent ? null : name;
     const aimed = part === null ? null : this.describe(part, s);
     const style = onScreen && aimed ? "pointer" : "";
     if (this.view.canvas.style.cursor !== style) this.view.canvas.style.cursor = style;
@@ -63,9 +69,19 @@ export class Cab {
     this.view.cab.bright = !this.view.cab.bright;
   }
 
-  /** What working control `name` asks for; null if the control does nothing now. */
+  /**
+   * What working control `name` asks for; null if the control does nothing
+   * now. A repair screen comes up close first, with its switches in reach of
+   * the mouse, and opens everything on its system when it's clicked there.
+   */
   press(name: string, s: Situation): UiAction | null {
-    return this.controls.press(name, s);
+    const asked = this.controls.press(name, s);
+    if (asked && screenSystem(name) && !this.isOn(name)) return { kind: "focusScreen", name };
+    return asked;
+  }
+
+  private isOn(screen: string): boolean {
+    return this.view.focusedScreen()?.name === screen;
   }
 
   /** Puts the view on the screen named `name`, which takes the keyboard and frees the mouse. */
@@ -80,6 +96,16 @@ export class Cab {
     this.view.leaveScreen();
     this.ui.focus = null;
     this.focus.closePanel("screen");
+  }
+
+  /** Puts our tug's breakers and pumps where the server has them, whoever worked them. */
+  private throwSwitches({ systems, myShip }: Situation): void {
+    if (!systems || !myShip || systems === this.thrownFor) return;
+    this.thrownFor = systems;
+    const cabs = this.view.switches(myShip.id);
+    for (const [name, over] of thrownSwitches(systems.switches)) {
+      for (const switches of cabs) switches.set(name, over);
+    }
   }
 
   private updateScreen(s: Situation): void {

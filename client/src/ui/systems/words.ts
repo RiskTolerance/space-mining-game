@@ -125,6 +125,11 @@ function wording({ symptom, status }: SystemAlert): { short: string; effect?: st
   return SYMPTOMS[symptom];
 }
 
+/** What an alert says in a few words. */
+export function alertShort(alert: SystemAlert): string {
+  return wording(alert).short;
+}
+
 /** What an alert says, as far as the sensors know. */
 export function alertText(alert: SystemAlert): string {
   const { short, effect } = wording(alert);
@@ -147,7 +152,7 @@ export function systemWarnings(tug: SystemsState | null): readonly SystemWarning
     .map((alert) => ({
       system: alert.system,
       severity: alert.status === "caution" ? "caution" : "warning",
-      text: wording(alert).short,
+      text: alertShort(alert),
     }));
 }
 

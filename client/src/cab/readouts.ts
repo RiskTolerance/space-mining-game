@@ -1,5 +1,6 @@
 import type { CutterState } from "../net/protocol/CutterState";
 import type { Regime } from "../net/protocol/Regime";
+import type { TugSystem } from "../net/protocol/TugSystem";
 import { mustMoveRound, REGIME } from "../ui/cutting";
 import type { Approach } from "./approach";
 import type { CabData } from "./cab-data";
@@ -44,9 +45,14 @@ export const WARNING_ROWS = 2;
 /** Within this of the way in, a tug is lined up with its berth, m. */
 export const LINED_UP = 1.5;
 
-/** What the player in `data.seat` needs in their line of sight. */
-export function readoutsOf(data: CabData): Readouts {
-  const { ship, warnings, tasks, seat } = data;
+/**
+ * What the player in `data.seat` needs in their line of sight. `upClose` is
+ * the system whose repair panel fills their view: the panel says itself what's
+ * wrong with that system.
+ */
+export function readoutsOf(data: CabData, upClose: TugSystem | null = null): Readouts {
+  const { ship, tasks, seat } = data;
+  const warnings = data.warnings.filter(({ system }) => !upClose || system !== upClose);
   const task = tasks[seat];
   const cut = task === "kerf" || task === "station";
   return {
@@ -195,7 +201,7 @@ function target({ s, target: rock, approach }: CabData): Readout | null {
     if (at) {
       const [x, y, z] = [to[0] - at.position.x, to[1] - at.position.y, to[2] - at.position.z];
       const v = (x * at.velocity.x + y * at.velocity.y + z * at.velocity.z) / Math.hypot(x, y, z);
-      const left = rock.distance - (s.rules?.beamRange ?? 0);
+      const left = rock.distance - rock.reach;
       if (v > 0.5) seconds = left / v;
     }
     return { label: "ROCK", ...distance(rock.distance), foot: timeToGo(seconds), tone: "ink" };

@@ -2,12 +2,28 @@ import { voteCall } from "../game/board";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, mustMoveRound, REGIME } from "../ui/cutting";
+import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
 import type { CabData } from "./cab-data";
 import type { Tone } from "./readouts";
 
 export interface Status {
   text: string;
   tone: Tone;
+}
+
+/** Where to look when one of the tug's systems wants a hand. */
+function repairOf({ s: { systems } }: CabData): Status | null {
+  const worst = systemWarnings(systems)[0];
+  if (systems?.hint) {
+    const key = SYSTEMS.indexOf(hintSystem(systems.hint)) + 1;
+    return { text: `Take a look at ${hintText(systems.hint)} · R, then ${key}`, tone: "accent" };
+  }
+  if (!worst) return null;
+  const name = SYSTEM_NAMES[worst.system];
+  return {
+    text: `${name} trouble · R, then ${SYSTEMS.indexOf(worst.system) + 1}`,
+    tone: "caution",
+  };
 }
 
 /** The one line on `seat`'s Main screen that tells its crew what to do next. */
@@ -38,6 +54,9 @@ export function statusOf(data: CabData, seat: Seat): Status {
       tone: "ink",
     };
   }
+  const repair = repairOf(data);
+  // Whoever has the beam on a job keeps that job's line.
+  if (repair && (c.mode === "idle" || !cutter)) return repair;
   if (c.mode === "kerf") {
     if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "caution" };
     if (!cutter) return { text: "Your cutter is cutting · hold the tug here", tone: "ink" };
@@ -48,8 +67,8 @@ export function statusOf(data: CabData, seat: Seat): Status {
     if (mustMoveRound(c)) {
       return {
         text: flies
-          ? "The block spins along the beam · fly round the block"
-          : "The block spins along the beam · your pilot flies round",
+          ? "Block spins along the beam · fly round it"
+          : "Block spins along the beam · your pilot moves",
         tone: "caution",
       };
     }
@@ -100,7 +119,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
       };
     }
     const left = `${name} · ${formatTonnes(target.asteroid.remaining)} t`;
-    const range = `${rules?.beamRange ?? 100} m`;
+    const range = `${Math.round(target.reach)} m`;
     return {
       text: flies
         ? `${left} · close to ${range} to scan`
