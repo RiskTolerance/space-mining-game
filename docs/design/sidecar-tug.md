@@ -26,9 +26,10 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - `Glass`, the cab's panes, at alpha 0.15;
   - `Interior`, the crew module's rooms;
   - `Numeral01` and `Numeral02`, the hull numbers (the client shows one per tug);
+  - `Harness · Pilot` and `Harness · Cutter`, each empty seat's laid-out harness (the client hides a seat's while somebody sits in it, wearing their own);
   - the displays and the controls, each a mesh of its own (see [Screens and controls](#screens-and-controls)).
-- Labels become meshes, double-sided. Every other material is single-sided.
-- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 38 joined meshes, 16 displays, 23 controls and 2 control trims, 79 meshes in all, and about 48.5k triangles. The interior is 65% of those, most of it the cab, and the lettering about 22%.
+- Labels become meshes, double-sided, their outlines simplified to within a 25th of a capital's height. Every other material is single-sided.
+- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 41 joined meshes, 16 displays, 23 controls and 2 control trims, 82 meshes in all, and about 47k triangles. The two harnesses have two materials each; every other mesh has one. The interior is 66% of the triangles, most of it the cab.
 - Only the displays have texture coordinates, and only the controls have extras.
 - Empties mark what the client needs:
   - each nozzle exit, which gets a plume;
@@ -41,7 +42,7 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - the three cameras whose pictures the camera screens show. Each anchor's -Z points along its view and its +Y up the picture:
     - `CamDock`, on the bumper's nose, looks ahead;
     - `CamHead`, on the cutting head's fixed collar, looks along the head's rest direction;
-    - `CamDeck`, on the crew module's roof edge, looks 59° down across the cargo deck, with the nose to the picture's left. A picture 75° across holds both stow positions.
+    - `CamDeck`, on an arm out from the crew module's roof, looks 59° down across the cargo deck, with the nose to the picture's left. A picture 75° across holds both stow positions.
 - Materials are the study's flat colours, without its noise and bump. Material and texture work waits until the model is final.
 
 These changed from the study:
@@ -77,7 +78,7 @@ What the cab holds:
 - **The seats** have a five-point harness laid ready, an armrest each side that hinges up, and a hand controller where each hand falls: the left hand's moves the tug or the beam's spot, and the right hand's turns the tug or fires the beam. The cutter's trigger has a guard. Two foot treads, 5 cm at their highest, are the only things on the floor ahead of a seat.
 - **Stowed on the sills:** a tablet and a torch on the pilot's side, a lens case and a driver on the cutter's.
 
-Breaker levers, position ticks and panel lettering are luminous (`Text`), because the sun is off the panels for much of a flight.
+Breaker levers, position ticks and panel lettering are luminous (`Text`), because the sun is off the panels for much of a flight. So are the yellow flags (`Flag`) that show what needs attention: a tripped breaker's lever uncovers one marked OFF, and a shut valve's handle uncovers two on its pipe. While everything is healthy, no flag shows from either seat or in a panel's close view.
 
 ### The cab's measurements
 
@@ -96,8 +97,15 @@ The checks also fail the build when:
 - a named part is missing, doubled, the wrong size, turned the wrong way or hidden from its own seat;
 - a part stands on the clear floor, cuts the glass, reaches outside the pressure shell or runs into a seat;
 - a control touches anything in its travel;
-- a closed breaker shows its yellow OFF flag, or a tripped one hides it;
+- a closed breaker or an open valve shows any of its yellow flags, from either seat or in the close view of any of that seat's repair panels, or a tripped or shut one hides more than a tenth of them from its seat;
+- a part of the cab or of a camera floats: nothing joins it to the tug, within 1.5 mm (3 mm round a control);
+- a cable ends in the open;
+- a harness strap cuts into anything but its slot, anchor or buckle, or a stowed thing into anything but its holder;
+- a screw sits under a bezel, or a small fitting is mostly buried;
+- a surface shows its back to either seat;
 - two surfaces lie in one plane, within 0.4 mm.
+
+The close views repeat the client's own rule (`planeRound` and `squareOn` in `client/src/render/screen-plane.ts`), so a change to that rule belongs in `close_view` in the checks too.
 
 ## The crew figure
 
@@ -111,26 +119,29 @@ The figure's origin is the seated eye, with the tug's axes, so a copy placed at 
 
 | Node               | Origin             | Triangles | Draws |
 | ------------------ | ------------------ | --------- | ----- |
-| `Crew · Body`      | the eye            | 2,692     | 1     |
-| `Crew · Head`      | the neck's pivot   | 2,024     | 2     |
+| `Crew · Body`      | the eye            | 2,896     | 1     |
+| `Crew · Head`      | the neck's pivot   | 2,048     | 2     |
 | `Crew · Left arm`  | the left shoulder  | 1,088     | 1     |
 | `Crew · Right arm` | the right shoulder | 964       | 1     |
-| `Crew low`         | the eye            | 810       | 1     |
+| `Crew low`         | the eye            | 858       | 1     |
 
 - **`Crew low`** is the whole figure in one mesh, for the other tug's crew. Show either `Crew low` or the other four nodes, never both.
 - **A player's own head** must be hidden, because the camera is inside the helmet. The rest of the player's own figure can stay: the body and arms hide none of that seat's screens or repair controls.
-- **The head** can turn 90° either way, and tilt from 8° up to 10° down, before the helmet meets the headrest.
+- **The empty seat's harness** (`Harness · Pilot` or `Harness · Cutter` in the tug) must be hidden while the seat is taken, because the figure wears that harness: its straps leave the seat at the same slots and anchors.
+- **The head** can turn 90° either way. How far the head can tilt depends on the turn, and the build measures that: facing ahead, the helmet has 6° up before the headrest and 10° down before the collar. `Crew · Head` carries the limits as three glTF extras of equal length, in radians, which three.js puts in `userData`: `turns`, the angles from ahead, 10° apart and the same to either side; and `up` and `down`, how far the head may tilt at each. A client can go straight from one row to the next. The limits leave 2° clear.
 - **Colours** are in the vertices (`COLOR_0`). The `Crew` material covers everything but the visor, which has the glossier `Crew visor`.
 - **The visor** is down. A face without eyes looked like a mannequin's from the other seat, 1.9 m away, as soon as the head turned. `VISOR_DOWN = False` in the build raises it.
 - **What the crew wear:** a five-point harness that leaves the seat at its own strap slots, with an adjuster and an orange pull tab on each shoulder; a headset with its lead plugged in at the chest; a kneeboard on the left thigh; pens on the left sleeve; and a wristwatch.
 
 The build puts the figure in both seats of the tug and stops if:
 
-- the figure cuts into anything of the seat or the controllers but the padding, the webbing and the grips it holds;
-- a finger, a boot or the body's weight is more than 4 mm off its grip, tread or cushion (the right index finger lies along the stick, off the trigger);
+- the figure cuts into anything of the seat or the controllers but the padding and the grips it holds, or goes more than 3 cm into those;
+- a finger, an elbow, a boot, the body's weight or a strap is more than 4 mm off its grip, armrest, tread, cushion, slot or anchor (the right index finger lies along the stick, off the trigger);
+- a part of the figure floats, a trouser leg comes through its boot, webbing cuts into the suit, or a strap is laid where there's nothing under it;
+- the head can't tilt 5° up and 6° down at every turn;
 - the crew take either seat's clear glass below the cab's own limit, or hide a screen or a repair control from its seat;
-- the figure is over 7,000 triangles, or `Crew low` over 850;
-- the exported file lacks a node or its colours.
+- the figure is over 7,000 triangles, or `Crew low` over 900;
+- the exported file lacks a node, its colours or the head's limits.
 
 ## Screens and controls
 
@@ -185,7 +196,7 @@ The bands' screens are 10° off upright, their tops leaning away from the crew b
 | `Control · Bus · Breaker A1` to `A5`                                  | Pilot's Bus panel                                        | x -6.289; y 0.549; z -5.890, -5.945, -6.000, -6.055, -6.110 | `toggle` |
 | `Control · Bus · Breaker B1` to `B5`                                  | Cutter's Bus panel                                       | x -2.871; y 0.549; z -6.110, -6.055, -6.000, -5.945, -5.890 | `toggle` |
 | `Control · Pressure · Valve 1` to `3`                                 | Pilot's Pressure panel; in line with its pipe is open    | x -6.282; y 0.553; z -6.228, -6.320, -6.412                 | `turn`   |
-| `Control · Coolant · Pump 1`, `Pump 2` (each with a `Trim`, the grip) | Cutter's Coolant panel; in line with the pipe is running | x -2.878; y 0.555; z -6.388, -6.252                         | `turn`   |
+| `Control · Coolant · Pump 1`, `Pump 2` (each with a `Trim`, the grip) | Cutter's Coolant panel; in line with the pipe is running | x -2.879; y 0.554; z -6.388, -6.252                         | `turn`   |
 
 The breakers are labelled in the order of `Circuit::ALL` in `server/src/game/maintenance.rs`: laser, pumps, jets, sensors, air.
 
@@ -280,5 +291,4 @@ A tug's hull striking a rock, a landmark, the Meridian or a freed block is an `i
 - Looking back over your shoulder (past about 110°), the seat backs fill much of the view. The eye doesn't move as the head turns.
 - The screens are dark glass until the game draws them.
 - The cab's lettering is set in macOS's DIN faces, like the client's. The visual identity's Sofia Sans Extra Condensed isn't in the repository yet.
-- The empty seat's harness is part of the tug's interior, so a little of its lap belt shows beside a seated crew member's hips.
 - In shadow the cab is lit by one dim cabin light behind the seats, so the pump grips and valve handles are dark red on black there. Their luminous ticks still show which way each is turned.

@@ -60,6 +60,7 @@ PALETTE = {
     "Plinth enamel": ("#6B787C", 0.61, 0.22),
     "Screen face": ("#101C23", 0.32, 0.13),
     "Safety yellow": ("#FFC20F", 0.48, 0.05),
+    "Flag": ("#FFC20F", 0.55, 0.0),  # what a tripped breaker or a shut valve uncovers
     "Windscreen": ("#2C657C", 0.13, 0.0),
     # Lit: lamp diffusers, screen and floor traces, and luminous lettering.
     "Hot": ("#FFD9A2", 0.38, 0.0),
@@ -69,7 +70,7 @@ PALETTE = {
     "Marking dark": ("#30373C", 0.5, 0.2),
     "Marking light": ("#E2DFD6", 0.44, 0.05),
 }
-EMISSION = {"Hot": 1.0, "Cool": 1.1, "Text": 0.32}
+EMISSION = {"Hot": 1.0, "Cool": 1.1, "Text": 0.32, "Flag": 0.32}
 GLASS_ALPHA = 0.15
 # Lettering is a single sheet of faces, so it's drawn from both sides.
 DOUBLE_SIDED = {"Text", "Marking dark", "Marking light"}
@@ -117,6 +118,8 @@ def material(name):
 # Exterior: the hull and everything on it. Glass: the cab's panes. Interior:
 # the crew module's rooms, drawn for the local crew and through the windows.
 PARTS = ("Exterior", "Glass", "Interior", "Numeral01", "Numeral02")
+# Each seat's laid-out harness is one mesh, which the client hides while someone sits there in their own.
+HARNESSES = {"Pilot": "Harness · Pilot", "Cutter": "Harness · Cutter"}
 # Meshes the client addresses one by one, never joined.
 SEPARATE = ("Screens", "Controls")
 _part = None
@@ -358,6 +361,47 @@ FONTS = {"plain": "/System/Library/Fonts/Supplemental/DIN Alternate Bold.ttf",
 _caps = {}
 
 
+def _coarser(points, slack):
+    """The outline `points` without the ones that lie within `slack` of the line past them (Douglas-Peucker)."""
+    if len(points) < 3:
+        return points
+    a, b = points[0], points[-1]
+    along = b - a
+    off = [(q - a - along * ((q - a).dot(along) / max(along.length_squared, 1e-18))).length for q in points[1:-1]]
+    far = max(range(len(off)), key=off.__getitem__)
+    if off[far] <= slack:
+        return [a, b]
+    return _coarser(points[: far + 2], slack)[:-1] + _coarser(points[far + 1 :], slack)
+
+
+def _plain_outline(ob, slack):
+    """Refills a line of text from its outline with fewer points, none of them `slack` metres out of place."""
+    mesh = bpy.data.meshes.new_from_object(ob)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-7)
+    onward = {e.link_loops[0].vert: e.link_loops[0].link_loop_next.vert for e in bm.edges if len(e.link_loops) == 1}
+    data = bpy.data.curves.new(ob.name, "CURVE")
+    data.dimensions, data.fill_mode = "2D", "BOTH"
+    while onward:
+        start = max(onward, key=lambda v: (v.co.x, v.co.y))  # an extreme point, so it's a true corner of its letter
+        loop, v = [], start
+        while v in onward:
+            loop.append(v.co.copy())
+            v = onward.pop(v)
+        far = max(range(len(loop)), key=lambda i: (loop[i] - loop[0]).length)
+        loop = _coarser(loop[: far + 1], slack)[:-1] + _coarser(loop[far:] + loop[:1], slack)[:-1]
+        if len(loop) > 2:
+            spline = data.splines.new("POLY")
+            spline.points.add(len(loop) - 1)
+            for point, co in zip(spline.points, loop):
+                point.co = (co.x, co.y, 0, 1)
+            spline.use_cyclic_u = True
+    bm.free()
+    bpy.data.meshes.remove(mesh)
+    return data
+
+
 def lettering(name, body, at, turn, cap, mat="Text", align="CENTER", font="narrow"):
     """One line of text with capitals `cap` metres tall, its capitals' middle at `at`."""
     def curve(text, size):
@@ -373,7 +417,11 @@ def lettering(name, body, at, turn, cap, mat="Text", align="CENTER", font="narro
         _caps[font] = max(v.co.y for v in mesh.vertices)
         bpy.data.objects.remove(probe)
         bpy.data.meshes.remove(mesh)
-    data = curve(body, cap / _caps[font])
+    # A 25th of a capital's height is under a pixel wherever the cab's lettering is read from.
+    whole = bpy.data.objects.new(name, curve(body, cap / _caps[font]))
+    data, text = _plain_outline(whole, cap / 25), whole.data
+    bpy.data.objects.remove(whole)
+    bpy.data.curves.remove(text)
     data.materials.append(material(mat))
     ob = bpy.data.objects.new(name, data)
     _link(ob)
@@ -967,21 +1015,25 @@ def cab_cables():
     """Cable runs that tie the bands to the roof, the corner posts and the sills."""
     for i in (-1, 1):
         # From the upper band's ends up over the crown and aft along the roof.
-        for k, r in ((0.0, 0.010), (0.026, 0.008), (0.048, 0.008)):
-            u = i * (1.350 + k)
+        for k, r in ((0.0, 0.010), (0.024, 0.008), (0.044, 0.008)):
+            u = i * (1.322 + k)
             tube("Roof cable", [cab(u, 1.345, 2.105), cab(u, 1.27, 2.17), cab(u, 1.20, cab_roof(1.20) - r - 0.004),
-                                cab(u, -0.70, cab_roof(-0.70) - r - 0.004)], r, "Gasket", bend=0.05)
+                                cab(u, -0.72, cab_roof(-0.72) - r - 0.004)], r, "Gasket", bend=0.05)
+        # The runs end in a junction box on the ceiling, which takes them behind the liner.
+        face = Face(cab(i * 1.344, -0.745, cab_roof(-0.745)), (0, -0.3475, -0.9377), (0, 0.9377, -0.3475))
+        face.box("Roof junction box", 0, 0, 0.118, 0.090, 0.036, "Hull graphite", z=-0.004, bevel=0.005)
+        face.box("Roof junction box lid", 0, 0, 0.096, 0.068, 0.004, "Slate", z=0.032, bevel=0.0015)
+        face.screws(*((x * 0.038, y * 0.024) for x in (-1, 1) for y in (-1, 1)), mat="Hull graphite", z=0.036)
         for d in (1.05, 0.45, -0.15):
-            face = Face(cab(i * 1.376, d, cab_roof(d)), (0, -0.3475, -0.9377), (0, 0.9377, -0.3475))
+            face = Face(cab(i * 1.346, d, cab_roof(d)), (0, -0.3475, -0.9377), (0, 0.9377, -0.3475))
             face.box("Roof cable clip", 0, 0, 0.100, 0.022, 0.026, "Slate", bevel=0.004)
         # Along the kick panel, under the ledge.
-        for k in range(3):
-            tube("Footwell cable", [cab(i * 1.62, 1.475 + 0.022 * k, 0.345 - 0.034 * k), cab(i * 0.06, 1.475 + 0.022 * k, 0.345 - 0.034 * k)],
-                 0.009, "Gasket")
         for u in (0.12, 0.62, 1.12, 1.58):
             box("Footwell cable clip", (0.026, 0.030, 0.110), cab(i * u, 1.494, 0.312), "Slate",
                 rot=(-0.57, 0, 0), bevel=0)
-        box("Footwell light", (1.10, 0.022, 0.010), cab(i * 0.90, 1.385, 0.3765), "Hot", rot=(-0.12, 0, 0), bevel=0)
+        box("Footwell light", (1.10, 0.022, 0.010), cab(i * 0.90, 1.385, 0.3795), "Hot", rot=(-0.12, 0, 0), bevel=0)
+    for k in range(3):
+        tube("Footwell cable", [cab(u, 1.475 + 0.0255 * k, 0.345 - 0.034 * k) for u in (-1.70, 1.70)], 0.009, "Gasket")
 
 
 def sill(side):
@@ -1012,7 +1064,11 @@ def repair_panels(seat):
     for name, d in zip(PANELS[seat], (-0.12, 0.20, 0.52)):
         face = Face(cab(s0 + out * PANEL_OUT, d, PANEL_HIGH), normal, up).moved(z=0.004)
         face.box(name + " panel", 0, 0, 0.306, 0.274, 0.010, "Backing", z=-0.010, bevel=0.003)
-        face.screws(*((i * 0.144, j * 0.128) for i in (-1, 1) for j in (-1, 1)))
+        face.screws((-0.144, 0.128), (0.144, 0.128))
+        if name in ("Jets", "Optics"):  # the display's bezel leaves only a strip down each side
+            face.screws((-0.1486, -0.095), (0.1486, -0.095), r=0.0032)
+        else:
+            face.screws((-0.144, -0.128), (0.144, -0.128))
         title = f"BUS {'A' if seat == 'Pilot' else 'B'}" if name == "Bus" else name.upper()
         face.text(title, -0.130, 0.1215, 0.016, align="LEFT")
         {"Bus": bus_panel, "Pressure": pressure_panel, "Coolant": coolant_panel}.get(name, picture_panel)(face, seat, name)
@@ -1027,21 +1083,29 @@ def picture_panel(face, seat, name):
 
 
 def bus_panel(face, seat, name):
-    """Five breakers. A closed breaker's lever points up and hides its yellow OFF flag; a tripped one's points down over ON."""
+    """Five breakers. A closed breaker's lever points up and lies over its yellow OFF flag; a tripped one's points down over ON.
+
+    The flag is at the bottom of a sloping trough that the closed lever lies in, so no viewpoint sees round the lever.
+    """
     display(face, seat, name, 0, 0.049, 0.276, 0.106)
     bus = "A" if seat == "Pilot" else "B"
     row, pitch = -0.063, 0.0552
     for i in range(5):
         x = (i - 2) * pitch
         face.box("Breaker slot", x, row, 0.034, 0.072, 0.0015, "Gasket", bevel=0)
-        face.box("Breaker off flag", x, row + 0.0185, 0.016, 0.019, 0.001, "Safety yellow", z=0.0015, bevel=0)
-        face.text("OFF", x, row + 0.0185, 0.0085, "Marking dark", z=0.0025)
         face.text("ON", x, row - 0.0205, 0.011, z=0.0015)
         hinge = face.moved(x, row, 0.0078)
         # The lever leans 30° off the plate, so its travel is what's left of a half turn.
         along, thick = hinge.y * cos(BREAKER_LEAN) + hinge.n * sin(BREAKER_LEAN), hinge.n * cos(BREAKER_LEAN) - hinge.y * sin(BREAKER_LEAN)
+        ramp = Face(hinge.o + along * 0.0185 - thick * 0.0076, thick, along)
+        solid("Breaker ramp", [ramp.at(j * 0.0130, k, 0) for j in (-1, 1) for k in (-0.0125, 0.0165)]
+              + [face.at(x + j * 0.0130, row + y, 0.0008) for j in (-1, 1) for y in (0.0085, 0.0350)], "Gasket", 0)
+        for j in (-1, 1):
+            ramp.box("Breaker ramp cheek", j * 0.0131, 0.0020, 0.0012, 0.0290, 0.0074, "Gasket", z=-0.001, bevel=0)
+        ramp.box("Breaker off flag", 0, -0.0010, 0.0132, 0.0160, 0.0005, "Flag", bevel=0)
+        ramp.text("OFF", 0, -0.0010, 0.0080, "Marking dark", z=0.0002)
         lever = loft("Breaker lever", [(hinge.o + along * k, hinge.x * a, thick * b) for k, a, b in (
-            (0.000, 0.0100, 0.0045), (0.012, 0.0108, 0.0048), (0.027, 0.0120, 0.0058), (0.035, 0.0116, 0.0052), (0.037, 0.0085, 0.0030))],
+            (0.000, 0.0106, 0.0045), (0.012, 0.0112, 0.0048), (0.027, 0.0119, 0.0058), (0.035, 0.0116, 0.0052), (0.037, 0.0085, 0.0030))],
             "Text", seg=8, power=4)  # luminous: which way it points must read in the dark
         control(lever, "Bus", f"Breaker {bus}{i + 1}", hinge.o, "toggle", face.x, pi - 2 * BREAKER_LEAN)
         face.text(f"{i + 1} {CIRCUITS[i]}", x, -0.1145, 0.0105)
@@ -1050,7 +1114,8 @@ def bus_panel(face, seat, name):
 
 
 def pressure_panel(face, seat, name):
-    """Three quarter-turn valves on their pipes: a handle in line with its pipe is open."""
+    """Three quarter-turn valves on their pipes. A handle in line with its pipe is open, and lies over
+    two yellow flags; a shut valve's lies across the pipe and uncovers them."""
     display(face, seat, name, 0, 0.049, 0.276, 0.106)
     row, pitch = -0.066, 0.092
     for i in range(3):
@@ -1060,20 +1125,23 @@ def pressure_panel(face, seat, name):
         seat_ = face.moved(x, row, 0.0145)
         handle = loft("Valve handle", [(seat_.at(0, y, 0.0075), seat_.x * a, seat_.n * b) for y, a, b in (
             (-0.036, 0.0040, 0.0035), (-0.034, 0.0070, 0.0060), (-0.012, 0.0070, 0.0065), (0.0, 0.0120, 0.0070), (0.012, 0.0070, 0.0065),
-            (0.034, 0.0070, 0.0060), (0.036, 0.0040, 0.0035))], "Livery", seg=8, power=3)
+            (0.034, 0.0070, 0.0060), (0.036, 0.0040, 0.0035))], "Livery", seg=8, power=5)
         control(handle, "Pressure", f"Valve {i + 1}", seat_.o, "turn", face.n, radians(90))
-        for dx, dy, w, h in ((0, 0.0415, 0.004, 0.006), (0, -0.0415, 0.004, 0.006), (0.0405, 0, 0.005, 0.003)):
+        for y in (-0.0270, 0.0270):
+            face.box("Valve flag mount", x, row + y, 0.0110, 0.0110, 0.0066, "Hull graphite", z=0.0078, bevel=0)
+            face.box("Valve flag", x, row + y, 0.0084, 0.0095, 0.0006, "Flag", z=0.0144, bevel=0)
+        for dx, dy, w, h in ((0, 0.0415, 0.004, 0.006), (0, -0.0415, 0.004, 0.006), (0.0455, 0, 0.004, 0.003)):
             lift = 0.0112 if dx == 0 else 0  # on the pipe, or on the plate beside it
             face.box("Valve position tick", x + dx, row + dy, w, h, 0.0012, "Text", z=lift, bevel=0)
         face.text(str(i + 1), x - 0.030, row + 0.026, 0.017)
-        face.text("SHUT", x + 0.030, row + 0.0150, 0.0085)
+        face.text("SHUT", x + 0.0425, row + 0.0175, 0.0085)
     face.text("IN LINE: OPEN", 0.128, 0.1215, 0.0105, align="RIGHT")
 
 
 def coolant_panel(face, seat, name):
     """Two pumps in the loop's pipe: a grip in line with the pipe is running."""
     display(face, seat, name, 0, 0.049, 0.276, 0.106)
-    row = -0.064
+    row = -0.066
     rod("Coolant pipe", face.at(-0.134, row, 0.006), face.at(0.134, row, 0.006), 0.009, "Slate", verts=8)
     for x in (-0.132, 0.0, 0.132):
         face.box("Coolant pipe clamp", x, row, 0.010, 0.030, 0.017, "Hull graphite", bevel=0)
@@ -1087,9 +1155,10 @@ def coolant_panel(face, seat, name):
         control(cap, "Coolant", f"Pump {i + 1}", hub.o, "turn", face.n, radians(90), trim=grip)
         for dx, dy, w, h in ((0.0375, 0, 0.007, 0.004), (-0.0375, 0, 0.007, 0.004), (0, 0.0375, 0.003, 0.007), (0, -0.0375, 0.003, 0.007)):
             face.box("Pump position tick", x + dx, row + dy, w, h, 0.0012, "Text", z=0.0158, bevel=0)
-        face.text("RUN", x + 0.0510, row + 0.0270, 0.0085)
-        face.text("STOP", x + 0.0265, row + 0.0475, 0.0085, align="LEFT")
-        face.text(f"PUMP {i + 1}", x, -0.1205, 0.0125)
+        # Each word is at the end of its own tick: RUN over the pipe, STOP above the housing.
+        face.text("RUN", x + 0.0512, row + 0.0185, 0.0080)
+        face.text("STOP", x, row + 0.0500, 0.0070)
+        face.text(f"PUMP {i + 1}", x, -0.1213, 0.0110)
     face.text("IN LINE: RUNNING", 0.128, 0.1215, 0.0105, align="RIGHT")
 
 
@@ -1097,16 +1166,26 @@ def cushion(name, u, d, w, size, mat="Slate", bevel=0.016, rot=None):
     return soften(box(name, size, cab(u, d, w), mat, rot=rot, bevel=bevel), 2)
 
 
-def webbing(name, points, normal, width=0.044, mat="Cream"):
-    """A strap lying along `points`, its flat side towards `normal`."""
-    normal = Vector(normal).normalized()
-    rings = []
+def webbing(name, points, normals, width=0.044, mat="Cream"):
+    """A strap lying along `points`. `normals` is the way its outer side faces: one for all of it, or one a point."""
     points = [Vector(p) for p in points]
-    for i, p in enumerate(points):
+    if not hasattr(normals[0], "__len__"):
+        normals = [normals] * len(points)
+    rings = []
+    for i, (p, normal) in enumerate(zip(points, normals, strict=True)):
         along = (points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]).normalized()
-        across = along.cross(normal).normalized()
+        across = along.cross(Vector(normal)).normalized()
         rings.append((p, across * width / 2, across.cross(along) * 0.0015))
     return loft(name, rings, mat, seg=4, power=1e6)
+
+
+# A shoulder strap's way out of its slot in the seat back's top and over the front edge, as (d, w),
+# with the side of it that faces out. assets/crew/build.py starts a seated crew member's straps the same way.
+STRAP_OUT = 0.100  # from the seat's line: outboard of the headrest's posts
+STRAP_RISE = (((-0.309, 1.1985), (0, -1, 0.3)), ((-0.303, 1.2060), (0, -0.4, 1)), ((-0.285, 1.2060), (0, 0.4, 1)), ((-0.250, 1.1770), (0, 0.7, 0.7)))
+# A lap belt's way up from its anchor and over the side bolster, as (u, d, w) to starboard.
+BELT_RISE = (((0.2680, -0.190, 0.3300), (1, 0, 0)), ((0.2665, -0.190, 0.4050), (1, 0, 0.1)), ((0.2590, -0.190, 0.4270), (0.7, 0, 0.7)),
+             ((0.2430, -0.190, 0.4315), (0.1, 0, 1)), ((0.2060, -0.188, 0.4310), (-0.1, 0, 1)))
 
 
 def crew_seat(seat):
@@ -1143,17 +1222,12 @@ def crew_seat(seat):
     for u in (-1, 1):
         cushion("Head rest wing", s + u * 0.140, -0.238, 1.305, (0.030, 0.090, 0.150), bevel=0.012)
 
-    # The harness, laid ready: shoulder straps down the back, lap belts across the cushion, the buckle in the middle.
-    front = -0.2215
     for i in (-1, 1):
-        webbing("Shoulder strap", [at(i * 0.085, -0.330, 1.199), at(i * 0.085, -0.268, 1.199), at(i * 0.083, front, 1.130),
-                                   at(i * 0.060, front, 0.700), at(i * 0.034, front, 0.500)], (0, 1, 0.4))
-        box("Shoulder strap slider", (0.060, 0.010, 0.036), at(i * 0.071, front + 0.005, 0.900), "Hull graphite", bevel=0.002)
-        webbing("Lap belt", [at(i * 0.264, -0.190, 0.330), at(i * 0.262, -0.170, 0.420), at(i * 0.200, -0.120, 0.4305),
-                             at(i * 0.035, -0.050, 0.4205)], (0, 0, 1))
-        box("Lap belt anchor", (0.014, 0.060, 0.050), at(i * 0.268, -0.195, 0.318), "Titanium", bevel=0)
-    webbing("Crotch strap", [at(0, 0.120, 0.4185), at(0, -0.020, 0.4185)], (0, 0, 1))
-    lathe("Harness buckle", [(0, 0), (0.034, 0), (0.034, 0.012), (0.024, 0.020), (0, 0.020)], at(0, -0.045, 0.4195), (0, 0, 1), "Livery", seg=12)
+        box("Strap slot", (0.058, 0.020, 0.010), at(i * STRAP_OUT, -0.309, 1.197), "Hull graphite", bevel=0.002)
+        box("Lap belt anchor", (0.014, 0.060, 0.050), at(i * 0.268, -0.190, 0.318), "Titanium", bevel=0)
+    box("Strap slot", (0.056, 0.016, 0.006), at(0, 0.122, 0.4155), "Hull graphite", bevel=0.002)
+    with part(HARNESSES[seat]):
+        harness(at)
 
     for i in (-1, 1):
         armrest(seat, i)
@@ -1161,12 +1235,29 @@ def crew_seat(seat):
         footrest(s + u)
 
 
+def harness(at):
+    """The empty seat's harness, laid ready: shoulder straps down the back, lap belts over the cushion, the buckle in the middle."""
+    front = -0.2215
+    for i in (-1, 1):
+        rise = [(at(i * STRAP_OUT, *p), n) for p, n in STRAP_RISE]
+        down = [(at(i * u, front, w), (0, 1, 0)) for u, w in ((0.100, 1.128), (0.062, 0.700), (0.037, 0.500))]
+        webbing("Shoulder strap", *zip(*rise, *down))
+        box("Shoulder strap slider", (0.060, 0.010, 0.030), at(i * 0.0805, front + 0.004, 0.905), "Livery", bevel=0.002)
+        over = [(at(i * u, d, w), (i * n[0], *n[1:])) for (u, d, w), n in BELT_RISE]
+        across = [(at(i * u, d, w), (0, 0, 1)) for u, d, w in ((0.180, -0.172, 0.4190), (0.030, -0.054, 0.4185))]
+        webbing("Lap belt", *zip(*over, *across))
+    webbing("Crotch strap", [at(0, 0.122, 0.4200), at(0, 0.108, 0.4205), at(0, 0.090, 0.4185), at(0, -0.020, 0.4185)], (0, 0, 1))
+    lathe("Harness buckle", [(0, 0), (0.034, 0), (0.034, 0.012), (0.024, 0.020), (0, 0.020)], at(0, -0.045, 0.4195), (0, 0, 1), "Livery", seg=12)
+
+
 def armrest(seat, side):
     """An armrest that hinges up out of the way, with a hand controller where the hand falls."""
     s, u = SEATS[seat], SEATS[seat] + side * 0.365
     cyl("Armrest hinge", 0.034, 0.056, cab(u - side * 0.006, -0.225, 0.545), (1, 0, 0), "Hull graphite", verts=12, bevel=0.004)
-    box("Armrest hinge bracket", (0.080, 0.050, 0.060), cab(s + side * 0.290, -0.290, 0.545), "Backing", bevel=0.006)
-    profile("Armrest beam", [(-0.215, 0.520), (0.140, 0.532), (0.140, 0.566), (-0.215, 0.572)], 0.026, "Hull graphite", 0.005, u)
+    # The bracket runs from the seat's shell to the hinge and wraps round its pin.
+    nose = [(-0.225 + 0.029 * cos(a), 0.545 + 0.029 * sin(a)) for a in (radians(k) for k in range(-90, 91, 30))]
+    profile("Armrest hinge bracket", [(-0.335, 0.516), *nose, (-0.335, 0.574)], 0.0425, "Backing", 0.004, s + side * 0.2895)
+    profile("Armrest beam", [(-0.215, 0.520), (0.170, 0.533), (0.170, 0.566), (-0.215, 0.572)], 0.026, "Hull graphite", 0.005, u)
     cushion("Armrest pad", u, -0.035, 0.5785, (0.082, 0.320, 0.026), bevel=0.010)
     # The controller's housing: its gimbal, a rubber boot and the grip.
     box("Controller housing", (0.082, 0.150, 0.052), cab(u, 0.225, 0.545), "Backing", bevel=0.008)
@@ -1211,7 +1302,7 @@ def translation_grip(u):
 def footrest(u):
     """A low tread for one boot: 5 cm at its highest, so it's stepped over without a thought."""
     x = CABIN[0] + u
-    soften(prism("Foot tread", [tuple(cab(0, d, w)[1:]) for d, w in ((0.630, 0.002), (0.895, 0.002), (0.895, 0.048), (0.640, 0.012))],
+    soften(prism("Foot tread", [tuple(cab(0, d, w)[1:]) for d, w in ((0.630, -0.002), (0.895, -0.002), (0.895, 0.048), (0.640, 0.012))],
                  "x", x - 0.056, x + 0.056, "Hull graphite", 0.004))
     slope = atan((0.048 - 0.012) / 0.255)
     for k in range(4):
@@ -1231,7 +1322,7 @@ def stowage():
         sill(i)
     top = lambda i, d: Face(cab(i * (side_glass(d) - 0.035), d, 0.40 - 0.0273 * (d + 0.98)), (0, 0.0273, 1), (0, 1, -0.0273))
     # Pilot: a tablet in its sleeve and a torch. Cutter: a lens case and a driver.
-    sleeve = top(-1, 1.00)
+    sleeve = top(-1, 0.88)
     sleeve.box("Tablet sleeve", -0.004, 0, 0.040, 0.260, 0.105, "Hull graphite", bevel=0.006)
     sleeve.box("Tablet", -0.004, 0, 0.012, 0.232, 0.158, "Gasket", z=0.004, bevel=0.004)
     sleeve.box("Tablet pull tab", -0.004, 0.06, 0.004, 0.036, 0.022, "Livery", z=0.160, bevel=0)
@@ -1240,8 +1331,8 @@ def stowage():
     lathe("Torch head", [(0, 0), (0.013, 0), (0.020, 0.020), (0.020, 0.042), (0.016, 0.042), (0.015, 0.038), (0, 0.038)],
           torch.at(0, 0.050, 0.024), torch.y, "Gasket", seg=10)
     for y in (-0.060, 0.030):
-        clip(torch, 0, y, 0.034)
-    case = top(1, 1.00)
+        clip(torch, 0, y, 0.031)
+    case = top(1, 0.88)
     case.box("Lens case", 0, 0, 0.062, 0.230, 0.070, "Plinth enamel", bevel=0.007)
     case.box("Lens case seam", 0, 0, 0.0635, 0.2315, 0.004, "Gasket", z=0.046, bevel=0)
     case.moved(z=0.070).grab("Lens case handle", (0, -0.045), (0, 0.045), off=0.022, r=0.005)
@@ -1513,7 +1604,10 @@ def cameras():
         x, y, z = CAMERAS[1][1]
         box("CamHead foot", (0.09, 0.14, 0.09), (x, y - 0.14, z - 0.075), "Hull graphite", bevel=0.012)
         x, y, z = CAMERAS[2][1]
-        box("CamDeck foot", (0.32, 0.12, 0.09), (x - 0.22, y, z + 0.06), "Hull graphite", bevel=0.012)
+        # An arm from the roof, out past its edge.
+        solid("CamDeck foot", [(x + dx, y + dy, z + dz) for dy in (-0.06, 0.06) for dx, dz in ((-0.06, 0.015), (-0.06, 0.105), (-0.42, 0.105), (-0.74, 0.060), (-0.74, 0.005))],
+              "Hull graphite", 0.012)
+        box("CamDeck foot plate", (0.20, 0.22, 0.024), (x - 0.72, y, z + 0.027), "Hull graphite", bevel=0.006)
 
 
 def anchors():
@@ -1574,7 +1668,7 @@ def build():
     scene.unit_settings.system = "METRIC"
     _controls.clear()
     _cab.clear()
-    for name in (*PARTS, *SEPARATE, "Anchors", "Cutters"):
+    for name in (*PARTS, *HARNESSES.values(), *SEPARATE, "Anchors", "Cutters"):
         scene.collection.children.link(bpy.data.collections.new(name))
     hull()
     cameras()
@@ -1629,7 +1723,7 @@ def bake():
             separate(f"Trim · {name}", applied(bpy.data.objects[trim]), "Controls", pivot, parent=ob)
         for source in filter(None, (key, trim)):
             bpy.data.objects.remove(bpy.data.objects[source], do_unlink=True)
-    for name in PARTS:
+    for name in (*PARTS, *HARNESSES.values()):
         group = bpy.data.collections[name]
         for ob in list(group.objects):
             mesh = applied(ob)
@@ -1640,19 +1734,19 @@ def bake():
     for ob in list(cutters.objects):
         bpy.data.objects.remove(ob, do_unlink=True)
     bpy.data.collections.remove(cutters)
-    for name in PARTS:
+    for name in (*PARTS, *HARNESSES.values()):
         group = bpy.data.collections[name]
         by_material = {}
         for ob in group.objects:
-            by_material.setdefault(ob.data.materials[0].name, []).append(ob)
+            by_material.setdefault("all" if name in HARNESSES.values() else ob.data.materials[0].name, []).append(ob)
         for mat, objects in sorted(by_material.items()):
             target = objects[0]
             if len(objects) > 1:
                 with bpy.context.temp_override(active_object=target, selected_editable_objects=objects,
                                                selected_objects=objects, scene=scene):
                     bpy.ops.object.join()
-            # Numerals are one mesh each, named for the client; the rest by part and material.
-            target.name = name if name.startswith("Numeral") else f"{name} · {mat}"
+            # Numerals and harnesses are one mesh each, named for the client; the rest by part and material.
+            target.name = name if name.startswith(("Numeral", "Harness")) else f"{name} · {mat}"
             target.data.name = target.name
     for block in list(bpy.data.meshes) + list(bpy.data.curves):
         if block.users == 0:
@@ -1661,7 +1755,7 @@ def bake():
 
 def stats():
     tris = {}
-    for name in (*PARTS, *SEPARATE):
+    for name in (*PARTS, *HARNESSES.values(), *SEPARATE):
         tris[name] = sum(sum(len(p.vertices) - 2 for p in ob.data.polygons)
                          for ob in bpy.data.collections[name].objects)
     return tris
@@ -1669,7 +1763,7 @@ def stats():
 
 def export():
     GLB.parent.mkdir(parents=True, exist_ok=True)
-    keep = [ob for name in (*PARTS, *SEPARATE, "Anchors") for ob in bpy.data.collections[name].objects]
+    keep = [ob for name in (*PARTS, *HARNESSES.values(), *SEPARATE, "Anchors") for ob in bpy.data.collections[name].objects]
     for ob in bpy.context.scene.objects:
         ob.select_set(ob in keep)
     bpy.ops.export_scene.gltf(
@@ -1688,7 +1782,7 @@ def main(save=True):
         # that was open is left untouched on disk.
         bpy.ops.wm.save_as_mainfile(filepath=str(BLEND))
     build()
-    sizes = cab_checks.check(cab, SEATS, EYE_HEIGHT, _controls, _cab)
+    sizes = cab_checks.check(cab, SEATS, EYE_HEIGHT, _controls, _cab, HARNESSES, DOUBLE_SIDED)
     bake()
     if save:
         bpy.ops.wm.save_as_mainfile(filepath=str(BLEND), compress=True)
