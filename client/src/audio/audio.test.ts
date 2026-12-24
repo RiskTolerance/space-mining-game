@@ -2,7 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { SETTLE_TIME } from "../game/deck";
 import { TugJets } from "../game/jets";
+import type { BoardState } from "../net/protocol/BoardState";
+import type { LeaveReason } from "../net/protocol/LeaveReason";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
+import type { MissionState } from "../net/protocol/MissionState";
 import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { ShipState } from "../net/protocol/ShipState";
@@ -31,13 +34,30 @@ const SHIP = {
   cutting: { firing: false, regime: "off", charge: 0, window: [100, 200], power: 10 },
 } as unknown as ShipState;
 
+const MISSION = {
+  phase: "onStation",
+  board: { wait: null, waitVotes: [], leaveVotes: [] },
+  lastWait: null,
+  departure: null,
+} as unknown as MissionState;
+
+/** A docked tug at a stop where `change` holds, with `votes` on the board. */
+function docked(change: Partial<MissionState> = {}, votes: Partial<BoardState> = {}): Heard {
+  const board = { ...MISSION.board, ...votes };
+  return tug({ ship: { dock: "docked" }, mission: { ...MISSION, board, ...change } });
+}
+const WAITED = { lastWait: { tick: 900, days: 9 } } as unknown as Partial<MissionState>;
+const LEAVING = (reason: LeaveReason) =>
+  ({ phase: "departing", departure: { reason } }) as unknown as Partial<MissionState>;
+
 /** A tug coasting in the belt, but for `change`. */
 function tug({ ship, ...rest }: Change = {}): Heard {
   return {
     ship: { ...SHIP, ...ship },
     seat: "pilot",
     rules: RULES,
-    phase: "onStation",
+    mission: MISSION,
+    meridianDrive: 0,
     throttle: 0,
     jets: undefined,
     yaw: 0,
@@ -170,8 +190,8 @@ describe("Ears", () => {
     expect(ears.listen(tug(), [], 0.1).map((c) => c.shot)).toEqual(["blockOff"]);
     // The burn empties the deck at a stroke; nobody lifts anything.
     ears.listen(aboard, [], 0.1);
-    const left = ears.listen(tug({ phase: "departing" }), [], 0.1);
-    expect(left.map((c) => c.shot)).toEqual(["toneRecall"]);
+    const burning = tug({ mission: { ...MISSION, ...LEAVING("windowClosed") } });
+    expect(ears.listen(burning, [], 0.1).map((c) => c.shot)).toEqual(["toneRecall"]);
   });
 
   it("knocks, hits or crashes by how hard the blow is, from where the hull was struck", () => {
@@ -220,6 +240,70 @@ describe("Ears", () => {
     // A push to port comes out of the starboard banks, on the pilot's right.
     expect(ears.drives.jets.level).toBeGreaterThan(0.2);
     expect(ears.drives.jets.pan!).toBeGreaterThan(0.2);
+  });
+
+  it("sounds each vote as it's cast, and not one that's taken back", () => {
+    const frames = [
+      docked(),
+      docked({}, { wait: 9, waitVotes: [1] }),
+      docked({}, { wait: 9, waitVotes: [1] }),
+      docked({}, { wait: 9, waitVotes: [1, 2] }),
+      docked({}, { wait: 9, waitVotes: [2] }),
+      docked({}, { leaveVotes: [2] }),
+    ];
+    expect(heardIn(still(), frames).map((cues) => cues.join())).toEqual([
+      "",
+      "toneVote",
+      "",
+      "toneVote",
+      "",
+      "toneVote",
+    ]);
+  });
+
+  it("shuts the tug down for an agreed wait and wakes it after, pumping nothing", () => {
+    const ears = still();
+    ears.listen({ ...docked(), ship: { ...SHIP, dock: "docked", propellant: 4 } }, [], 0.1);
+    expect(ears.drives.lifeSupport.level).toBe(1);
+    const cues = [];
+    for (let t = 0; t < 5; t += 0.1) {
+      for (const { shot } of ears.listen(docked(WAITED), [], 0.1)) cues.push([shot, +t.toFixed(1)]);
+      expect(ears.drives.refuel.level).toBe(0);
+      expect(ears.drives.lifeSupport.level).toBe(t < 2.75 ? 0.3 : 1);
+    }
+    expect(cues).toEqual([
+      ["toneCarried", 0],
+      ["powerDown", 0.5],
+      ["powerUp", 2.8],
+    ]);
+  });
+
+  it("calls all hands when the Meridian leaves: after a vote's tone, and only once the crew is awake", () => {
+    const after = (frames: Heard[]) => {
+      const ears = still();
+      const cues = frames.slice(0, -1).flatMap((f) => ears.listen(f, [], 0.1));
+      for (let t = 0; t < 5; t += 0.1) cues.push(...ears.listen(frames.at(-1)!, [], 0.1));
+      return cues.map((c) => c.shot).join(" ");
+    };
+    const [voted, closed] = [docked(LEAVING("voted")), docked(LEAVING("windowClosed"))];
+    expect(after([docked(), voted])).toBe("toneCarried toneRecall");
+    expect(after([docked(), closed])).toBe("toneRecall");
+    const waitedOut = docked({ ...WAITED, ...LEAVING("windowClosed") });
+    expect(after([docked(), docked(WAITED), waitedOut])).toBe(
+      "toneCarried powerDown powerUp toneRecall",
+    );
+  });
+
+  it("feels the Meridian's burn through her clamps, and not from outside", () => {
+    const ears = still();
+    const level = (heard: Heard, meridianDrive: number) => {
+      ears.listen({ ...heard, meridianDrive }, [], 0.1);
+      return ears.drives.meridianBurn.level;
+    };
+    expect(level(docked(), 0)).toBe(0);
+    expect(level(docked(), 1)).toBeCloseTo(0.3);
+    expect(level(docked(), 2)).toBeCloseTo(1);
+    expect(level(tug(), 2)).toBe(0);
   });
 
   it("creaks now and then in a still tug, more when the load comes on and off", () => {

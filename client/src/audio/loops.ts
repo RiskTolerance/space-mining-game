@@ -38,6 +38,8 @@ export interface LoopInput extends Heard {
   unloading: boolean;
   /** Propellant is entering the tanks. */
   refuelling: boolean;
+  /** The days of an agreed wait are going by, with the tug shut down. */
+  waiting: boolean;
 }
 
 /**
@@ -67,7 +69,7 @@ export const LOOPS = {
   /** Fans, pumps and air behind everything: the cab is alive. */
   lifeSupport: {
     gain: -30,
-    drive: () => ({ level: 1 }),
+    drive: ({ waiting }) => ({ level: waiting ? 0.3 : 1 }),
     build: (kit) => {
       const out = kit.ctx.createGain();
       const air = noise(kit, "white");
@@ -294,6 +296,44 @@ export const LOOPS = {
         .connect(gain(kit, 0.7))
         .connect(out);
       return { out, sources: [winch, second, track] };
+    },
+  },
+
+  /** The Meridian's own drive, felt by a docked tug through her clamps. */
+  meridianBurn: {
+    gain: -14,
+    drive: ({ ship, meridianDrive }) => ({
+      level:
+        ship.dock === "docked"
+          ? 0.3 * Math.min(meridianDrive, 1) + 0.7 * Math.min(Math.max(meridianDrive - 1, 0), 1)
+          : 0,
+      tone: Math.min(meridianDrive / 2, 1),
+    }),
+    build: (kit) => {
+      const out = kit.ctx.createGain();
+      const rumble = noise(kit, "brown");
+      const deep = filter(kit, "lowpass", 60, 0.7);
+      rumble.connect(deep).connect(gain(kit, 1)).connect(out);
+      // A ship that size flexes: the rumble comes and goes over seconds.
+      const flex = tone(kit, "sine", 0.31);
+      const sway = gain(kit, 0.85);
+      flex.connect(gain(kit, 0.15)).connect(sway.gain);
+      const frame = noise(kit, "brown", 0.71);
+      frame
+        .connect(filter(kit, "bandpass", 165, 0.9))
+        .connect(gain(kit, 0.7))
+        .connect(sway);
+      sway.connect(out);
+      const pumps = tone(kit, "triangle", 58);
+      pumps.connect(gain(kit, 0.05)).connect(out);
+      return {
+        out,
+        sources: [rumble, flex, frame, pumps],
+        follow: ({ tone: effort }, glide) => {
+          glide(deep.frequency, 45 + 50 * effort);
+          glide(pumps.frequency, 44 + 18 * effort);
+        },
+      };
     },
   },
 } satisfies Record<string, Loop>;

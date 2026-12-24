@@ -6,6 +6,7 @@ import { bingo } from "../game/propellant";
 import { totalTonnes } from "../game/resources";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
+import type { PlayerId } from "../net/protocol/PlayerId";
 import type { Vec3 } from "../net/protocol/Vec3";
 import type { Heard } from "./heard";
 import { type Drive, LOOP_NAMES, type LoopName, loopOf } from "./loops";
@@ -34,6 +35,12 @@ const WARN_REST = 30;
 /** Creaks a second: in a still tug, and more for each full thrust's change of push in a second. */
 const CREAK_STILL = 1 / 75;
 const CREAK_LOADED = 0.09;
+/** From the tone for an agreed wait to the tug shutting down, s. */
+const SHUT_DOWN = 0.45;
+/** From an agreed wait to the tug waking, s: as the skipped-time screen fades (`--animate-skip`, style.css). */
+const WAKE = 2.8;
+/** From the tone for the vote to leave, or the tug waking, to the call for all hands, s. */
+const ALL_HANDS = 1;
 
 const SILENT = Object.fromEntries(LOOP_NAMES.map((n) => [n, { level: 0 }])) as Drives;
 
@@ -50,8 +57,10 @@ export class Ears {
   private clock = 0;
   /** When each thing last happened, on `clock`. */
   private readonly at = new Map<string, number>();
-  /** When each caught block will be down on the deck, on `clock`. */
-  private landings: number[] = [];
+  /** Sounds still to come, and when, on `clock`. */
+  private coming: { at: number; cue: Cue }[] = [];
+  /** When the last agreed wait has been shown, on `clock`. */
+  private awake = -Infinity;
   /** How hard the frame has lately been pushed about; makes it creak. */
   private strain = 0;
 
@@ -69,20 +78,21 @@ export class Ears {
     if (!last) {
       this.at.clear();
       this.strain = 0;
-      this.landings = [];
+      this.coming = [];
+      this.awake = -Infinity;
     }
     const cues: Cue[] = [];
     if (last) this.changes(last, heard, cues);
     this.jetsAndDrive(last, heard, cues);
     this.creaks(last, heard, dt, cues);
     for (const event of events) this.event(event, heard.ship.id, cues);
-    while (this.landings.length > 0 && this.landings[0]! <= this.clock) {
-      this.landings.shift();
-      cues.push({ shot: "blockDown", from: PLACES.deck });
-    }
+    if (last) this.mission(last, heard, cues);
+    for (const { at, cue } of this.coming) if (at <= this.clock) cues.push(cue);
+    this.coming = this.coming.filter(({ at }) => at > this.clock);
 
-    // A new phase can empty a hold at a stroke: nothing is being unloaded then.
-    if (last && last.phase === heard.phase) {
+    // A new phase or a wait empties holds and fills tanks at a stroke: nothing
+    // is being unloaded or pumped then.
+    if (last && last.mission?.phase === heard.mission?.phase && !waited(last, heard)) {
       const { cargo, propellant } = last.ship;
       if (totalTonnes(heard.ship.cargo) < totalTonnes(cargo) - 1e-6) this.mark("unload");
       if (heard.ship.propellant > propellant + 1e-6) this.mark("refuel");
@@ -94,6 +104,7 @@ export class Ears {
       ...heard,
       unloading: this.since("unload") < STILL_MOVING,
       refuelling: this.since("refuel") < STILL_MOVING,
+      waiting: this.clock < this.awake,
     };
     this.drives = Object.fromEntries(
       LOOP_NAMES.map((name) => [name, loopOf(name).drive(input)]),
@@ -133,7 +144,38 @@ export class Ears {
     if (ship.propellant <= 0 && was.propellant > 0 && this.rested("dry", WARN_REST)) {
       cues.push({ shot: "toneWarning" });
     }
-    if (now.phase === "departing" && last.phase === "onStation") cues.push({ shot: "toneRecall" });
+  }
+
+  /** The departure board, and what the crew settles there. */
+  private mission(last: Heard, now: Heard, cues: Cue[]): void {
+    const [was, is] = [last.mission, now.mission];
+    if (!was || !is) return;
+    if (waited(last, now)) {
+      cues.push({ shot: "toneCarried" });
+      this.awake = this.clock + WAKE;
+      this.later(SHUT_DOWN, { shot: "powerDown" });
+      this.later(WAKE, { shot: "powerUp" });
+    }
+    if (is.phase === "departing" && was.phase === "onStation") {
+      const voted = is.departure?.reason === "voted";
+      if (voted) cues.push({ shot: "toneCarried" });
+      // A wait that ran to the window's close burns at once: the crew wakes to it.
+      const waking = Math.max(this.awake - this.clock, 0);
+      this.later(waking + (voted || waking > 0 ? ALL_HANDS : 0), { shot: "toneRecall" });
+    }
+    // The vote that settles things is never on the board: it's carried at once.
+    const cast = (before: readonly PlayerId[], after: readonly PlayerId[]) =>
+      after.some((id) => !before.includes(id));
+    if (
+      cast(was.board.waitVotes, is.board.waitVotes) ||
+      cast(was.board.leaveVotes, is.board.leaveVotes)
+    ) {
+      cues.push({ shot: "toneVote" });
+    }
+  }
+
+  private later(seconds: number, cue: Cue): void {
+    this.coming.push({ at: this.clock + seconds, cue });
   }
 
   private jetsAndDrive(last: Heard | null, { jets, throttle }: Heard, cues: Cue[]): void {
@@ -156,15 +198,10 @@ export class Ears {
   }
 
   /** The frame creaks now and then, more when its load changes. */
-  private creaks(
-    last: Heard | null,
-    { throttle, ship, rules }: Heard,
-    dt: number,
-    cues: Cue[],
-  ): void {
-    const load = totalTonnes(ship.cargo);
-    const change = Math.abs(throttle - (last?.throttle ?? throttle));
-    this.strain += change * (1 + load / rules.cargoCapacity);
+  private creaks(last: Heard | null, now: Heard, dt: number, cues: Cue[]): void {
+    const load = totalTonnes(now.ship.cargo);
+    const change = last ? Math.abs(push(now) - push(last)) : 0;
+    this.strain += change * (1 + load / now.rules.cargoCapacity);
     const rate = CREAK_STILL + CREAK_LOADED * Math.min(this.strain, 4);
     this.strain *= Math.exp(-dt / 2.5);
     if (this.random() > rate * dt || !this.rested("creak", 3)) return;
@@ -191,7 +228,7 @@ export class Ears {
         break;
       case "caught":
         cues.push({ shot: "toneCatch" });
-        this.landings.push(this.clock + SETTLE_TIME);
+        this.later(SETTLE_TIME, { shot: "blockDown", from: PLACES.deck });
         break;
       case "impact":
         cues.push({ ...blow(impactStrength(event)), from: event.hull });
@@ -214,6 +251,17 @@ export class Ears {
     this.mark(name);
     return rested;
   }
+}
+
+/** Whether an agreed wait went by between two frames. */
+function waited(last: Heard, now: Heard): boolean {
+  const tick = now.mission?.lastWait?.tick;
+  return tick !== undefined && tick !== last.mission?.lastWait?.tick;
+}
+
+/** How hard the tug is being pushed: by its own drives, or by the Meridian's while the tug is docked. */
+function push({ throttle, ship, meridianDrive }: Heard): number {
+  return throttle + (ship.dock === "docked" ? Math.max(meridianDrive - 1, 0) : 0);
 }
 
 /** Which sound a blow makes: a knock, a hit or a crash, each louder as it nears the next. */

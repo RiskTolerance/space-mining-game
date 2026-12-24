@@ -9,15 +9,19 @@ import type { ShipState } from "../net/protocol/ShipState";
 
 /**
  * Everything the sounds are made from: one frame of the player's own tug.
- * Vacuum carries no sound, so nothing about the other tug, the rocks or the
- * Meridian is here unless it touches the hull.
+ * Vacuum carries no sound, so nothing about the other tug or the rocks is here
+ * unless it touches the hull. The Meridian's drive is heard only through her
+ * clamps (`meridianBurn` in loops.ts).
  */
 export interface Heard {
   /** The player's tug. */
   ship: ShipState;
   seat: Seat;
   rules: Rules;
-  phase: MissionState["phase"] | null;
+  /** The stop and its departure board. */
+  mission: MissionState | null;
+  /** The Meridian's drive: 0 is off, 1 lit, 2 full thrust. */
+  meridianDrive: number;
   /** Main drive output: 1 is full thrust, more while boosting. */
   throttle: number;
   /** The tug's manoeuvring jets as they fire. */
@@ -42,7 +46,8 @@ export function hear(
     ship: myShip,
     seat: me.seat,
     rules,
-    phase: s.mission?.phase ?? null,
+    mission: s.mission,
+    meridianDrive: s.mothership?.throttle ?? 0,
     throttle: ownShip.throttle,
     jets,
     yaw,

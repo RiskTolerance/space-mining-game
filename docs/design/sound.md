@@ -22,12 +22,15 @@ Every sound is made in code (`client/src/audio/`); there are no audio files.
 - **Cues come from changes.** `Ears` compares each frame with the last one of the same tug, so joining, changing tug or reconnecting plays nothing by itself.
 - **Loops follow state.** A loop whose drive is at level 0 fades in a tenth of a second and gives its nodes back a second later, so no loop can be left on. Nobody aboard means every level is 0.
 - **A caught block** sounds when it reaches the deck, 1.3 s after the catch (`SETTLE_TIME`), and again when the berth lifts it off.
+- **The departure board** has a tone for each vote cast, a longer one for a vote that's carried, and a call for all hands when the Meridian leaves. The vote that settles things plays only the longer tone: the server acts on that vote at once, so it's never on the board.
+- **An agreed wait** shuts the tug down (`powerDown`) and wakes it (`powerUp`) as the skipped-time screen fades. In between, the cab's air drops to a third. `WAKE` in `ears.ts` follows the length of `--animate-skip` in `style.css`: change the two together.
+- **The Meridian's burn** reaches a docked tug through her clamps (`meridianBurn`), and no other tug.
 - **Impacts** play `knock`, `hit` or `crash` by how hard the blow was (`impactStrength`), from the side of the hull that was struck.
 - **Console tones** (`console: true`) are heard as they are, in the middle. Everything else goes through the hull's filter and is panned.
 
 ## Adding a sound
 
-- **A sound that plays once:** add an entry to `SHOTS`. Then push a cue where `Ears` sees the change or event that sets the sound off, or call `ShipAudio.play({ shot, strength, from })` from the game loop for anything that isn't in the tug's state. `toneVote` is ready for the crew's votes, and nothing plays that tone yet.
+- **A sound that plays once:** add an entry to `SHOTS`. Then push a cue where `Ears` sees the change or event that sets the sound off, or call `ShipAudio.play({ shot, strength, from })` from the game loop for anything that isn't in the tug's state.
 - **A sound that lasts:** add an entry to `LOOPS`. If its `drive` needs something `Heard` doesn't have, add that to `Heard` and to `hear`.
 - **A sound's place on the tug** goes in `PLACES`, in the tug's frame.
 
@@ -37,9 +40,10 @@ Loops are set by their measured loudness at full volume, from an offline render 
 
 | Loop                | Loudness | Loop         | Loudness |
 | ------------------- | -------- | ------------ | -------- |
-| Boosted drive       | −23      | Berth's arms | −33      |
-| Drive, full thrust  | −27      | Unloading    | −35      |
+| Boosted drive       | −23      | Cutter       | −31      |
+| Drive, full thrust  | −27      | Berth's arms | −33      |
+| The Meridian's burn | −27      | Unloading    | −35      |
 | Jets, all wide open | −31      | Refuelling   | −38      |
-| Cutter              | −31      | Life support | −46      |
+|                     |          | Life support | −46      |
 
 A shot's `level` is its loudest sample at full strength, dB below full scale: −4 for a crash, −16 for a warning, about −25 for the console's small tones. The limiter leaves anything under 70% of full scale alone, and lets nothing past 97%.

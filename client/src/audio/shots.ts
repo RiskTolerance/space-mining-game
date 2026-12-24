@@ -223,6 +223,30 @@ export const SHOTS = {
         strike(out, HULL, random, { at: 0.31, gain: 0.7, soft: 0.003, pitch: 1.12 });
       }),
   },
+  /** The tug shut down for days of waiting: a breaker opens and the machines run down. */
+  powerDown: {
+    level: -16,
+    make: (random) =>
+      shot(1.7, (out) => {
+        strike(out, LATCH, random, { gain: 0.6, pitch: 0.7 });
+        strike(out, HULL, random, { at: 0.006, gain: 0.35, soft: 0.003 });
+        tone(out, { at: 0.05, hz: 190, to: 52, length: 1, gain: 0.32, soft: 0.05, fall: 0.35 });
+        tone(out, { at: 0.05, hz: 287, to: 76, length: 0.9, gain: 0.14, soft: 0.05, fall: 0.3 });
+        burst(out, random, { at: 0.03, gain: 0.12, low: 150, high: 1100, soft: 0.05, fall: 0.6 });
+      }),
+  },
+  /** The tug waking: a breaker closes and the machines run up. */
+  powerUp: {
+    level: -16,
+    make: (random) =>
+      shot(1.8, (out) => {
+        strike(out, LATCH, random, { gain: 0.6, pitch: 0.85 });
+        strike(out, HULL, random, { at: 0.006, gain: 0.35, soft: 0.003 });
+        tone(out, { at: 0.08, hz: 52, to: 190, length: 0.95, gain: 0.3, soft: 0.25, fall: 0.55 });
+        tone(out, { at: 0.08, hz: 76, to: 287, length: 1, gain: 0.12, soft: 0.3, fall: 0.5 });
+        strike(out, LATCH, random, { at: 0.9, gain: 0.25, pitch: 1.1 });
+      }),
+  },
   /** A block's weight coming onto the cargo deck, grit and all, and the tie-downs closing. */
   blockDown: {
     level: -10,
@@ -325,7 +349,7 @@ export const SHOTS = {
         [0.45, 698, 0.11],
       ]),
   },
-  /** The crew is asked to vote, or a vote is in. Nothing in the game votes yet. */
+  /** Someone's vote is in on the departure board. */
   toneVote: {
     level: -22,
     console: true,
@@ -336,6 +360,20 @@ export const SHOTS = {
           [0.13, 659, 0.12],
         ],
         0.3,
+      ),
+  },
+  /** The crew agreed: the vote is carried. Picks up where a vote's tone leaves off. */
+  toneCarried: {
+    level: -20,
+    console: true,
+    make: () =>
+      pips(
+        [
+          [0, 659, 0.09],
+          [0.13, 784, 0.09],
+          [0.26, 1047, 0.2],
+        ],
+        0.4,
       ),
   },
   /** All hands: the Meridian is about to leave. */
