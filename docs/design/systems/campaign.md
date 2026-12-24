@@ -8,9 +8,9 @@ The campaign runs the voyage from one stop to the next since 2026-12-24. `server
 
 ### The shop between stops
 
-- **From the burn to the shop.** The Meridian burns, the summary stands for 25 s, and the shop opens over the view. The tugs stay docked, no days pass and nothing breaks. The bay repairs both tugs first, so all the stock on the shop's screen is free to spend.
+- **From the burn to the shop.** The Meridian burns, the summary stands for 25 s, and the shop opens over the view. A panel the player has open, such as the settings, stays in front of the shop until that panel closes. The tugs stay docked, no days pass and nothing breaks. The bay repairs both tugs first, so all the stock on the shop's screen is free to spend. Repairs the stores can't cover stay on hold: the shop lists them, says when a laser won't fire, and asks for a second press on the vote to start.
 - **Starting the next stop** takes a vote of everyone connected, by the departure board's rules: idle players are skipped, nothing passes while the whole crew is idle, and votes wait 10 s after a dropout. A solo player starts alone.
-- **Buying** needs no vote. Any player can buy, a second press confirms the purchase, and the shop's table names the buyer.
+- **Buying** needs no vote. Any player can buy once the shop is open, a second press confirms the purchase, and the shop's table names the buyer.
 - **An upgrade** goes onto both tugs at once in the shop. No upgrade changes a tug during a stop.
 - **The next stop** is always the mid belt again, until the outer belt is built.
 - **During a stop** the shop sells no upgrades. **U** still opens the screen for the research queue, the spares and the vote for a new expedition.
@@ -60,7 +60,7 @@ Fitting a crystal or an electronics spare is the only cure for some faults, and 
 
 - **In the shop** the workshop gives up 2 crystals and 4 electronics over the whole voyage (`SALVAGE`), at 22 t of nickel-iron and 31 t of ore for a crystal, and 15 t and 20 t for electronics: about the price of a large upgrade.
 - **The last resort:** whenever the stores hold none of a spare, the workshop gives up one more, in the shop or at a stop from a docked tug. A cutter that needs a part can always have one, so no tug's cutting ends for good.
-- **What the crew can't pay is owed.** At a stop the price goes on that stop's targets, never on the floors, so a spare never strands the Meridian. In the shop whatever the stock can't cover becomes a gap at the next stop.
+- **What the crew can't pay is owed.** At a stop the price goes on that stop's targets, never on the floors, so a spare never strands the Meridian. In the shop whatever the stock can't cover becomes a gap at the next stop. A nickel-iron gap leaves one of each tug's three radiator panels unrepaired from that moment, so the button names the panel before the second press.
 
 ### Research in the game
 
@@ -71,13 +71,14 @@ At a repeated mid belt the lab gets 180 days between two shops, and one more for
 ### Saves
 
 - **The file** is `saves/campaign.json`, or the path in `CAMPAIGN_SAVE`. Git ignores the default folder.
-- **Writing.** The game loop hands a copy over after each change to the campaign, and a thread of its own writes a temporary file and renames it over the last save. A server that stops half way leaves the last whole save.
+- **Writing.** The game loop hands a copy over after each change to the campaign, and a thread of its own writes a temporary file and renames it over the last save. A server that stops half way leaves the last whole save. A save that can't be written is kept and tried again every 5 s, and once more as the server stops.
+- **One server to an expedition.** The server locks `campaign.json.lock`, beside the save, until its last write is done. A second server on the same save waits 5 s for the first to stop, then refuses to start and names the file and `CAMPAIGN_SAVE`. The lock file stays in the folder and means nothing by itself.
 - **A restart in the shop** returns to the shop.
 - **A restart at a stop** starts that stop again, on the same belt and the plan the stop began with. The days waited, their research and the spares used at the stop are given back. The cargo delivered at the stop is lost.
 - **A restart during the burn or the summary** goes straight to the shop.
 - **A file that can't be read**, or one from another save version (now 4), is renamed to `campaign.unreadable-<time>.json` with a line in the log, and a new expedition starts. If the file can't be renamed either, the server runs without saving rather than write over the file.
-- **`QUOTA_SCALE`** is saved with the expedition. A new value takes effect at the next new expedition.
-- **Not saved:** the tugs' unrepaired faults and where the tugs were.
+- **`QUOTA_SCALE`** is saved with the expedition. A new value takes effect at the next new expedition, whether the crew voted for it or the last one ended below a floor.
+- **Not saved:** the tugs' unrepaired faults and where the tugs were. After a restart the belt's seed draws new faults, so each stop brings its own.
 
 An empty server never resets the campaign. The world runs on for a minute, so a tug left out can brake and a departure can reach the shop, and then stands still until someone joins.
 
@@ -90,14 +91,14 @@ An empty server never resets the campaign. The world runs on for a minute, so a 
 ### The shop's messages
 
 - `Catalogue`, once, as a client joins: each upgrade and project offered, with its name, summary, trade-off, prerequisites and days.
-- `Campaign`, on joining and after each change: the stop's number, `stock` (empty at a stop, when the stock is on the board), `spares`, each upgrade's `price`, `effects`, `boughtBy` and `blocked` reasons, the `spareOffers`, the research and its `queue`, the tugs' `fit`, and in the shop the `briefing` for the next stop.
+- `Campaign`, on joining and after each change: the stop's number, `stock` (empty at a stop, when the stock is on the board), `spares`, each upgrade's `price`, `effects`, `boughtBy` and `blocked` reasons, the `spareOffers` (each with its price, what would be owed and the radiator panels that debt costs), the research and its `queue`, the tugs' `fit`, and in the shop the `briefing` for the next stop.
 - `effects` are rows of one number before and after ("Beam power, 150 → 400 kW"), worked out from the values the tug flies on (`outfit::effects`), so no card can promise something else.
 - `MissionState.votes` carries the votes to start and for a new expedition, and `phase` gains `shop`.
 - The client sends `BuyUpgrade`, `BuySpare`, `QueueResearch`, `MoveResearch`, `UnqueueResearch`, `VoteStart` and `VoteNewExpedition`.
 
 ### The shop's screen
 
-`client/src/ui/shop/ShopPanel.svelte` puts `ShopView.svelte` over the view, and the wording and arithmetic are in `client/src/game/shop.ts`. The upgrades are one table, with what the Meridian has in its first row and the prices under it; amounts the crew can't cover are yellow. The panel below says what the chosen upgrade or project makes better and worse, its price, and each reason it can't be bought. Beside the table stand the research queue, the spares, the next stop and the vote. **↑ ↓** choose, **E** buys or queues, **G** votes to start, and **U** closes and opens the screen. Everything fits 1280 × 720 without scrolling.
+`client/src/ui/shop/ShopPanel.svelte` puts `ShopView.svelte` over the view, and the wording and arithmetic are in `client/src/game/shop.ts`. The upgrades are one table, with what the Meridian has in its first row and the prices under it; amounts the crew can't cover are yellow. The panel below says what the chosen upgrade or project makes better and worse, its price, and each reason it can't be bought. Beside the table stand the research queue, the spares, the next stop and the vote. **↑ ↓** choose, **E** buys or queues, **G** votes to start, and **U** closes and opens the screen. **U** on the departure board opens the screen too, and closing the screen returns to the board. Everything fits 1280 × 720 without scrolling.
 
 ## What it models
 
