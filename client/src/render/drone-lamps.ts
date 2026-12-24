@@ -93,18 +93,25 @@ export function lightDrone(material: THREE.MeshStandardMaterial): void {
   material.customProgramCacheKey = () => `${key}+drone`;
 }
 
-/** Tells an instanced mesh's shader which drone each instance is part of, so the drone's lamps light it. */
+/**
+ * Tells the shader which drone each instance is part of, so the drone's lamps
+ * light it. Meshes drawn for the same drones in the same order share one.
+ */
 export class DroneLampPlaces {
   private readonly at: THREE.InstancedBufferAttribute;
   private readonly turn: THREE.InstancedBufferAttribute;
 
-  constructor(geometry: THREE.BufferGeometry, most: number) {
+  constructor(most: number) {
     const attribute = () =>
       new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(
         THREE.DynamicDrawUsage,
       );
     this.at = attribute() as THREE.InstancedBufferAttribute;
     this.turn = attribute() as THREE.InstancedBufferAttribute;
+  }
+
+  /** Has the instances of `geometry` read their drones from here. */
+  join(geometry: THREE.BufferGeometry): void {
     geometry.setAttribute("aDroneAt", this.at);
     geometry.setAttribute("aDroneTurn", this.turn);
   }
