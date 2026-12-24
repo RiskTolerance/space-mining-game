@@ -383,9 +383,11 @@ def control(ob, panel, name, pivot, motion, axis, trim=None):
 CABIN = (-4.58, -0.11, -7.15, 8.17, 2.12)
 SEAT_Y = 6.12
 # Above the deck: 0.87 m above the seat cushion, a tall seated crew member.
-# The study used 1.51 (0.93 m). From here the console's coaming meets the
-# forward view 29° below the horizon, just above the windscreen's lower edge (31°).
-EYE_HEIGHT = 1.45
+# From here the glass straight ahead runs from 19.0° above the horizon (the
+# windscreen's top frame) to 21.0° below it (the console's coaming), so the
+# crosshair sits near the window's middle. From the study's 1.51 m (0.93 m
+# above its cushion) the window runs from 13.1° above to 30.9° below.
+EYE_HEIGHT = 1.28
 BULKHEADS = (2.39, -2.94)
 # Pressure shell cross sections: y, centre x, half-width, floor, roof, chamfer.
 PROFILES = [(-7.31, -4.58, 2.16, -0.32, 2.83, 0.38), (-5.32, -4.58, 2.25, -0.33, 3.00, 0.41),
@@ -529,10 +531,10 @@ def console(x, y, floor, title):
 
 
 def seat(x, y, floor, title):
-    box(title + " pedestal", (0.52, 0.54, 0.47), (x, y, floor + 0.235), "Backing", bevel=0.06)
-    box(title + " cushion", (0.65, 0.67, 0.15), (x, y, floor + 0.51), "Slate", bevel=0.07)
-    box(title + " seat back", (0.64, 0.13, 0.79), (x, y - 0.30, floor + 0.86), "Backing", bevel=0.07)
-    box(title + " head rest", (0.32, 0.13, 0.27), (x, y - 0.31, floor + 1.38), "Slate", bevel=0.054)
+    box(title + " pedestal", (0.52, 0.54, 0.30), (x, y, floor + 0.15), "Backing", bevel=0.06)
+    box(title + " cushion", (0.65, 0.67, 0.15), (x, y, floor + 0.34), "Slate", bevel=0.07)
+    box(title + " seat back", (0.64, 0.13, 0.79), (x, y - 0.30, floor + 0.69), "Backing", bevel=0.07)
+    box(title + " head rest", (0.32, 0.13, 0.27), (x, y - 0.31, floor + 1.21), "Slate", bevel=0.054)
     console(x, y, floor, title)
 
 

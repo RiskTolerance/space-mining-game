@@ -33,7 +33,7 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
 - Empties mark what the client needs:
   - each nozzle exit, which gets a plume;
   - the cutting head, where the beam starts;
-  - the seated eyes, 1.45 m above the deck (0.87 m above the cushion; the study used 1.51 m, which is 0.93 m). From there the console's coaming meets the forward view 29° below the horizon, just above the windscreen's lower edge at 31°;
+  - the seated eyes, 1.28 m above the deck and 0.87 m above the cushion. Straight ahead of either seat, the glass runs from 19.0° above the horizon, at the windscreen's top frame, to 21.0° below it, at the console's coaming (ray casts from `EyePilot` and `EyeCutter` at azimuth 0; the two seats measure the same). The nose, the thrust and the crosshair point along the horizon, so they sit near the window's middle;
   - the cabin light;
   - the capture point over the cargo deck, where blocks are caught (the server's `CATCH_POINT`);
   - the docking port and the two stow positions, for later.
@@ -50,6 +50,7 @@ These changed from the study:
 - The roof cable raceways now sit on the roof plating. They were buried in it.
 - The roof berth handrails have posts.
 - The cockpit deck is level with the aisle deck. It stood 5.5 cm proud.
+- Both seats and their eyes sit lower than the study's: the cushions by 0.17 m and the eyes by 0.23 m. From the study's eye, 1.51 m above the deck, the glass ahead runs from 13.1° above the horizon to 30.9° below it, which makes the crosshair look high and the thrust look tilted up.
 - The room names over the hatches are 5.5 cm tall and sit within their 9.5 cm lights. The study's letters were 7.6 cm tall and ran off the lights' top edge, where they vanished against the lintel.
 - The hull lettering, the station and wall conduits, the berth plate, the locker releases and the caution plaques sit on their surfaces, and the station handrails have brackets. They floated 1–7 cm off them.
 
@@ -107,7 +108,7 @@ Positions are the origins, in metres in the game's frame (nose -Z, up +Y).
 
 The hand controllers and the optics cartridges' release tabs are still part of the joined interior.
 
-**Reach.** The client's click ray stops 1.5 m from the seat's eye. From either seat that covers the seat's own two displays and eight softkeys, 0.9–1.2 m away, and nothing else. The other seat's console starts at 1.6 m, the bus breakers and coolant pumps are 5.6–8.3 m away, and the pressure station more than 11 m.
+**Reach.** The client's click ray stops 1.5 m from the seat's eye. From either seat that covers the seat's own two displays and eight softkeys, 0.8–1.1 m away, and nothing else. The other seat's console starts at 1.6 m, the bus breakers and coolant pumps are 5.6–8.3 m away, and the pressure station more than 11 m.
 
 ### Adding a display or a control
 
@@ -157,5 +158,6 @@ It confirmed:
 
 - The hull box fills the open space over the cargo deck, so a rock can stop up to 4.5 m above the deck there. Blocks use the four open-deck boxes; rocks could too.
 - From either seat the cargo deck is behind and to the right, out of view, so a catch is flown on the HUD's catch cue and the edge-pinned deck marker. External camera feeds (cockpit note, stage 3) would show it.
+- The hand controllers stand on nothing, beside and ahead of each seat, with their grips 0.42 m above the cushion: chest height, where an elbow rest would put them at about 0.25 m.
 - Looking back over your shoulder (past about 110°), the seat backs fill much of the view. The eye doesn't move as the head turns.
 - The screens are dark glass until the game draws them.
