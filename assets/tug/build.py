@@ -628,7 +628,8 @@ def cabin_details():
             label(room + " deck legend", room, (x, b - 0.50, floor + 0.024), 0.25, (0, 0, pi))
         for y, room in [(2.39, "SYSTEMS"), (-2.94, "AIRLOCK")]:
             box("Hatch label light", (0.77, 0.080, 0.095), (x, y + 0.16, floor + 2.34), "Hot", bevel=0.024)
-            label(room + " doorway ID", room, (x, y + 0.207, floor + 2.311), 0.11, (pi / 2, 0, pi), "Hull graphite")
+            # The letters are 5.5 cm tall on the 9.5 cm light, and 4 mm below its middle: they're read from below.
+            label(room + " doorway ID", room, (x, y + 0.207, floor + 2.3085), 0.08, (pi / 2, 0, pi), "Hull graphite")
             for side in (-1, 1):
                 xx = x + side * 1.35
                 box("Hatch service cover", (0.87, 0.046, 1.42), (xx, y + 0.12, floor + 1.17), "Plinth enamel", bevel=0.09)

@@ -48,6 +48,7 @@ These changed from the study:
 - The roof cable raceways now sit on the roof plating. They were buried in it.
 - The roof berth handrails have posts.
 - The cockpit deck is level with the aisle deck. It stood 5.5 cm proud.
+- The room names over the hatches are 5.5 cm tall and sit within their 9.5 cm lights. The study's letters were 7.6 cm tall and ran off the lights' top edge, where they vanished against the lintel.
 - The hull lettering, the station and wall conduits, the berth plate, the locker releases and the caution plaques sit on their surfaces, and the station handrails have brackets. They floated 1–7 cm off them.
 
 ## Review
