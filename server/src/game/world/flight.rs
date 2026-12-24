@@ -291,21 +291,30 @@ fn push_out(ship: &mut Ship, centre: DVec3, radius: f64) {
 /// way. The move and the turn go together in steps that carry no part of the
 /// hull further than SWEEP_STEP, so neither can swing the tug through a thin
 /// part. A step that would leave the tug deeper in the hull than it was is
-/// undone, and ends the tick's movement. A tug's `hull_slack` lasts until
+/// undone. If the turn was what wedged the tug, say with its tail against the
+/// bay's wall, the tug flies on without turning until its tail is clear. If
+/// not, the step ends the tick's movement. A tug's `hull_slack` lasts until
 /// it's clear of the hull.
 fn move_past_meridian(ship: &mut Ship, turned: Option<DQuat>, ms: &Mothership, dt: f64) {
     let from = ship.orientation;
-    let to = turned.unwrap_or(from);
-    let travel = ship.velocity.length() * dt + from.angle_between(to) * HULL_REACH;
+    let mut turned = turned;
+    let travel = ship.velocity.length() * dt + turned.map_or(0.0, |to| from.angle_between(to)) * HULL_REACH;
     let steps = (travel / SWEEP_STEP).ceil().max(1.0);
     let mut depth = depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| (depth - ship.hull_slack).max(0.0));
     for step in 1..=steps as usize {
-        let before = (ship.position, ship.orientation);
+        let before = (ship.position, ship.orientation, ship.velocity);
         ship.position += ship.velocity * (dt / steps);
-        ship.orientation = from.slerp(to, step as f64 / steps).normalize();
-        let left = push_out_of_meridian(ship, ms);
+        if let Some(to) = turned {
+            ship.orientation = from.slerp(to, step as f64 / steps).normalize();
+        }
+        let mut left = push_out_of_meridian(ship, ms);
+        if left > depth + CONTACT_SLOP && turned.take().is_some() {
+            (ship.position, ship.orientation, ship.velocity) = before;
+            ship.position += ship.velocity * (dt / steps);
+            left = push_out_of_meridian(ship, ms);
+        }
         if left > depth + CONTACT_SLOP {
-            (ship.position, ship.orientation) = before;
+            (ship.position, ship.orientation, _) = before;
             ship.velocity = ms.velocity;
             break;
         }

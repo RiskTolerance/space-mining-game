@@ -28,8 +28,9 @@ pub(super) const BERTH_SPEED: f64 = 5.0;
 /// Speed of the push that launches a tug, m/s.
 const LAUNCH_SPEED: f64 = 4.0;
 /// A launched tug drifts on its push until its flight computer stops it this
-/// far from its berth, just clear of the bay's mouth, m.
-const LAUNCH_RUN: f64 = 30.0;
+/// far from its berth, m: its tail is past the guide booms that reach 15 m out
+/// of the bay's mouth, so it can turn and fly off any way.
+const LAUNCH_RUN: f64 = 46.0;
 /// How far into the margin round the Meridian's hull a berth takes a tug, m:
 /// on the way in where it can, and on launch until the tug is clear of the
 /// hull (see `Ship::hull_slack`). The margin is 1.1 m, so the hulls don't meet.
@@ -320,6 +321,47 @@ mod tests {
     use crate::game::world::WorldConfig;
     use crate::game::world::test_support::*;
     use crate::protocol::{MissionPhase, Tonnes, Vec3};
+
+    /// Launches P1's or P2's tug, lets it drift for `drift` seconds, then has
+    /// its pilot look and thrust along `way` for ten more. Returns how far the
+    /// tug got in those ten seconds, m, and how squarely its nose points along
+    /// `way`, 1 for dead on.
+    fn launch_and_head(player: PlayerId, drift: f64, way: DVec3) -> (f64, f64) {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        let other = other_tug(&world, P1);
+        assert!(world.take_seat(P2, other, Seat::Pilot));
+        assert!(world.launch(player));
+        steps(&mut world, drift);
+        let start = ship(&world, player).position;
+        world.set_input(player, aimed(way, way));
+        steps(&mut world, 10.0);
+        let ship = ship(&world, player);
+        (ship.position.distance(start), (ship.orientation * DVec3::NEG_Z).dot(way))
+    }
+
+    #[test]
+    fn a_launched_tug_left_to_stop_can_fly_off_any_way() {
+        for player in [P1, P2] {
+            for way in [DVec3::X, DVec3::NEG_X, DVec3::Z, DVec3::NEG_Z, DVec3::NEG_Y] {
+                let (gone, facing) = launch_and_head(player, 20.0, way);
+                assert!(gone > 60.0 && facing > 0.95, "{player:?} along {way}: {gone:.1} m away, facing {facing:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tug_turning_for_the_belt_on_its_way_out_of_the_bay_never_jams() {
+        // The turn swings the tug's tail into the bay's floor or a guide boom.
+        // The tug has to fly on until its tail is clear, then finish the turn.
+        for player in [P1, P2] {
+            for drift in [3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0] {
+                let (gone, facing) = launch_and_head(player, drift, DVec3::X);
+                assert!(gone > 60.0 && facing > 0.95, "{player:?} at {drift} s: {gone:.1} m away, facing {facing:.2}");
+            }
+        }
+    }
 
     #[test]
     fn an_empty_tug_alongside_is_stowed_and_its_hold_unloads() {
