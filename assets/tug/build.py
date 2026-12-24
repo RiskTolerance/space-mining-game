@@ -439,14 +439,14 @@ def soften(ob, segments=1):
     return ob
 
 
-def _smooth_path(points, bend):
-    """The polyline through `points` with each corner cut back by `bend` and rounded."""
+def _smooth_path(points, bend, fine=True):
+    """The polyline through `points` with each corner cut back by `bend`, and rounded if `fine`."""
     points = [Vector(p) for p in points]
     out = [points[0]]
     for a, b, c in zip(points, points[1:], points[2:]):
         k = min(bend, (a - b).length * 0.45, (c - b).length * 0.45)
         p, q = b + (a - b).normalized() * k, b + (c - b).normalized() * k
-        out += [p, p.lerp(b, 0.5).lerp(b.lerp(q, 0.5), 0.5), q]
+        out += [p, p.lerp(b, 0.5).lerp(b.lerp(q, 0.5), 0.5), q] if fine else [p, q]
     return out + [points[-1]]
 
 
@@ -478,9 +478,9 @@ def loft(name, rings, mat, seg=10, power=2.0, caps=True):
     return ob
 
 
-def tube(name, points, r, mat, seg=6, bend=0.03):
-    """A cable or bent rail of radius `r` along `points`, its corners rounded."""
-    path = _smooth_path(points, bend)
+def tube(name, points, r, mat, seg=6, bend=0.03, fine=True):
+    """A cable or bent rail of radius `r` along `points`, its corners rounded (only cut off, without `fine`)."""
+    path = _smooth_path(points, bend, fine)
     rings, side = [], None
     for i, p in enumerate(path):
         along = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]).normalized()
@@ -488,7 +488,9 @@ def tube(name, points, r, mat, seg=6, bend=0.03):
             side = along.orthogonal().normalized()
         side = (side - along * side.dot(along)).normalized()
         rings.append((p, side * r, along.cross(side) * r))
-    return loft(name, rings, mat, seg)
+    ob = loft(name, rings, mat, seg)
+    ob["ends"] = [*path[0], *path[-1]]  # for the cab's checks
+    return ob
 
 
 def solid(name, points, mat, bevel=0.006):
@@ -502,6 +504,45 @@ def solid(name, points, mat, bevel=0.006):
     bmesh.ops.dissolve_limit(bm, angle_limit=radians(1), verts=bm.verts, edges=bm.edges)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return soften(_object(name, bm, mat, bevel))
+
+
+def skin(name, loops, mat, back=False, front=False):
+    """A surface through `loops` of as many points each, from back to front; `back` and `front` close its ends."""
+    bm = bmesh.new()
+    rows = [[bm.verts.new(p) for p in loop] for loop in loops]
+    for a, b in zip(rows, rows[1:]):
+        for i in range(len(a)):
+            j = (i + 1) % len(a)
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    if back:
+        bm.faces.new(rows[0][::-1])
+    if front:
+        bm.faces.new(rows[-1])
+    ob = _object(name, bm, mat)
+    _autosmooth(ob, 30)
+    return ob
+
+
+def strip(name, points, wide, thick, mat, across, bevel=0.0):
+    """One flat bar, `wide` along `across` and `thick` the other way, folded at each of `points`."""
+    points, across = [Vector(p) for p in points], Vector(across).normalized()
+    ways = [(b - a).normalized() for a, b in zip(points, points[1:])]
+    bm = bmesh.new()
+    rows = []
+    for i, p in enumerate(points):
+        before, after = ways[max(i - 1, 0)], ways[min(i, len(ways) - 1)]
+        out = (before + after).cross(across).normalized()
+        k = thick / 2 / out.dot(after.cross(across).normalized())  # a mitre, so the bar keeps its thickness round the fold
+        rows.append([bm.verts.new(p + across * u * wide / 2 + out * v * k) for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    for a, b in zip(rows, rows[1:]):
+        for i in range(4):
+            j = (i + 1) % 4
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    ob = _object(name, bm, mat, bevel)
+    return soften(ob) if bevel else ob
 
 
 class Face:
@@ -541,6 +582,17 @@ class Face:
     def disc(self, name, x, y, r, t, mat, z=0.0, seg=16, bevel=0.0):
         ob = cyl(name, r, t, self.at(x, y, z + t / 2), self.n, mat, verts=seg, bevel=bevel)
         return ob
+
+    def mark(self, name, outlines, mat, z=0.0):
+        """Flat shapes printed on the face at the level `z`, each an anticlockwise outline of (x, y) points."""
+        bm = bmesh.new()
+        for outline in outlines:
+            bm.faces.new([bm.verts.new(self.at(x, y, z)) for x, y in outline])
+        return _object(name, bm, mat)
+
+    def spot(self, name, x, y, r, mat, z=0.0, seg=12):
+        """A flat printed disc."""
+        return self.mark(name, [[(x + r * cos(2 * pi * i / seg), y + r * sin(2 * pi * i / seg)) for i in range(seg)]], mat, z)
 
     def text(self, body, x, y, cap, mat="Text", align="CENTER", z=0.0, font="narrow"):
         return lettering("Label " + body, body, self.at(x, y, z + 0.0008), self.turn, cap, mat, align, font)
@@ -639,9 +691,9 @@ def control(ob, panel, name, pivot, motion, axis, travel, trim=None):
 CABIN = (-4.58, -0.11, -7.15, 8.17, 2.12)
 SEAT_Y = 6.12
 # Above the deck: 0.87 m above the seat cushion, a tall seated crew member.
-# From here the glass straight ahead runs from 18.7° above the horizon (the
-# upper band's edge) to 18.6° below it (the lower band's), so the crosshair
-# sits in the window's middle.
+# From here the glass straight ahead runs from 18.5° above the horizon (the
+# camera's case) to 18.0° below it (Main's hood), so the crosshair sits in the
+# window's middle.
 EYE_HEIGHT = 1.28
 BULKHEADS = (2.39, -2.94)
 # Pressure shell cross sections: y, centre x, half-width, floor, roof, chamfer.
@@ -805,25 +857,28 @@ def belly_hatch(x, y, z):
 # --- The cab ---------------------------------------------------------------------------
 #
 # The layout is "Bands" (docs/design/concepts/cab-bands.jpg, assets/concepts/cab-layouts/bands.py):
-# a band of screens above the glass and one below it, each seat's screens centred on its own
-# crosshair, and each seat's repair panels on the sill outboard of it. Nothing stands on the floor
-# between, beside or behind the seats.
+# screens above the glass and below it, each seat's own centred on its crosshair, and each seat's
+# repair panels on the sill outboard of it. Nothing stands on the floor between, beside or behind
+# the seats. The screens' depth is "Wings and Steps" (assets/tug/concepts/wings-and-steps): every
+# screen is an instrument in a case of its own, at its own depth, turned to its own eye.
 #
 # Cab coordinates, in metres: u starboard of the cab's centreline, d forward of the seated eyes,
 # w above the deck. The eyes are at u = ±0.95, d = 0, w = 1.28.
 
 SEATS = {"Pilot": -0.95, "Cutter": 0.95}
 
-# Both bands: the face's middle is 26° above or below straight ahead and 1.5 m from the eye. At 10°
-# off upright, the screens' sides stay nearly upright in the view.
-BAND_PITCH, BAND_RANGE, BAND_TILT = radians(26), 1.5, radians(10)
-# Heights on a band's face, from its middle away from the crosshair.
-BAND_LIP, BAND_HEEL = -0.190, 0.177
-MAIN_WIDTH, SIDE_WIDTH = 0.66, 0.40
-LOWER_SCREEN = (-0.172, 0.169)
-CAMERA, LIGHTS = (-0.176, 0.119), (0.129, 0.169)
-SIDE_AT = 0.547  # a side screen's middle, from the seat's line
-LOWER_END, UPPER_END = 1.80, 1.41  # where each band's face ends
+# Below the glass: Main straight under the crosshair, and on an arm either side of it a wing, the
+# screen named Left or Right. Sizes are across and up; tilts are degrees back from upright.
+MAIN, MAIN_AT, MAIN_TILT = (0.66, 0.341), (1.332, 0.632), 10
+WING, WING_TILT, WING_TURN = (0.372, 0.317), 14, 30  # turned in towards the seat's line
+WING_ROOT = (0.430, 1.428)  # the inner edge of a wing's case, from the seat's line and ahead of the eye
+WING_HIGH = {True: 0.646, False: 0.612}  # a wing's middle above the deck, by whether it's outboard
+KEY_PITCH = 0.160  # 3 cm nearer the eye than Main's glass, so each key looks to be under its quarter of the screen
+# The frame that carries them: two rails across the cab, on uprights beside each Main.
+RAIL_D, RAILS, RAIL_END, UPRIGHT = 1.545, (0.660, 0.415), 1.765, 0.392
+# Above the glass: Camera straight over the crosshair, with the caution lights along its top.
+CAMERA_AT, CAMERA_TILT = (1.3482, 1.9376), -10
+CAMERA, LIGHTS = (-0.176, 0.119), (0.129, 0.169)  # their bottom and top edges on the case's face
 
 # Repair panels: their middles outboard of the seat's line, forward of the eye and above the deck.
 PANEL_OUT, PANEL_HIGH, PANEL_PITCH = 0.815, 0.69, 0.32
@@ -862,16 +917,15 @@ def cab_roof(d):
     return 2.05 + 0.3706 * (1.99 - d) - 0.07
 
 
-def band(side, u):
-    """A band's face on the line `u`: side +1 is above the glass, -1 below it."""
-    d, w = BAND_RANGE * cos(BAND_PITCH), EYE_HEIGHT + side * BAND_RANGE * sin(BAND_PITCH)
-    return Face(cab(u, d, w), (0, -cos(BAND_TILT), -side * sin(BAND_TILT)), (0, -side * sin(BAND_TILT), cos(BAND_TILT)))
+def roof_face(u, d):
+    """The ceiling at (u, d), looking down into the cab."""
+    return Face(cab(u, d, cab_roof(d)), (0, -0.3475, -0.9377), (0, 0.9377, -0.3475))
 
 
-def on_band(side, s, z=0.0):
-    """(d, w) of a point on a band's section: `s` away from the crosshair and `z` off its face."""
-    p = band(side, 0).at(0, side * s, z) - cab(0, 0, 0)
-    return p.y, p.z
+def facing(u, d, w, turn=0.0, tilt=0.0):
+    """A face at a cab point that looks aft, turned `turn`° to starboard and tipped up `tilt`°."""
+    a, b = radians(turn), radians(tilt)
+    return Face(cab(u, d, w), (sin(a) * cos(b), -cos(a) * cos(b), sin(b)), (0, 0, 1))
 
 
 def display(face, seat, name, x, y, w, h, rim=0.006, mat="Gasket"):
@@ -880,172 +934,409 @@ def display(face, seat, name, x, y, w, h, rim=0.006, mat="Gasket"):
     return screen(face, seat, name, x, y, w, h, 0.001)
 
 
-def lower_band():
-    heel, lip = on_band(-1, BAND_HEEL, -0.012), on_band(-1, BAND_LIP, -0.012)
-    # The body: a dark hood behind the screens, falling to the windscreen's foot, and a kick panel under them.
-    taper(profile("Lower band body", [
-        lip, (1.46, 0.772), (2.06, 0.49), (2.33, 0.45), (2.42, 0.10), (2.44, 0.004), (1.70, 0.004), (1.64, 0.12),
-        (1.50, 0.33), (1.40, 0.38), heel], 1.8, "Hull graphite", 0.010), lambda d: 1.835 - 0.22 * (d - 1.265))
-    # A soft roll along the top edge. From the seats its top is the glass's lower edge, 18.6° down.
-    rod("Lower band edge roll", cab(-LOWER_END, 1.394, 0.800), cab(LOWER_END, 1.394, 0.800), 0.012, "Gasket", verts=10)
+# The instruments' own parts.
 
-    mid = (BAND_HEEL - BAND_LIP - 0.002) / 2  # half the height of the plates
-    face = band(-1, 0).moved(y=-(BAND_HEEL + BAND_LIP + 0.002) / 2, z=-0.012)
-    off = -(LOWER_SCREEN[0] + LOWER_SCREEN[1]) / 2 + (BAND_HEEL + BAND_LIP + 0.002) / 2  # the screens' middle on it
-    screen_h = LOWER_SCREEN[1] - LOWER_SCREEN[0]
 
-    def plate(x0, x1, name="Lower band plate", cuts=(0, 0, 0, 0)):
-        """A removable plate from x0 to x1, its corners cut: bottom left, bottom right, top right, top left."""
-        a, b, c, d = cuts
-        outline = [(x0 + a, -mid), (x1 - b, -mid), (x1, -mid + b), (x1, mid - c), (x1 - c, mid), (x0 + d, mid), (x0, mid - d),
-                   (x0, -mid + a)]
-        outline = [p for i, p in enumerate(outline) if p != outline[i - 1]]
-        face.plate(name, outline, 0.012, "Plinth enamel")
+def cut_corners(face, x0, x1, y0, y1, z, cuts):
+    """Eight points round a rectangle with its corners cut: bottom left, bottom right, top right, top left."""
+    a, b, c, e = (max(k, 0.0004) for k in cuts)
+    return [face.at(*p, z) for p in ((x0 + a, y0), (x1 - b, y0), (x1, y0 + b), (x1, y1 - c), (x1 - c, y1), (x0 + e, y1), (x0, y1 - e), (x0, y0 + a))]
 
-    top = face.moved(z=0.012)
-    for seat, s0 in SEATS.items():
-        plate(s0 - 0.3385, s0 + 0.3385)
-        own = band(-1, s0)
-        own = own.moved(y=off - (BAND_HEEL + BAND_LIP + 0.002) / 2)
-        display(own, seat, "Main", 0, 0, MAIN_WIDTH, screen_h)
-        for side, name in ((-1, "Left"), (1, "Right")):
-            x = s0 + side * SIDE_AT
-            plate(x - 0.2045, x + 0.2045)
-            display(own, seat, name, side * SIDE_AT, 0, SIDE_WIDTH, screen_h)
-        top.screws(*((s0 + i * k, mid - 0.0065) for i in (-1, 1) for k in (0.02, 0.325, 0.354, 0.74)), r=0.004)
 
-    # Outboard of the screens: a grab handle at each end.
+def housing(face, name, size, rim, recess, deep, shrink, cuts, y=0.0, top_lean=0.3, square=0.55):
+    """The case round a glass of `size`, whose face is the level z = 0 and whose middle is at (0, y).
+
+    `rim` is the lip's width: left, right, bottom, top. The lip stands `recess` in front of the
+    glass, the reveal slopes down from it, and the case runs `deep` behind the glass: straight for
+    the `square` share of that, then narrowing by `shrink` a side. Returns the lip's outside edges
+    x0, x1, y0, y1.
+    """
+    (w, h), lean, edge = size, 0.3 * recess, 0.004
+    i0, i1, j0, j1 = -w / 2, w / 2, y - h / 2, y + h / 2
+    inner = (i0 - lean, i1 + lean, j0 - lean, j1 + recess * top_lean)
+    x0, x1, y0, y1 = inner[0] - rim[0], inner[1] + rim[1], inner[2] - rim[2], inner[3] + rim[3]
+    mouth = cut_corners(face, *inner, recess, (0.003,) * 4)
+    skin(name + " case", [
+        cut_corners(face, x0 + shrink, x1 - shrink, y0 + shrink, y1 - shrink, -deep, cuts),
+        cut_corners(face, x0, x1, y0, y1, -deep * square, cuts), cut_corners(face, x0, x1, y0, y1, recess - edge, cuts),
+        cut_corners(face, x0 + edge, x1 - edge, y0 + edge, y1 - edge, recess, [c - edge * 0.4 for c in cuts]), mouth],
+         "Plinth enamel", back=True)
+    skin(name + " reveal", [mouth, cut_corners(face, i0 - 0.0006, i1 + 0.0006, j0 - 0.0006, j1 + 0.0006, 0.0, (0,) * 4)], "Gasket")
+    face.mark(name + " glass bed", [oblong(0, y, w + 0.002, h + 0.002)], "Gasket")
+    return x0, x1, y0, y1
+
+
+def oblong(x, y, w, h, turn=0.0):
+    """The outline of a rectangle about (x, y), turned anticlockwise by `turn`."""
+    c, s = cos(turn), sin(turn)
+    return [(x + a * c - b * s, y + a * s + b * c) for a, b in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
+
+
+def knob(face, x, y, r, name="", turn=0.0, z=0.0):
+    """A small knob over its scale, with its name under it. Its pointer is `turn`° clockwise of upright."""
+    face.spot("Knob scale", x, y, r * 1.25, "Gasket", z + 0.0008)
+    lathe("Knob", [(r, 0), (r * 0.94, 0.0125), (r * 0.80, 0.016), (0, 0.016)], face.at(x, y, z), face.n, "Hull graphite", seg=10)
+    face.moved(x, y, z, turn=-radians(turn)).mark("Knob pointer", [oblong(0, r * 0.42, r * 0.22, r * 0.70)], "Text", 0.0165)
+    ticks = [radians(k) for k in (-120, -60, 0, 60, 120)]
+    face.mark("Knob ticks", [oblong(x + sin(a) * r * 1.62, y + cos(a) * r * 1.62, 0.0016, r * 0.36, -a) for a in ticks], "Text", z + 0.0008)
+    if name:
+        face.text(name, x, y - r * 2.15, 0.0072, z=z)
+
+
+def thumb_screw(face, x, y, z=0.0, r=0.0078):
+    """A captive screw that comes undone without a tool."""
+    face.spot("Thumb screw washer", x, y, r * 1.35, "Gasket", z + 0.0008, seg=10)
+    lathe("Thumb screw", [(r, 0), (r, 0.0120), (r * 0.82, 0.0145), (0, 0.0145)], face.at(x, y, z), face.n, "Hull graphite", seg=8)
+    face.mark("Thumb screw slot", [oblong(x, y, r * 1.2, 0.0024, 0.6)], "Titanium", z + 0.0150)
+
+
+def latch(face, x, y, turn=0.0, k=1.0):
+    """A draw latch, `k` times 6 cm long: its base, its catch, the strap between them and the lever that a thumb flips."""
+    f = face.moved(x, y, turn=turn)
+    f.box("Latch base", 0, -0.010 * k, 0.024 * k, 0.024 * k, 0.009, "Hull graphite", bevel=0)
+    f.box("Latch catch", 0, 0.026 * k, 0.020 * k, 0.009 * k, 0.010, "Hull graphite", bevel=0)
+    f.box("Latch strap", 0, 0.008 * k, 0.012 * k, 0.040 * k, 0.002, "Titanium", z=0.0095, bevel=0)
+    strip("Latch lever", [f.at(0, 0.003 * k, 0.0135), f.at(0, -0.026 * k, 0.0135), f.at(0, -0.031 * k, 0.0195)], 0.018 * k, 0.0035, "Titanium", f.x)
+
+
+def pull_tab(face, a, b, off, wide, z=0.0):
+    """A webbing tab to pull, sewn down at two points of a face."""
+    a, b = Vector(a), Vector(b)
+    way = b - a
+    points = [face.at(*a.lerp(b, k), z + lift) for k, lift in ((0, 0.002), (0.18, off * 0.8), (0.5, off), (0.82, off * 0.8), (1, 0.002))]
+    _autosmooth(strip("Pull tab", points, wide, 0.0024, "Livery", face.n.cross(face.x * way.x + face.y * way.y)), 60)
+    size = (0.008, wide * 1.1) if abs(way.x) > abs(way.y) else (wide * 1.1, 0.008)
+    for p in (a, b):
+        face.box("Pull tab stitch", *p, *size, 0.0035, "Hull graphite", z=z, bevel=0)
+
+
+def plug(a, b, r):
+    """A cable's round connector, from the case at `a` to the cable at `b`."""
+    a, b = Vector(a), Vector(b)
+    rod("Connector shell", a, a.lerp(b, 0.45), r, "Titanium", verts=8)
+    rod("Connector boot", a.lerp(b, 0.43), b, r * 0.72, "Gasket", verts=6)
+
+
+# Below the glass.
+
+
+def frame():
+    """What the lower instruments hang on: two rails across the cab, clamped to uprights on the dark body behind them."""
+    taper(profile("Frame body", [(1.60, 0.655), (2.06, 0.49), (2.33, 0.45), (2.42, 0.10), (2.44, 0.004), (1.76, 0.004), (1.72, 0.12), (1.63, 0.28),
+                                 (1.60, 0.34)], 1.79, "Backing", 0.010), lambda d: 1.80 - 0.22 * (d - 1.45))
+    for w in RAILS:
+        rod("Frame rail", cab(-RAIL_END, RAIL_D, w), cab(RAIL_END, RAIL_D, w), 0.0135, "Titanium", verts=10)
     for i in (-1, 1):
-        x0, x1 = sorted((i * 1.7055, i * LOWER_END))
-        plate(x0, x1, "Lower band end plate", (0, 0.045, 0.045, 0) if i > 0 else (0.045, 0, 0, 0.045))
-        top.grab("Lower band grab handle", (i * 1.752, -0.105), (i * 1.752, 0.105))
-        top.screws(*((i * 1.720, y) for y in (-mid + 0.014, mid - 0.014)))
+        box("Frame end plate", (0.010, 0.090, 0.300), cab(i * RAIL_END, 1.560, 0.540), "Hull graphite", bevel=0)
+        for s0 in SEATS.values():
+            u = s0 + i * UPRIGHT
+            box("Frame upright", (0.030, 0.012, 0.390), cab(u, 1.567, 0.495), "Slate", bevel=0)
+            for w in RAILS:  # each clamp holds the rail to its upright, and both off the body
+                box("Frame clamp", (0.040, 0.076, 0.034), cab(u, 1.567, w), "Hull graphite", bevel=0.003)
 
-    # Between the seats: the crew's checklists, and the air outlet that keeps the glass clear.
-    plate(-0.1945, 0.1945)
-    centre = top
-    card = centre.moved(0, 0.060)
-    card.box("Checklist card", 0, 0, 0.330, 0.218, 0.002, "Cream", bevel=0)
-    card.box("Checklist clip", 0, 0.109, 0.110, 0.020, 0.007, "Hull graphite", z=0.002, bevel=0.003)
-    for x, title, lines in ((-0.152, "DOCKING", ("LINE UP ON THE BERTH", "CLOSE SLOWLY", "LET THE CLAMPS HOLD")),
-                            (0.012, "CUTTING", ("SCAN THE FACE", "KEEP IN THE WINDOW", "CATCH THE BLOCK"))):
-        card.text(title, x, 0.066, 0.017, "Marking dark", "LEFT", 0.002)
+
+def main_unit(seat):
+    """A seat's Main, proud of everything else: its hood over the glass, and its four keys on a chin below."""
+    s0 = SEATS[seat]
+    face = facing(s0, *MAIN_AT, tilt=MAIN_TILT)
+    x0, x1, y0, y1 = housing(face, "Main", MAIN, (0.016, 0.016, 0.010, 0.020), 0.020, 0.150, 0.045, (0.012, 0.012, 0.024, 0.024), top_lean=0.35)
+    screen(face, seat, "Main", 0, 0, *MAIN, 0.001)
+
+    # The hood keeps the sun off the glass: it comes out of the lip, 8° up, and narrows by 2 cm a side.
+    foot, tip, rise = y1 - 0.0135, 0.087, 0.0122
+    def slab(name, lo, hi, reach, inset, mat, bevel):
+        solid(name, [face.at(i * (x1 - 0.010 - inset - k * 0.022), foot + k * rise + y, z) for i in (-1, 1) for k, z in ((0, -0.030), (1, reach)) for y in (lo, hi)], mat, bevel)
+    slab("Main hood", 0, 0.0085, tip, 0, "Hull graphite", 0.0025)
+    slab("Main hood lining", -0.002, 0.0005, tip - 0.003, 0.004, "Gasket", 0)
+    for i in (-1, 1):
+        edge = lambda z: i * (x1 - 0.0105 - 0.022 * (z + 0.030) / (tip + 0.030))
+        solid("Main hood cheek", [face.at(edge(z) - i * k, y, z) for y, z in ((foot + 0.0060, 0.010), (foot - 0.050, 0.018), (foot + rise + 0.0020, tip - 0.007))
+                                  for k in (0, 0.005)], "Hull graphite", 0)
+
+    # The chin: the four keys on a shelf that slopes up at the crew, proud of the glass.
+    solid("Main chin", [face.at(i * (x1 - 0.012), y0 + y, z) for i in (-1, 1)
+                        for y, z in ((0.012, -0.060), (0.012, 0.012), (-0.002, 0.022), (-0.034, 0.045), (-0.050, 0.039), (-0.046, -0.020))], "Hull graphite", 0.004)
+    lean = atan(0.023 / 0.032)
+    keys = Face(face.at(0, y0 - 0.018, 0.0335), face.n * cos(lean) + face.y * sin(lean), face.y)
+    keys.mark("Softkey bed", [oblong(0, 0, 4 * KEY_PITCH, 0.035)], "Gasket", 0.0008)
+    for i in range(4):
+        x = (i - 1.5) * KEY_PITCH
+        key = keys.box("Softkey", x, 0, KEY_PITCH - 0.027, 0.026, 0.0085, "Slate", z=0.0010, bevel=0.003)
+        keys.mark("Softkey line", [oblong(x, -0.0153, 0.090, 0.0018)], "Text", 0.0014)
+        control(key, seat, f"Softkey {i + 1}", keys.at(x, 0, 0.0010), "press", keys.n, 0.005)
+
+    # Two latches a side hold the case: let them go and Main slides out on its cables.
+    for i in (-1, 1):
+        cheek = Face(face.at(i * x1, 0, -0.020), face.x * i, face.y)
+        for y in (0.085, -0.085):
+            latch(cheek, 0, y, i * pi / 2, 1.15)
+        # Behind it, a bracket runs back to a bar between the two rails.
+        u = s0 + i * 0.300
+        box("Main mount", (0.050, 0.012, 0.300), cab(u, 1.5255, 0.5375), "Slate", bevel=0)
+        back = face.at(i * 0.300, 0, -0.140) - cab(0, 0, 0)
+        strip("Main bracket", [cab(*back), cab(u, 1.526, back.z)], 0.036, 0.014, "Slate", (0, 0, 1))
+        # Its cables drop from the top of the case to a socket on the body.
+        top, socket = face.at(i * 0.200, 0.120, -0.135), cab(s0 + i * 0.160, 1.70, 0.625)
+        plug(top, top - face.n * 0.055, 0.017)
+        cyl("Frame socket", 0.030, 0.016, socket, (0, 0.337, 0.941), "Slate", verts=10)
+        for k in (-0.010, 0.010):
+            tube("Main cable", [top + Vector((k * 0.6, 0, 0)) - face.n * 0.045, top + Vector((k, 0, 0.010)) - face.n * 0.100, socket + Vector((k, 0, 0.060)), socket + Vector((k, 0, 0))],
+                 0.0075, "Gasket", seg=5, bend=0.05, fine=False)
+
+
+def wing(seat, side):
+    """The screen beside Main, swung in on its arm: the outboard one is the higher, and has the grab handle."""
+    s0, (w, h) = SEATS[seat], WING
+    outboard = side * s0 > 0
+    name, turn, half = "Left" if side < 0 else "Right", radians(WING_TURN), w / 2 + 0.016
+    face = facing(s0 + side * (WING_ROOT[0] + half * cos(turn)), WING_ROOT[1] - half * sin(turn), WING_HIGH[outboard], -side * WING_TURN, WING_TILT)
+    # The free edge is the wide one, for the screws, and its corners are the ones cut.
+    sides = (0.010, 0.032) if side > 0 else (0.032, 0.010)
+    x0, x1, y0, y1 = housing(face, "Wing", WING, (*sides, 0.013, 0.013), 0.013, 0.085, 0.045, (*sides, *sides[::-1]), square=0.36)
+    screen(face, seat, name, 0, 0, w, h, 0.001)
+    root, tip = (x0, x1) if side > 0 else (x1, x0)
+    for y in (y1 - 0.052, y0 + 0.052):
+        thumb_screw(face, tip - side * 0.016, y, 0.013)
+    solid("Wing brow", [face.at(x, y1 + y, z) for x in (x0 + 0.014, x1 - 0.014) for y, z in ((-0.010, 0), (0.001, 0), (0.0035, 0.036), (-0.003, 0.036))],
+          "Hull graphite", 0.0025)
+
+    # The arm: a post held off the upright, two links that swing on it, and the lever that locks them.
+    back = face.at(root + side * 0.030, 0, -0.075) - cab(0, 0, 0)
+    u, d = s0 + side * (UPRIGHT + 0.010), RAIL_D - 0.038
+    rod("Wing arm post", cab(u, d, back.z - 0.135), cab(u, d, back.z + 0.118), 0.0105, "Titanium", verts=10)
+    for y in (-0.090, 0.078):
+        knuckle = cab(u, d, back.z + y)
+        cyl("Wing arm knuckle", 0.0195, 0.034, knuckle, (0, 0, 1), "Hull graphite", verts=10)
+        # The bracket and the link lie one over the other in the knuckle.
+        strip("Wing arm link", [knuckle + Vector((0, 0, 0.007)), face.at(root + side * 0.055, y, -0.074)], 0.012, 0.026, "Slate", (0, 0, 1))
+        strip("Wing arm bracket", [knuckle - Vector((0, 0, 0.007)), cab(s0 + side * UPRIGHT, 1.566, back.z + y - 0.007)], 0.012, 0.026, "Slate", (0, 0, 1))
+    lock = cab(u, d, back.z - 0.012)
+    cyl("Wing arm lock", 0.0165, 0.022, lock, (0, 0, 1), "Slate", verts=10)
+    strip("Wing arm lever", [lock, lock + Vector((-side * 0.006, -0.030, 0.004)), lock + Vector((-side * 0.010, -0.052, -0.012))], 0.014, 0.007, "Livery", (1, 0, 0))
+    # A stay from the wing's back to the top rail keeps it from drumming.
+    a, b = face.at(tip - side * 0.110, -0.040, -0.080), cab(s0 + side * 0.70, RAIL_D, RAILS[0])
+    rod("Wing stay sleeve", a, a.lerp(b, 0.55), 0.0105, "Hull graphite", verts=8)
+    rod("Wing stay", a.lerp(b, 0.50), b, 0.0070, "Titanium", verts=6)
+
+    if outboard:
+        Face(face.at(tip, 0, -0.011), face.x * side, face.y).grab("Grab handle", (0, -0.112), (0, 0.112), off=0.040, r=0.0115)
+    else:
+        pull_tab(face, (tip - side * 0.016, -0.040), (tip - side * 0.016, 0.040), 0.013, 0.013, 0.013)
+    # Under the glass: the dimmer, and the seat's name on its outboard wing.
+    chin = face.moved(0, y0 - 0.013, 0.004)
+    chin.box("Wing chin", 0, 0, w - 0.020, 0.030, 0.014, "Hull graphite", z=-0.014, bevel=0.003)
+    knob(chin, side * 0.135, 0, 0.0095, turn=40)
+    chin.text("DIM", side * 0.098, 0, 0.0085)
+    if outboard:
+        chin.text(seat.upper(), -side * 0.060, 0, 0.015)
+    # Between Main and the wing: two cables down the body, behind the rails.
+    for k, mat in ((-0.010, "Gasket"), (0.010, "Slate")):
+        x = s0 + side * 0.440 + k
+        tube("Frame cable", [cab(x, 1.625, 0.610), cab(x, 1.587, 0.590), cab(x, 1.587, 0.370), cab(x, 1.625, 0.350)], 0.0070, mat, seg=5, bend=0.012, fine=False)
+    for w_ in (0.555, 0.455):
+        box("Frame cable clip", (0.044, 0.024, 0.012), cab(s0 + side * 0.440, 1.590, w_), "Hull graphite", bevel=0)
+
+
+def lectern():
+    """Between the seats: the crew's checklist on a narrow stand off the rails, lower than the screens round it."""
+    half, foot, head = 0.111, Vector((1.118, 0.455)), Vector((1.300, 0.752))
+    profile("Lectern", [(1.150, 0.425), tuple(foot), tuple(head), (1.330, 0.745), (1.350, 0.600), (1.250, 0.420)], half, "Plinth enamel", 0.006)
+    profile("Lectern neck", [(1.220, 0.470), (1.300, 0.600), (1.620, 0.560), (1.620, 0.330), (1.330, 0.400)], 0.062, "Hull graphite", 0.008)
+    for w in RAILS:
+        box("Frame clamp", (0.110, 0.042, 0.040), cab(0, RAIL_D, w), "Hull graphite", bevel=0.005)
+    strip("Lectern stay", [cab(0, 1.320, 0.690), cab(0, RAIL_D, 0.664)], 0.050, 0.010, "Slate", (1, 0, 0))
+    middle, way = (foot + head) / 2, (head - foot).normalized()
+    top = Face(cab(0, *middle), (0, -way.y, way.x), (0, way.x, way.y))
+    card = top.moved(0, 0.024)
+    card.box("Checklist card", 0, 0, 0.200, 0.262, 0.002, "Cream", bevel=0)
+    card.box("Checklist clip", 0, 0.130, 0.090, 0.020, 0.009, "Hull graphite", z=0.002, bevel=0.003)
+    for y, title, lines in ((0.092, "DOCKING", ("LINE UP ON THE BERTH", "CLOSE SLOWLY", "LET THE CLAMPS HOLD")),
+                            (-0.030, "CUTTING", ("SCAN THE FACE", "KEEP IN THE WINDOW", "CATCH THE BLOCK"))):
+        card.text(title, -0.086, y, 0.017, "Marking dark", "LEFT", 0.002)
         for i, line in enumerate(lines):
-            card.text(f"{i + 1}  {line}", x, 0.030 - i * 0.030, 0.0105, "Marking dark", "LEFT", 0.002)
-    centre.louvre("Windscreen air outlet", 0, -0.112, 0.300, 0.056, 5)
-    centre.screws(*((i * 0.182, j * (mid - 0.012)) for i in (-1, 1) for j in (-1, 1)))
+            card.text(f"{i + 1}  {line}", -0.086, y - 0.032 - i * 0.0235, 0.0108, "Marking dark", "LEFT", 0.002)
+    card.mark("Checklist rule", [oblong(0, -0.008, 0.172, 0.0015)], "Marking dark", 0.0028)
+    top.louvre("Windscreen air outlet", 0, -0.137, 0.150, 0.034, 3)
+    top.screws(*((i * 0.099, j * 0.160) for i in (-1, 1) for j in (-1, 1)), r=0.004)
+    for i in (-1, 1):
+        cheek = Face(cab(i * half, 1.235, 0.560), (i, 0, 0), (0, 0, 1))
+        latch(cheek, i * 0.055, -0.010)
+        cheek.box("Tie-down keeper", 0, 0.0135, 0.014, 0.010, 0.010, "Hull graphite", bevel=0)
+        ring("Tie-down ring", 0.0135, 0.0024, cheek.at(0, 0, 0.0065), cheek.n, "Titanium", seg=10, minor=5)
 
 
-def ledge():
-    """The lower band's lip: a hand rest across the cab, with four keys under each main screen."""
-    a = Vector(on_band(-1, BAND_HEEL + 0.001))
-    along = Vector((-0.735, -0.678))  # down the ledge's face, towards the crew
-    b = a + along * 0.044
-    normal = (0, along.y, -along.x)
-    profile("Lower band ledge", [tuple(a), tuple(b), (b.x + 0.004, b.y - 0.016), (1.40, 0.385), on_band(-1, BAND_HEEL + 0.001, -0.012)],
-            LOWER_END, "Hull graphite", 0.004)
-    mid = (a + b) / 2
+def sill_tray(side):
+    """The dark tray over the sill's forward end, and a drink bulb in a sprung ring on it, clear of the grab handle above."""
+    solid("Sill tray", [cab(side * u, d, w) for u, d, w in (
+        (side_glass(1.05) - 0.02, 1.05, 0.352), (side_glass(1.05) - 0.115, 1.05, 0.338), (1.795, 1.40, 0.370), (1.680, 1.40, 0.340),
+        (1.785, 1.58, 0.370), (1.680, 1.58, 0.300))], "Hull graphite", 0.008)
+    u, d = side_glass(1.10) - 0.062, 1.10
+    solid("Cup clip post", [cab(side * (u + x), y, w) for x in (-0.014, 0.014) for y in (d + 0.0315, d + 0.0435) for w in (0.330, 0.458)], "Hull graphite", 0.003)
+    middle = cab(side * u, d, 0.432)
+    around = [radians(-135 + 30 * k) for k in range(10)]
+    _autosmooth(strip("Cup clip", [middle + Vector((0.032 * sin(a), 0.032 * cos(a), 0)) for a in around], 0.022, 0.0026, "Titanium", (0, 0, 1)), 50)
+    across = lambda w, r: (middle + Vector((0, 0, w)), Vector((r, 0, 0)), Vector((0, r, 0)))
+    loft("Drink bulb", [across(-0.058, 0.017), across(-0.054, 0.027), across(-0.030, 0.0297), across(0.028, 0.0297), across(0.046, 0.023), across(0.054, 0.0105),
+                        across(0.066, 0.0093)], "Cream", seg=12)
+    loft("Drink bulb spout", [across(0.064, 0.011), across(0.072, 0.011), across(0.076, 0.005), across(0.088, 0.0043)], "Livery", seg=8)
+
+
+def lower_instruments():
+    """Everything below the glass."""
+    frame()
+    # Air for the windscreen, out of the body's top behind each Main.
+    way = Vector((0.46, -0.165)).normalized()
     for seat, s0 in SEATS.items():
-        face = Face(cab(s0, *mid), normal, (0, -along.x, -along.y))
-        face.box("Softkey bed", 0, 0, MAIN_WIDTH, 0.036, 0.0015, "Gasket", bevel=0)
-        for i in range(4):
-            x = (i - 1.5) * MAIN_WIDTH / 4
-            key = face.box("Softkey", x, 0, 0.138, 0.027, 0.0075, "Slate", z=0.0015, bevel=0.003)
-            face.box("Softkey line", x, -0.0162, 0.090, 0.0018, 0.0006, "Text", z=0.0015, bevel=0)
-            control(key, seat, f"Softkey {i + 1}", face.at(x, 0, 0.0015), "press", face.n, 0.005)
+        outlet = Face(cab(s0, 1.910, 0.5438), (0, -way.y, way.x), (0, way.x, way.y))
+        outlet.box("Windscreen air plate", 0, 0, 0.520, 0.160, 0.005, "Plinth enamel", bevel=0)
+        outlet.louvre("Windscreen air outlet", 0, 0.012, 0.460, 0.085, 4, z=0.005)
+        main_unit(seat)
         for side in (-1, 1):
-            face.screws((side * 0.36, 0), (side * 0.735, 0), r=0.004)
-        face.text(seat.upper(), -SIDE_AT, 0, 0.016)
+            wing(seat, side)
+    lectern()
+    for side in (-1, 1):
+        sill_tray(side)
 
 
-def upper_band():
-    lip, heel = on_band(1, BAND_LIP, -0.012), on_band(1, BAND_HEEL, -0.012)
-    # The body fills the corner between the roof and the windscreen's top frame.
-    taper(profile("Upper band body", [
-        lip, (1.47, 1.790), (1.90, 1.940), (1.90, cab_roof(1.90) + 0.02), (1.32, cab_roof(1.32) + 0.02), (1.32, 2.150), heel],
-        1.4, "Hull graphite", 0.010), lambda d: 1.39 - 0.10 * (d - 1.265))
-    rod("Upper band edge roll", cab(-UPPER_END + 0.045, 1.389, 1.757), cab(UPPER_END - 0.045, 1.389, 1.757), 0.009, "Gasket", verts=10)
+# Above the glass.
 
-    mid = (BAND_HEEL - BAND_LIP - 0.002) / 2
-    middle = (BAND_HEEL + BAND_LIP + 0.002) / 2
-    face = band(1, 0).moved(y=middle, z=-0.012)
-    top = face.moved(z=0.012)
 
-    def plate(x0, x1, name="Upper band plate", cut=0.0):
-        """A removable plate from x0 to x1; `cut` takes its outboard corners off."""
-        outline = [(x0, -mid), (x1 - cut, -mid), (x1, -mid + cut), (x1, mid - cut), (x1 - cut, mid), (x0, mid)]
-        if x0 < 0:
-            outline = [(x0 + cut, -mid), (x1, -mid), (x1, mid), (x0 + cut, mid), (x0, mid - cut), (x0, -mid + cut)]
-        face.plate(name, [p for i, p in enumerate(outline) if p != outline[i - 1]], 0.012, "Plinth enamel")
+def camera_unit(seat):
+    """A seat's camera screen and caution lights in one case, hung from the roof on a yoke."""
+    s0 = SEATS[seat]
+    out = 1 if s0 > 0 else -1
+    face = facing(s0, *CAMERA_AT, tilt=CAMERA_TILT)
+    low, high = CAMERA[0], LIGHTS[1]
+    # The rim is wide outboard, for the knobs, and thin below, for 1.75 m of headroom.
+    x0, x1, y0, y1 = housing(face, "Camera", (MAIN[0], high - low), (*((0.014, 0.052) if out > 0 else (0.052, 0.014)), 0.0075, 0.014), 0.014, 0.120, 0.030,
+                             (0.016,) * 4, y=(low + high) / 2)
+    for name, (lo, hi) in (("Camera", CAMERA), ("Lights", LIGHTS)):
+        screen(face, seat, name, 0, (lo + hi) / 2, MAIN[0], hi - lo, 0.001)
+    face.box("Lights divider", 0, (CAMERA[1] + LIGHTS[0]) / 2, MAIN[0], 0.0085, 0.0024, "Gasket", bevel=0)
+    x = (x1 if out > 0 else x0) - out * 0.027
+    knob(face, x, 0.075, 0.0115, "VIEW", -60, 0.014)
+    knob(face, x, -0.045, 0.0115, "DIM", 45, 0.014)
+    for i in (-1, 1):
+        # The yoke: an arm from a plate on the roof to a friction knob, which holds the unit's tilt.
+        cheek = Face(face.at(x1 if i > 0 else x0, 0.015, -0.050), face.x * i, face.y)
+        u, d, w = cheek.at(0, 0, 0.012) - cab(0, 0, 0)
+        strip("Camera yoke arm", [cab(u, d, w - 0.022), cab(u, d, w + 0.130), cab(u, d + 0.035, cab_roof(d + 0.035) - 0.004)], 0.044, 0.011, "Slate", (0, 1, 0), 0.0015)
+        cyl("Camera yoke boss", 0.026, 0.008, cheek.at(0, 0, 0.0025), cheek.n, "Titanium", verts=12)
+        cyl("Camera yoke washer", 0.033, 0.004, cheek.at(0, 0, 0.0195), cheek.n, "Titanium", verts=14)
+        lobes = [(0.023 * (1 if k % 2 else 0.84), 2 * pi * k / 16) for k in range(16)]
+        cheek.plate("Camera yoke knob", [(r * cos(a), r * sin(a)) for r, a in lobes], 0.020, "Hull graphite", z=0.0215, bevel=0)
+        cheek.spot("Camera yoke knob cap", 0, 0, 0.0092, "Slate", 0.0420)
+        cheek.moved(0, 0, 0, i * radians(20)).mark("Camera yoke pointer", [oblong(0, 0.0148, 0.0037, 0.0088)], "Text", 0.0420)
+        foot = roof_face(u - i * 0.012, d + 0.045)
+        foot.box("Overhead foot", 0, 0, 0.090, 0.110, 0.010, "Hull graphite", bevel=0)
+        foot.screws(*((j * 0.032, k * 0.040) for j in (-1, 1) for k in (-1, 1)), r=0.007, z=0.010)
+        # Its cables go up and over into the roof.
+        top, socket = face.at(i * 0.160, y1 - 0.020, -0.085), roof_face(s0 + i * 0.200, 1.20)
+        plug(top, top + Vector((0, 0.006, 0.045)), 0.014)
+        socket.box("Roof socket", 0, 0, 0.070, 0.046, 0.014, "Slate", bevel=0)
+        for k in (-0.015, 0, 0.015):
+            across = Vector((k, 0, 0))
+            tube("Camera cable", [top + across * 0.4 + Vector((0, 0.004, 0.028)), top + across + Vector((0, 0.004, 0.075)), socket.o + across + Vector((0, 0.060, -0.035)),
+                                 socket.o + across], 0.0068, "Gasket", bend=0.045)
 
-    for seat, s0 in SEATS.items():
-        plate(s0 - 0.3465, s0 + 0.3465)
-        own = band(1, s0)
-        for name, (lo, hi) in (("Camera", CAMERA), ("Lights", LIGHTS)):
-            display(own, seat, name, 0, (lo + hi) / 2, MAIN_WIDTH, hi - lo, rim=0.0045)
-        out = 1 if s0 > 0 else -1
-        x0, x1 = sorted((s0 + out * 0.3505, out * UPPER_END))
-        plate(x0, x1, "Upper band end plate", 0.045)
-        top.screws((s0 + out * 0.372, mid - 0.016), (s0 + out * 0.372, -mid + 0.016))
-        top.box("Cable gland", out * 1.363, 0.085, 0.036, 0.036, 0.010, "Hull graphite", bevel=0.005)
 
-        # Overhead of the space between the seats: each crew member's oxygen mask, behind a lid.
-        lid = top.moved(out * 0.402, 0)
-        plate(*sorted((out * 0.2025, out * 0.5995)), "Mask locker surround")
-        lid.box("Mask locker seal", 0, 0, 0.330, 0.290, 0.002, "Gasket", bevel=0)
-        lid.box("Mask locker lid", 0, 0, 0.320, 0.280, 0.008, "Cabin liner", z=0.002, bevel=0.004)
-        lid.box("Mask locker pull", 0, -0.113, 0.120, 0.024, 0.008, "Livery", z=0.010, bevel=0.004)
-        lid.text("OXYGEN MASK", 0, 0.058, 0.026, "Marking dark", z=0.010)
-        lid.text("PULL DOWN", 0, -0.080, 0.013, "Marking dark", z=0.010)
-        for i in (-1, 1):
-            lid.disc("Mask locker latch", i * 0.128, -0.108, 0.013, 0.004, "Hull graphite", z=0.010, seg=12)
-            lid.box("Mask locker latch slot", i * 0.128, -0.108, 0.018, 0.0035, 0.0015, "Slate", z=0.014, bevel=0)
+def hung_case(name, face, w, h):
+    """A closed case that looks along `face`, on two hangers from the roof."""
+    corner = lambda inset, z, cut: cut_corners(face, -w / 2 + inset, w / 2 - inset, -h / 2 + inset, h / 2 - inset, z, (cut,) * 4)
+    skin(name, [corner(0.020, -0.080, 0.020), corner(0, -0.035, 0.018), corner(0, -0.004, 0.018), corner(0.004, 0, 0.017)], "Plinth enamel", back=True, front=True)
+    for k in (-0.28, 0.28):
+        top = face.at(k * w, h / 2 - 0.030, -0.055)
+        u, d, _ = top - cab(0, 0, 0)
+        strip("Overhead hanger", [top, cab(u, d, cab_roof(d) - 0.004)], 0.032, 0.010, "Slate", face.x)
+        roof_face(u, d).box("Overhead foot", 0, 0, 0.060, 0.060, 0.008, "Hull graphite", bevel=0)
 
-    # The middle: the cabin's air outlet and the tug's name plate.
-    plate(-0.1985, 0.1985)
-    top.louvre("Cabin air outlet", 0, 0.062, 0.310, 0.150, 9)
-    top.box("Name plate", 0, -0.098, 0.250, 0.058, 0.003, "Cream", bevel=0.001)
-    top.text("EEV MERIDIAN", 0, -0.088, 0.020, "Marking dark", z=0.003)
-    top.text("MINING TUG", 0, -0.114, 0.011, "Marking dark", z=0.003)
-    top.screws(*((i * 0.184, j * (mid - 0.014)) for i in (-1, 1) for j in (-1, 1)))
-    top.screws(*((i * 0.116, -0.098) for i in (-1, 1)), r=0.0035, z=0.003)
+
+def mask_locker(seat):
+    """Inboard of the camera: the seat's oxygen mask behind a drop-down lid."""
+    s0 = SEATS[seat]
+    side = -1 if s0 > 0 else 1
+    face = facing(s0 + side * (0.442 + 0.175 * cos(radians(32))), 1.425 - 0.175 * sin(radians(32)), 1.932, -side * 32, -12)
+    hung_case("Mask locker case", face, 0.350, 0.300)
+    w, h = 0.318, 0.272
+    face.box("Mask locker seal", 0, 0, w, h, 0.003, "Gasket", bevel=0)
+    face.box("Mask locker lid", 0, 0, w - 0.010, h - 0.010, 0.016, "Cabin liner", z=0.003, bevel=0.006)
+    for i in (-1, 1):
+        rod("Mask locker hinge", face.at(i * 0.095 - 0.030, h / 2 - 0.003, 0.018), face.at(i * 0.095 + 0.030, h / 2 - 0.003, 0.018), 0.006, "Titanium", verts=8)
+        x, y = i * (w / 2 - 0.036), 0.036 - h / 2
+        lathe("Mask locker latch", [(0.014, 0), (0.014, 0.006), (0, 0.006)], face.at(x, y, 0.019), face.n, "Hull graphite", seg=10)
+        face.mark("Mask locker latch slot", [oblong(x, y, 0.020, 0.004)], "Titanium", 0.0256)
+    face.text("OXYGEN MASK", 0, h * 0.20, 0.025, "Marking dark", z=0.019)
+    face.text("PULL DOWN", 0, -h * 0.20, 0.013, "Marking dark", z=0.019)
+    pull_tab(face, (-0.050, 0.036 - h / 2), (0.050, 0.036 - h / 2), 0.024, 0.022, 0.019)
+
+
+def reading_lamp(seat):
+    """Outboard of the camera: a lamp aimed at the seat's lap."""
+    s0 = SEATS[seat]
+    side = 1 if s0 > 0 else -1
+    face = facing(s0 + side * (0.442 + 0.085 * cos(radians(32))), 1.395 - 0.085 * sin(radians(32)), 2.000, -side * 32, -12)
+    hung_case("Reading lamp case", face, 0.170, 0.235)
+    lathe("Reading lamp seat", [(0.046, 0), (0.046, 0.006), (0.038, 0.012), (0, 0.012)], face.at(0, 0.035), face.n, "Hull graphite", seg=14)
+    ball = face.at(0, 0.035, 0.014)
+    aim = (cab(s0, 0.45, 0.55) - ball).normalized()
+    lathe("Reading lamp", [(0, -0.010), (0.030, -0.010), (0.032, 0.022), (0.030, 0.034), (0.024, 0.034), (0.022, 0.026)], ball, aim, "Slate", seg=14)
+    Face(ball, aim, (0, 0, 1)).spot("Reading lamp lens", 0, 0, 0.0232, "Hot", 0.0265, seg=14)
+    knob(face, 0, -0.062, 0.013, "LAMP", -60)
+
+
+def overhead_middle():
+    """Between the two mask lockers: the cabin's air outlet and the tug's name plate, on a body that fills the roof's corner."""
+    face = facing(0, 1.337, 1.914, tilt=-11)
+    top = face.at(0, 0.150, -0.036).y - SEAT_Y
+    solid("Overhead body", [face.at(x, y, -0.036) for x in (-0.180, 0.180) for y in (-0.130, 0.150)]
+          + [cab(x, d, w) for x in (-0.180, 0.180) for d, w in ((1.62, 1.862), (1.90, 1.945), (1.90, cab_roof(1.90) + 0.02), (top, cab_roof(top) + 0.02))],
+          "Hull graphite", 0.008)
+    face.plate("Overhead plate", [(-0.195, -0.115), (-0.170, -0.140), (0.170, -0.140), (0.195, -0.115), (0.195, 0.165), (-0.195, 0.165)], 0.036, "Plinth enamel",
+               z=-0.036, bevel=0.004)
+    face.louvre("Cabin air outlet", 0, 0.050, 0.290, 0.150, 9)
+    face.box("Name plate", 0, -0.078, 0.240, 0.056, 0.003, "Cream", bevel=0.001)
+    face.text("EEV MERIDIAN", 0, -0.068, 0.019, "Marking dark", z=0.003)
+    face.text("MINING TUG", 0, -0.094, 0.010, "Marking dark", z=0.003)
+
+
+def overhead_instruments():
+    """Everything above the glass."""
+    for seat in SEATS:
+        camera_unit(seat)
+        mask_locker(seat)
+        reading_lamp(seat)
+    overhead_middle()
 
 
 def cab_cables():
-    """Cable runs that tie the bands to the roof, the corner posts and the sills."""
+    """The cable runs along the roof's sides and the foot of the frame, and the light there."""
     for i in (-1, 1):
-        # From the upper band's ends up over the crown and aft along the roof.
+        # Each run goes from one junction box to the other, which take it behind the liner.
         for k, r in ((0.0, 0.010), (0.024, 0.008), (0.044, 0.008)):
-            u = i * (1.322 + k)
-            tube("Roof cable", [cab(u, 1.345, 2.105), cab(u, 1.27, 2.17), cab(u, 1.20, cab_roof(1.20) - r - 0.004),
-                                cab(u, -0.72, cab_roof(-0.72) - r - 0.004)], r, "Gasket", bend=0.05)
-        # The runs end in a junction box on the ceiling, which takes them behind the liner.
-        face = Face(cab(i * 1.344, -0.745, cab_roof(-0.745)), (0, -0.3475, -0.9377), (0, 0.9377, -0.3475))
-        face.box("Roof junction box", 0, 0, 0.118, 0.090, 0.036, "Hull graphite", z=-0.004, bevel=0.005)
-        face.box("Roof junction box lid", 0, 0, 0.096, 0.068, 0.004, "Slate", z=0.032, bevel=0.0015)
-        face.screws(*((x * 0.038, y * 0.024) for x in (-1, 1) for y in (-1, 1)), mat="Hull graphite", z=0.036)
+            tube("Roof cable", [cab(i * (u + k), d, cab_roof(d) - r - 0.004) for u, d in ((1.382, 1.90), (1.382, 1.60), (1.350, 1.24), (1.350, -0.72))],
+                 r, "Gasket", bend=0.05, fine=False)
+        for u, d, long in ((1.372, -0.745, 0.090), (1.404, 1.900, 0.050)):
+            face = roof_face(i * u, d)
+            face.box("Roof junction box", 0, 0, 0.118, long, 0.036, "Hull graphite", z=-0.004, bevel=0.005)
+            if d < 0:
+                face.box("Roof junction box lid", 0, 0, 0.096, 0.068, 0.004, "Slate", z=0.032, bevel=0.0015)
+                face.screws(*((x * 0.038, y * 0.024) for x in (-1, 1) for y in (-1, 1)), mat="Hull graphite", z=0.036)
         for d in (1.05, 0.45, -0.15):
-            face = Face(cab(i * 1.346, d, cab_roof(d)), (0, -0.3475, -0.9377), (0, 0.9377, -0.3475))
-            face.box("Roof cable clip", 0, 0, 0.100, 0.022, 0.026, "Slate", bevel=0.004)
-        # Along the kick panel, under the ledge.
-        for u in (0.12, 0.62, 1.12, 1.58):
-            box("Footwell cable clip", (0.026, 0.030, 0.110), cab(i * u, 1.494, 0.312), "Slate",
-                rot=(-0.57, 0, 0), bevel=0)
-        box("Footwell light", (1.10, 0.022, 0.010), cab(i * 0.90, 1.385, 0.3795), "Hot", rot=(-0.12, 0, 0), bevel=0)
+            roof_face(i * 1.374, d).box("Roof cable clip", 0, 0, 0.100, 0.022, 0.026, "Slate", bevel=0.004)
+        # Along the frame body's foot, into a box at each end.
+        box("Footwell cable box", (0.070, 0.090, 0.130), cab(i * 1.640, 1.655, 0.211), "Hull graphite", bevel=0.005)
+        for u in (0.12, 0.62, 1.12):
+            box("Footwell cable clip", (0.026, 0.030, 0.110), cab(i * u, 1.639, 0.212), "Slate", rot=(-0.57, 0, 0), bevel=0)
     for k in range(3):
-        tube("Footwell cable", [cab(u, 1.475 + 0.0255 * k, 0.345 - 0.034 * k) for u in (-1.70, 1.70)], 0.009, "Gasket")
+        tube("Footwell cable", [cab(u, 1.620 + 0.022 * k, 0.245 - 0.034 * k) for u in (-1.640, 1.640)], 0.009, "Gasket")
 
 
 def sill(side):
-    """The cap along one side's sill, from the bulkhead to the lower band, and what's stowed on it."""
+    """The cap along one side's sill, from the bulkhead to the frame below the windscreen."""
     ends = ((-0.98, 0.40), (1.60, 0.329))
     section_ = lambda d, top: [(side_glass(d) + 0.02, 0.09), (side_glass(d), top), (side_glass(d) - 0.07, top),
                                (side_glass(d) - 0.13, top - 0.05), (side_glass(d) - 0.13, 0.17)]
     solid("Sill cap", [cab(side * u, d, w) for d, top in ends for u, w in section_(d, top)], "Plinth enamel", 0.008)
-    # The corner between the sill and the lower band's end.
-    solid("Band corner gusset", [cab(side * u, d, w) for u, d, w in (
-        (side_glass(1.02) - 0.02, 1.02, 0.355), (side_glass(1.02) - 0.10, 1.02, 0.340), (1.785, 1.375, 0.70), (1.70, 1.375, 0.42),
-        (1.785, 1.45, 0.70), (side_glass(1.40) - 0.01, 1.40, 0.33), (1.70, 1.46, 0.33))], "Hull graphite", 0.008)
 
 
 def repair_panels(seat):
@@ -1110,31 +1401,36 @@ def bus_panel(face, seat, name):
         control(lever, "Bus", f"Breaker {bus}{i + 1}", hinge.o, "toggle", face.x, pi - 2 * BREAKER_LEAN)
         face.text(f"{i + 1} {CIRCUITS[i]}", x, -0.1145, 0.0105)
     for i in range(6):
-        face.box("Breaker guard", (i - 2.5) * pitch, row, 0.0035, 0.076, 0.022, "Slate", bevel=0)
+        face.box("Breaker guard", (i - 2.5) * pitch, row + 0.003, 0.0035, 0.070, 0.022, "Slate", bevel=0)
 
 
 def pressure_panel(face, seat, name):
-    """Three quarter-turn valves on their pipes. A handle in line with its pipe is open, and lies over
-    two yellow flags; a shut valve's lies across the pipe and uncovers them."""
+    """A quarter-turn lever for each pressure hatch, on the duct that joins the rooms either side of it.
+
+    A lever in line with the duct has its hatch open, and lies over two yellow flags; a shut
+    hatch's lever stands across the duct and uncovers them.
+    """
     display(face, seat, name, 0, 0.049, 0.276, 0.106)
-    row, pitch = -0.066, 0.092
-    for i in range(3):
-        x = (i - 1) * pitch
-        rod("Valve pipe", face.at(x, row - 0.058, 0.004), face.at(x, row + 0.050, 0.004), 0.007, "Slate", verts=8)
-        face.disc("Valve body", x, row, 0.021, 0.014, "Hull graphite", seg=12, bevel=0.002)
-        seat_ = face.moved(x, row, 0.0145)
-        handle = loft("Valve handle", [(seat_.at(0, y, 0.0075), seat_.x * a, seat_.n * b) for y, a, b in (
-            (-0.036, 0.0040, 0.0035), (-0.034, 0.0070, 0.0060), (-0.012, 0.0070, 0.0065), (0.0, 0.0120, 0.0070), (0.012, 0.0070, 0.0065),
-            (0.034, 0.0070, 0.0060), (0.036, 0.0040, 0.0035))], "Livery", seg=8, power=5)
-        control(handle, "Pressure", f"Valve {i + 1}", seat_.o, "turn", face.n, radians(90))
-        for y in (-0.0270, 0.0270):
-            face.box("Valve flag mount", x, row + y, 0.0110, 0.0110, 0.0066, "Hull graphite", z=0.0078, bevel=0)
-            face.box("Valve flag", x, row + y, 0.0084, 0.0095, 0.0006, "Flag", z=0.0144, bevel=0)
-        for dx, dy, w, h in ((0, 0.0415, 0.004, 0.006), (0, -0.0415, 0.004, 0.006), (0.0455, 0, 0.004, 0.003)):
-            lift = 0.0112 if dx == 0 else 0  # on the pipe, or on the plate beside it
-            face.box("Valve position tick", x + dx, row + dy, w, h, 0.0012, "Text", z=lift, bevel=0)
-        face.text(str(i + 1), x - 0.030, row + 0.026, 0.017)
-        face.text("SHUT", x + 0.0425, row + 0.0175, 0.0085)
+    row = -0.066
+    rod("Hatch duct", face.at(-0.136, row, 0.006), face.at(0.136, row, 0.006), 0.009, "Slate", verts=8)
+    for x in (-0.132, 0.0, 0.132):
+        face.box("Hatch duct clamp", x, row, 0.010, 0.030, 0.017, "Hull graphite", bevel=0)
+    for i, (x, rooms) in enumerate(((-0.068, "COCKPIT\u2013CABIN"), (0.068, "CABIN\u2013TUNNEL"))):
+        face.disc("Hatch lever seat", x, row, 0.024, 0.017, "Hull graphite", seg=14, bevel=0.002)
+        hub = face.moved(x, row, 0.0175)
+        lever = loft("Hatch lever", [(hub.at(k, 0, 0.0075), hub.y * a, hub.n * b) for k, a, b in (
+            (-0.040, 0.0045, 0.0035), (-0.038, 0.0080, 0.0060), (-0.013, 0.0080, 0.0065), (0.0, 0.0135, 0.0070), (0.013, 0.0080, 0.0065),
+            (0.038, 0.0080, 0.0060), (0.040, 0.0045, 0.0035))], "Livery", seg=8, power=5)
+        control(lever, "Pressure", f"Valve {i + 1}", hub.o, "turn", face.n, radians(90))
+        for k in (-0.0305, 0.0305):
+            face.box("Hatch flag mount", x + k, row, 0.0120, 0.0125, 0.0070, "Hull graphite", z=0.0105, bevel=0)
+            face.box("Hatch flag", x + k, row, 0.0105, 0.0096, 0.0006, "Flag", z=0.0175, bevel=0)
+        # Each word is at the end of its own tick: OPEN over the duct, SHUT above the lever's seat.
+        face.box("Hatch position tick", x + 0.0445, row, 0.006, 0.004, 0.0012, "Text", z=0.0145, bevel=0)
+        face.box("Hatch position tick", x, row + 0.0400, 0.004, 0.006, 0.0012, "Text", bevel=0)
+        face.text("OPEN", x + 0.0445, row + 0.0190, 0.0080)
+        face.text("SHUT", x, row + 0.0495, 0.0075)
+        face.text(rooms, x, -0.1213, 0.0110)
     face.text("IN LINE: OPEN", 0.128, 0.1215, 0.0105, align="RIGHT")
 
 
@@ -1355,9 +1651,8 @@ def overhead():
 
 
 def cab_interior():
-    lower_band()
-    ledge()
-    upper_band()
+    lower_instruments()
+    overhead_instruments()
     cab_cables()
     stowage()
     overhead()
