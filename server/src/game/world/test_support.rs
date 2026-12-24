@@ -162,6 +162,17 @@ pub fn cut_block(world: &mut World, player: PlayerId, rock: EntityId) -> EntityI
     world.rocks.blocks().next().unwrap().0
 }
 
+/// Crazes the face of `rock` in front of `player`'s tug with the auto-crazer
+/// until it is cracked.
+pub fn crack_face(world: &mut World, player: PlayerId, rock: EntityId) {
+    world.cutter_job(player, CutterJob::Auto { on: true });
+    world.cutter_job(player, CutterJob::Scan { rock });
+    world.cutter_job(player, CutterJob::Craze { rock });
+    assert!(matches!(ship(world, player).laser.job(), Job::Crazing(_)), "the crazing should start");
+    let cracked = world.harvest.sites().len() + 1;
+    assert!(step_until(world, 180.0, |w| w.harvest.sites().len() == cracked), "the face never cracked");
+}
+
 /// Puts `player`'s tug at rest in the middle of the delivery zone, under the bay.
 pub fn park_at_dock(world: &mut World, player: PlayerId) {
     let dock = world.mothership.dock_centre();

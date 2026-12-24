@@ -6,10 +6,12 @@ use glam::{DQuat, DVec3};
 
 use super::World;
 use super::docking::Dock;
+use super::harvest::DRONE_SADDLES;
 use super::window::{STOP, begin_stop, new_expedition};
 use crate::game::burn_window::BurnWindow;
 use crate::game::campaign::{Lines, Phase, StagePlan};
 use crate::game::field::{self, Rng};
+use crate::game::harvesters::{Harvest, HarvestConfig};
 use crate::game::rocks::{self, Rocks};
 use crate::protocol::{DepartureState, MissionPhase, Tonnes, WaitRecord};
 
@@ -32,7 +34,7 @@ pub(super) struct Mission {
     pub(super) window: BurnWindow,
     /// Unloaded from the tugs, standard tonnes.
     pub(super) delivered: Tonnes,
-    /// What the Meridian's drones brought in during waits.
+    /// What waits brought in besides water, which the harvest's tanks hold.
     pub(super) brought_in: Lines,
     pub(super) propellant_issued: f64,
     /// Nickel-iron the bay has worked into the tugs' repairs, t.
@@ -112,14 +114,23 @@ impl World {
             self.rocks.add_parent(id, rocks::parent_from(id, rock, &mut spin));
         }
 
+        self.lay_water_line(&plan);
         self.mission = Mission::new(BurnWindow::new(plan));
         self.start_vote.clear();
         self.renew_vote.clear();
         // A Meridian that comes late finds the swarm already wider.
-        self.spread_belt([1.0, self.mission.window.spread()]);
+        self.spread_belt(self.mission.window.spread());
         self.berth_tugs();
         self.ready_systems(seed);
         self.campaign_changed();
+    }
+
+    /// The water line for the stop `plan` describes: every drone in its cell,
+    /// no face cracked, and in the tanks what the Meridian arrives with.
+    pub(super) fn lay_water_line(&mut self, plan: &StagePlan) {
+        let config = HarvestConfig::for_plan(plan, self.quota_scale);
+        self.harvest = Harvest::new(config, self.mothership.to_world(DRONE_SADDLES[0]));
+        self.harvest_sent = None;
     }
 
     /// Leaves nothing around the mothership, which rests at the origin. The
@@ -221,8 +232,7 @@ mod tests {
 
     /// Fills every line to its target, and docks everyone.
     fn ready_to_leave(world: &mut World) {
-        let targets = Lines { water: 0.3, nickel_iron: 120.0, pgm_ore: 90.0, ..Lines::ZERO };
-        world.mission.brought_in += targets;
+        world.bring_in(Lines { water: 19.6, nickel_iron: 75.0, pgm_ore: 70.0, ..Lines::ZERO });
         for ship in world.ships.values_mut().filter(|s| s.is_crewed()) {
             ship.dock = Dock::Docked;
         }
@@ -246,7 +256,7 @@ mod tests {
         assert_eq!(s.cargo, Tonnes::default());
         assert!((s.delivered.iron - 7.0).abs() < 1e-9);
         let iron = world.mission.departure.as_ref().unwrap().lines[1];
-        assert!((iron.held - 127.0).abs() < 1e-9 && (iron.surplus - 7.0).abs() < 1e-9, "it counts at the burn");
+        assert!((iron.held - 82.0).abs() < 1e-9 && (iron.surplus - 7.0).abs() < 1e-9, "it counts at the burn");
     }
 
     #[test]

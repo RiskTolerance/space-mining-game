@@ -4,6 +4,7 @@ import { SETTLE_TIME } from "../game/deck";
 import { TugJets } from "../game/jets";
 import type { BoardState } from "../net/protocol/BoardState";
 import type { CampaignState } from "../net/protocol/CampaignState";
+import type { HarvestState } from "../net/protocol/HarvestState";
 import type { LeaveReason } from "../net/protocol/LeaveReason";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { MissionState } from "../net/protocol/MissionState";
@@ -59,6 +60,7 @@ function tug({ ship, ...rest }: Change = {}): Heard {
     rules: RULES,
     mission: MISSION,
     campaign: null,
+    harvest: null,
     meridianDrive: 0,
     throttle: 0,
     jets: undefined,
@@ -238,6 +240,39 @@ describe("Ears", () => {
     expect(panOf(cues[0]!.from!, "pilot", 0)).toBeGreaterThan(0.3);
     const port = ears.listen(tug(), [struck(5, -20)], 0.1)[0]!;
     expect(panOf(port.from!, "pilot", 0)).toBeLessThan(-0.3);
+  });
+
+  it("snaps as ice comes loose under its own beam, and lets go once for the face", () => {
+    const crazing = (loose: number[]) => firing({ craze: { loose } } as never);
+    const faces = [crazing([0, 0]), crazing([1, 0]), crazing([1, 0]), crazing([3, 5])];
+    expect(
+      heardIn(still(), faces).map((cues) => cues.filter((c) => c === "iceCrack").length),
+    ).toEqual([0, 1, 0, 1]);
+
+    const cracked = (ship: number): MiningEvent => ({
+      kind: "faceCracked",
+      ship,
+      rock: 9,
+      at: [0, 0, 0],
+      water: 3500,
+    });
+    expect(heardIn(still(), [tug(), tug()], [cracked(1)])[1]).toEqual(["faceCrack", "toneFree"]);
+    expect(heardIn(still(), [tug(), tug()], [cracked(2)])[1]).toEqual([]);
+  });
+
+  it("feels a drone land on the Meridian only while clamped to her, and not over a wait", () => {
+    const line = (...phases: string[]) =>
+      ({ drones: phases.map((phase) => ({ phase })) }) as unknown as HarvestState;
+    const [flying, landed] = [line("inbound", "holding"), line("unloading", "holding")];
+    const at = (harvest: HarvestState, dock: ShipState["dock"], mission = MISSION) =>
+      tug({ ship: { dock }, harvest, mission });
+    const lands = (...heard: Heard[]) =>
+      heardIn(still(), heard)
+        .flat()
+        .filter((c) => c === "droneLands").length;
+    expect(lands(at(flying, "docked"), at(landed, "docked"), at(landed, "docked"))).toBe(1);
+    expect(lands(at(flying, "out"), at(landed, "out"))).toBe(0);
+    expect(lands(at(flying, "docked"), at(landed, "docked", { ...MISSION, ...WAITED }))).toBe(0);
   });
 
   it("announces a rock in reach once, not each time the sights cross one", () => {

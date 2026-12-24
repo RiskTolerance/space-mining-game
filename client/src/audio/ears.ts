@@ -5,6 +5,7 @@ import { JETS } from "../game/jets";
 import { bingo } from "../game/propellant";
 import { totalTonnes } from "../game/resources";
 import type { CampaignState } from "../net/protocol/CampaignState";
+import type { CrazeState } from "../net/protocol/CrazeState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { PlayerId } from "../net/protocol/PlayerId";
@@ -135,6 +136,28 @@ export class Ears {
       if (this.rested("beam", BEAM_REST)) cues.push({ shot, from: PLACES.cutter });
     }
 
+    // Ice coming loose under the tug's own beam throws vapour at the hull.
+    const [before, face] = [was.cutting.craze, ship.cutting.craze];
+    const fresh = before && face ? looseCells(face) - looseCells(before) : 0;
+    if (fresh > 0) {
+      cues.push({
+        shot: "iceCrack",
+        strength: Math.min(0.4 + 0.2 * fresh, 1),
+        from: PLACES.cutter,
+      });
+    }
+
+    // A drone landing on the Meridian's intake is felt through her clamps.
+    // After a wait the drones are simply somewhere else.
+    if (
+      was.dock === "docked" &&
+      ship.dock === "docked" &&
+      !waited(last, now) &&
+      droneLanded(last, now)
+    ) {
+      cues.push({ shot: "droneLands", from });
+    }
+
     if (now.scan && now.scan !== last.scan && scanKey(now.scan) !== scanKey(last.scan)) {
       cues.push({ shot: "toneScan" });
     }
@@ -232,6 +255,9 @@ export class Ears {
       case "blockFreed":
         cues.push({ shot: "toneFree" });
         break;
+      case "faceCracked":
+        cues.push({ shot: "faceCrack", from: PLACES.cutter }, { shot: "toneFree" });
+        break;
       case "despun":
         cues.push({ shot: "toneCalm" });
         break;
@@ -260,6 +286,22 @@ export class Ears {
     this.mark(name);
     return rested;
   }
+}
+
+/** How many cells of a face being crazed are loose. */
+function looseCells({ loose }: CrazeState): number {
+  let cells = 0;
+  for (const row of loose) for (let bits = row; bits; bits &= bits - 1) cells++;
+  return cells;
+}
+
+/** Whether a drone took a saddle at the Meridian's intake between two frames. */
+function droneLanded(last: Heard, now: Heard): boolean {
+  if (last.harvest === now.harvest || !last.harvest || !now.harvest) return false;
+  const before = last.harvest.drones;
+  return now.harvest.drones.some(
+    ({ phase }, i) => phase === "unloading" && before[i]?.phase !== "unloading",
+  );
 }
 
 /** Whether an agreed wait went by between two frames. */

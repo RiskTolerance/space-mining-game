@@ -346,7 +346,7 @@ impl World {
     /// What the Meridian may spend on repairs: the board's nickel-iron, or in
     /// the shop the banked stock's, and the campaign's spares. Nothing while
     /// she is departing.
-    fn stock(&self) -> RepairStock {
+    pub(super) fn stock(&self) -> RepairStock {
         let ledger = self.campaign.ledger();
         let nickel_iron = match self.mission.phase {
             MissionPhase::OnStation => self.held().nickel_iron,
@@ -529,12 +529,12 @@ impl World {
 mod tests {
     use super::*;
     use crate::game::campaign::Lines;
-    use crate::game::maintenance::FaultKind;
+    use crate::game::maintenance::{FaultKind, Fit};
     use crate::game::saves::Save;
     use crate::game::world::WorldConfig;
     use crate::game::world::test_support::*;
     use crate::protocol::{
-        Circuit, CutterJob, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage,
+        Blocked, Circuit, CutterJob, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage,
         SystemStatus,
     };
 
@@ -610,6 +610,24 @@ mod tests {
         assert!(film > 0.01 && frost == 0.0 && grit == 0.0, "{:?}", optics.deposits);
         let SystemPage::Jets(jets) = tug.systems.page(TugSystem::Jets) else { panic!() };
         assert!(jets.duty > 0.5 && jets.temps[0] > 320.0, "holding the beam on its spot works the jets");
+    }
+
+    #[test]
+    fn the_auto_cutter_rests_a_hot_heat_sink_and_finishes_the_block() {
+        let mut world = world();
+        join(&mut world, P1);
+        // A small sink, so one nickel-iron block fills it.
+        ship_mut(&mut world, P1).systems.set_fit(Fit::STOCK.scaled(0.3, 1.0));
+        let rock = nearest_rock(&world, Resource::Iron);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 30.0);
+        start_cut(&mut world, P1, rock);
+        let resting = |w: &World| ship(w, P1).blocked == Some(Blocked::Cooling);
+        assert!(step_until(&mut world, 120.0, resting), "the sink never filled");
+        assert!(ship(&world, P1).effects.cutter_power > 0.9, "the beam stops before the derate weakens it");
+        assert!(step_until(&mut world, 60.0, |w| ship(w, P1).beam_on), "the sink cooled and the beam stayed off");
+        // Firing on at the power the radiators can carry would never clear the kerf.
+        assert!(step_until(&mut world, 600.0, |w| w.rocks.blocks().count() > 0), "no block came free");
     }
 
     #[test]
@@ -1051,7 +1069,7 @@ mod tests {
             let mut world = world();
             world.add_player(P1);
             for _ in 1..stops {
-                world.mission.brought_in = Lines { water: 5.0, nickel_iron: 500.0, pgm_ore: 500.0, ..Lines::ZERO };
+                world.bring_in(Lines { water: 20.0, nickel_iron: 500.0, pgm_ore: 500.0, ..Lines::ZERO });
                 world.step(DT);
                 assert!(world.vote_leave(P1, true));
                 fly_on(&mut world);

@@ -10,7 +10,7 @@ import { ControlRegistry } from "./game/cab-controls";
 import { registerCabControls } from "./game/cab-features";
 import { Controls } from "./game/controls";
 import { Head } from "./game/head";
-import { dockEmphasis, dockPoint, hudState, markerInput } from "./game/hud";
+import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./game/hud";
 import { JetWorks } from "./game/jets";
 import { Session } from "./game/session";
 import { findTarget } from "./game/targeting";
@@ -93,6 +93,10 @@ loadModel("meridian")
   .then((model) => view.setMeridianModel(model))
   .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
 
+loadModel("clamshell")
+  .then((model) => view.setDroneModel(model))
+  .catch((err: unknown) => console.error("Couldn't load the harvester drone model", err));
+
 watchActivity(window, () => session.send({ type: "active" }));
 window.addEventListener("blur", () => controls.release());
 document.addEventListener("visibilitychange", () => {
@@ -152,6 +156,7 @@ view.start((dt, now) => {
       gaze: head.look.gaze,
       jets,
       field: session.field,
+      harvest: session.harvest,
       tickSeconds: session.tickSeconds,
       dockEmphasis: dockEmphasis(s),
     },
@@ -174,10 +179,14 @@ view.start((dt, now) => {
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);
   const ownJets = s.myShip ? jets.of(s.myShip.id) : undefined;
-  audio.update(hear(s, ownJets, head.look.yaw, target, session.upkeep.at(now)), events, dt);
+  audio.update(
+    hear(s, ownJets, head.look.yaw, target, session.harvest, session.upkeep.at(now)),
+    events,
+    dt,
+  );
 
   const dock = dockPoint(s);
-  ui.markers = buildMarkers(view, markerInput(s, target, dock));
+  ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)));
   if (now - lastHudAt < HUD_REFRESH_MS) return;
   lastHudAt = now;
   ui.hud = hudState(s, session, view, target, dock);

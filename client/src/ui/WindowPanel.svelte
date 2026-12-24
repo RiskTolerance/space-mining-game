@@ -1,17 +1,20 @@
 <script lang="ts">
   import { dayCount, formatAboard, formatNeeded, LINE_INFO } from "../game/board";
+  import HarvestLines from "./HarvestLines.svelte";
   import Key from "./Key.svelte";
   import Panel from "./Panel.svelte";
-  import type { BoardState } from "./state.svelte";
+  import type { BoardState, HarvestView } from "./state.svelte";
 
   interface Props {
     board: BoardState;
+    /** The ice drones' work, once the server has said. */
+    harvest: HarvestView | null;
     /** Opens the departure board; null while our tug isn't docked. */
     onopen: (() => void) | null;
   }
 
-  /** What to bring home and how long the window has left: all a pilot needs of the board. */
-  let { board, onopen }: Props = $props();
+  /** What to bring home, how long the window has left and what the drones are at: all a pilot needs. */
+  let { board, harvest, onopen }: Props = $props();
 
   const closing = $derived(board.daysLeft < 5);
 </script>
@@ -45,6 +48,9 @@
       </div>
     </div>
   {/each}
+  {#if harvest && harvest.limit !== "off"}
+    <HarvestLines {harvest} />
+  {/if}
   {#if onopen}
     <button
       type="button"

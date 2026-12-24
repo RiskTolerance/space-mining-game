@@ -126,6 +126,14 @@ export class Actions {
           this.cutterJob(s, { kind: "kerf", rock: s.scan.rock, block: action.block });
         }
         break;
+      case "craze":
+        // The same key opens the job and calls it done, which the server
+        // refuses until enough of the face is loose.
+        if (myShip?.cutting.mode === "crazing") this.cutterJob(s, { kind: "finish" });
+        else if (s.scan && myShip?.cutting.crazeCheck === "ready") {
+          this.cutterJob(s, { kind: "craze", rock: s.scan.rock });
+        }
+        break;
       case "autoCutter":
         if (myShip) this.cutterJob(s, { kind: "auto", on: action.on ?? !myShip.cutting.auto });
         break;

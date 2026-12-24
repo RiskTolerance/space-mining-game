@@ -1,3 +1,4 @@
+import type { DroneView, FaceView, HarvestView } from "../game/harvest";
 import type { Outlook } from "../game/session";
 import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
@@ -43,6 +44,9 @@ export type { CatchCheck } from "../net/protocol/CatchCheck";
 export type { BlockPlanState } from "../net/protocol/BlockPlanState";
 export type { SegmentState } from "../net/protocol/SegmentState";
 export type { CutterState } from "../net/protocol/CutterState";
+export type { AsteroidState } from "../net/protocol/AsteroidState";
+export type { CrazeCheck } from "../net/protocol/CrazeCheck";
+export type { CrazeState } from "../net/protocol/CrazeState";
 export type { DockPhase } from "../net/protocol/DockPhase";
 export type { Regime } from "../net/protocol/Regime";
 export type { BayJob } from "../net/protocol/BayJob";
@@ -71,7 +75,10 @@ export type { ProbeReading, SystemLogEntry, SystemsView } from "./systems/view";
 export type {
   CampaignState,
   Catalogue,
+  DroneView,
   EntityId,
+  FaceView,
+  HarvestView,
   MissionState,
   Outlook,
   PlayerId,
@@ -194,6 +201,11 @@ export interface HudState {
   catalogue: Catalogue | null;
   /** What the expedition owns, holds and researches; null until the server first says. */
   campaign: CampaignState | null;
+  /**
+   * The cracked ice faces and which drone works where; null until the server
+   * first says. Everything the UI shows of the harvest comes from here.
+   */
+  harvest: HarvestView | null;
   /** Speed of the tug we're aboard, m/s. */
   speed: number;
   target: Target | null;
@@ -254,6 +266,17 @@ export interface MarkerView {
     urgent: boolean;
     label: string;
   } | null;
+  /** The cracked ice faces with ice left on them. */
+  faces: {
+    number: number;
+    x: number;
+    y: number;
+    /** The face looks away from the player: its rock is in between. */
+    hidden: boolean;
+    label: string;
+    /** How the face is doing, for one near the middle of the view. */
+    detail: string | null;
+  }[];
   /** Name tags on the other tug. */
   tags: { tug: number; x: number; y: number; label: string }[];
 }
@@ -270,6 +293,7 @@ const EMPTY_HUD: HudState = {
   outlook: null,
   catalogue: null,
   campaign: null,
+  harvest: null,
   speed: 0,
   target: null,
   seat: null,
@@ -293,5 +317,6 @@ const NO_MARKERS: MarkerView = {
   spot: null,
   despinAim: null,
   waypoint: null,
+  faces: [],
   tags: [],
 };

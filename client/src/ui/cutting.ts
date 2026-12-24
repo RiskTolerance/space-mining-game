@@ -1,4 +1,4 @@
-import type { Blocked, CatchCheck, CutterState, Regime } from "./state.svelte";
+import type { Blocked, CatchCheck, CrazeCheck, CutterState, Regime } from "./state.svelte";
 
 /** The catch cue, and the bracket on a free block, show once it is this close to the deck, m. */
 export const CATCH_NEAR = 40;
@@ -25,6 +25,19 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
     pilot: "Boosting · the beam is paused",
     cutter: "Your pilot is boosting · the beam is paused",
   },
+  cooling: {
+    pilot: "Heat sink hot · the auto-cutter waits until it cools",
+    cutter: "Heat sink hot · the auto-cutter waits until it cools",
+  },
+};
+
+/** Whether an ice face can be crazed for the drones, and why not. */
+export const CRAZE_CHECK: Record<CrazeCheck, string> = {
+  ready: "Craze the whole face · loose ice for the drones",
+  noDrones: "The Meridian has no ice drones at this stop",
+  noFacesLeft: "Every face of this rock is cracked",
+  alreadyCracked: "This face is cracked already",
+  taken: "The other tug is crazing this face",
 };
 
 /** What the beam is doing to the face: a word, and what to do about it. */

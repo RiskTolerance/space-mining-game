@@ -77,6 +77,15 @@
         tone: c.regime === "window" ? "active" : "idle",
       };
     }
+    if (c.mode === "crazing") {
+      if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "warn" };
+      const done = c.progress >= rules.minLoose ? " · 4 to call it done" : "";
+      const auto = c.auto ? " · auto-cutter" : "";
+      return {
+        text: `Crazing · ${Math.round(c.progress * 100)}% loose${cutter ? done : ""}${auto}`,
+        tone: c.firing ? "active" : "idle",
+      };
+    }
     if (c.mode === "despin") {
       if (mustMoveRound(c)) {
         return {
@@ -110,8 +119,10 @@
     }
     if (scan && scan.blocks.length > 0) {
       const name = RESOURCE_INFO[scan.resource].name;
+      const offers =
+        c.crazeCheck === "ready" ? "4 to craze · 1–3 to cut a block" : "1–3 to cut a block";
       return cutter
-        ? { text: `${name} face scanned · 1–3 to cut a block`, tone: "ready" }
+        ? { text: `${name} face scanned · ${offers}`, tone: "ready" }
         : { text: `${name} face scanned · your cutter picks a block`, tone: "idle" };
     }
     if (target?.inRange && target.inArc) {

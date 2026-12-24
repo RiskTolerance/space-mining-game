@@ -61,6 +61,7 @@
     {#if hud.mission && working && !covered}
       <WindowPanel
         board={hud.mission.board}
+        harvest={hud.harvest}
         onopen={docked ? () => ui.act({ kind: "openPanel", panel: "board" }) : null}
       />
     {/if}
@@ -91,7 +92,13 @@
         <PilotCues ship={myShip} rules={hud.rules} target={hud.target} scan={hud.scan} {cutter} />
       {/if}
       {#if cutter && flying}
-        <CutterPanel ship={myShip} scan={hud.scan} hands={seat === "cutter"} />
+        <CutterPanel
+          ship={myShip}
+          scan={hud.scan}
+          rock={hud.target?.asteroid ?? null}
+          minLoose={hud.rules.minLoose}
+          hands={seat === "cutter"}
+        />
       {/if}
     {/if}
     {#if !covered}

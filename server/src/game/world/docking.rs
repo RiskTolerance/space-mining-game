@@ -16,8 +16,9 @@ use glam::{DMat3, DQuat, DVec3};
 use super::flight::HULL_PROBES;
 use super::ship::Ship;
 use super::{Mothership, World};
+use crate::game::burn_window::TONNES_PER_KILOTONNE;
 use crate::game::meridian::{self, LAYOUT, Pose};
-use crate::protocol::{DockPhase, PlayerId, Seat};
+use crate::protocol::{DockPhase, PlayerId, Resource, Seat};
 
 /// A berth catches its own tug within this of it, m. The bay's mouth is about
 /// 15 m from the berths, so a tug has to come inside.
@@ -276,21 +277,26 @@ impl World {
             for (r, counted) in ship.take_off(DELIVERY_RATE * dt) {
                 ship.delivered[r] += counted;
                 self.mission.delivered[r] += counted;
+                if r == Resource::Ice {
+                    self.harvest.deposit(counted / TONNES_PER_KILOTONNE);
+                }
             }
         }
     }
 
     /// Tops up the tanks of tugs docked, being drawn in, or alongside in the
-    /// delivery zone, from the mothership's stores. The mission keeps count.
+    /// delivery zone, out of the mothership's water. The mission keeps count.
     pub(super) fn refuel(&mut self, dt: f64) {
+        let mut issued = 0.0;
         for ship in self.ships.values_mut() {
             if self.mothership.dock_phase(ship) == DockPhase::Out {
                 continue;
             }
             let pumped = (REFUEL_RATE * dt).min(ship.outfit.propellant_capacity - ship.propellant).max(0.0);
             ship.propellant += pumped;
-            self.mission.propellant_issued += pumped;
+            issued += pumped;
         }
+        self.issue_propellant(issued);
     }
 
     /// Docked tugs ride along in their berths.

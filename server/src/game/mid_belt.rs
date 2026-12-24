@@ -1,39 +1,22 @@
-//! Stage 2, the mid belt, on interim numbers: the one place to tune the stop
-//! the game plays today.
+//! Stage 2, the mid belt, as the game plays it today: the one place to tune
+//! the stop.
 //!
-//! The campaign's stage table asks for 19.6 kt of water here, which only the
-//! harvester drones can gather, and the drones aren't connected yet. Until
-//! they are, the numbers below replace the table's, small enough for a crew of
-//! one to four to meet by hand. The arithmetic is in
+//! Water, its loan and the window are the campaign's own: 19.6 kt of water to
+//! leave on window day 0, which only the drones can gather, so a crew cracks
+//! ice faces and then waits for the harvest. The numbers marked INTERIM
+//! replace the campaign's, because the crew still hauls every tonne of metal
+//! and ore by hand with a stock tug. The arithmetic is in
 //! docs/design/systems/burn-window.md, "In the game".
-//!
-//! When the harvesters are connected, everything marked INTERIM goes, and the
-//! stop runs on the campaign's own plan. Every other number (the window's
-//! length, the swarm's drift, how water's target rises) is already the
-//! campaign's.
 
-use super::burn_window::TONNES_PER_KILOTONNE;
 use super::campaign::{Cost, Line, Lines, ResearchId, Spare, StageId, StagePlan, UpgradeId};
 
-/// INTERIM. Water to leave on window day 0, t. The stage table's is 19,600 t.
-const WATER: f64 = 300.0;
-/// INTERIM. The most water one shield loan lends, t, which puts the water
-/// floor at 180 t. The campaign's is 10,000 t.
-const LOAN: f64 = 120.0;
-/// INTERIM. The shield lends no more than this many loans before the crew
-/// refills some, t: after three, the floor is the whole of `WATER`.
-const LOANS_IN_ALL: f64 = 3.0;
-/// INTERIM. Water in the tanks on arrival, t: about what the tugs burn while a
-/// crew fills the lines by hand. The stage table has none.
-const WATER_ABOARD: f64 = 60.0;
+/// Water in the tanks on arrival, kt: the abort reserve. The stage table
+/// leaves it to the stop.
+const WATER_ABOARD: f64 = 3.0;
 /// INTERIM. Targets, standard t. The stage table's are 900 and 240. Their
-/// floors are the campaign's share of them (0.6): 72 and 54 t.
-const NICKEL_IRON: f64 = 120.0;
-const PGM_ORE: f64 = 90.0;
-/// INTERIM. Loose ice the Meridian's drones gather for each day waited, t,
-/// while the swarm is as dense as on window day 0. It stands in for the
-/// harvest of cracked ice faces, and thins with the swarm the same way.
-const LOOSE_ICE_PER_DAY: f64 = 15.0;
+/// floors are the campaign's share of them (0.6): 45 and 42 t.
+const NICKEL_IRON: f64 = 75.0;
+const PGM_ORE: f64 = 70.0;
 /// INTERIM. The long way round is offered only while it leaves at least this
 /// many days of the next window, which is the mid belt's again until the outer
 /// belt is built. The campaign allows for the outer belt's longer one.
@@ -103,13 +86,12 @@ fn priced(list: Lines, scale: f64) -> Lines {
     lines
 }
 
-/// Puts the interim numbers into the mid belt's `plan`. `scale` is the
+/// Puts the stop's numbers into the mid belt's `plan`. `scale` is the
 /// server's `QUOTA_SCALE`: it multiplies every amount.
 pub fn adjust(plan: &mut StagePlan, scale: f64) {
-    let kt = scale / TONNES_PER_KILOTONNE;
-    plan.water_open = WATER * kt * plan.loadout.water_per_leg_scale;
-    plan.shield_lendable = (LOAN * kt).min(LOANS_IN_ALL * LOAN * kt - plan.owed.water).max(0.0);
-    plan.carried.water += WATER_ABOARD * kt;
+    plan.water_open *= scale;
+    plan.shield_lendable *= scale;
+    plan.carried.water += WATER_ABOARD * scale;
     plan.base_targets.nickel_iron = NICKEL_IRON * scale;
     plan.base_targets.pgm_ore = PGM_ORE * scale;
     // Leaving d days in arrives d(1 + d/2L) days late: solved for d.
@@ -117,23 +99,14 @@ pub fn adjust(plan: &mut StagePlan, scale: f64) {
     plan.long_way_until = leg * ((1.0 + 2.0 * late / leg).sqrt() - 1.0);
 }
 
-/// kt of loose ice the drones bring in over `days` from window day `from`:
-/// the day rate times the swarm's density, spread⁻³, summed over the wait.
-pub fn loose_ice(plan: &StagePlan, scale: f64, from: f64, days: f64) -> f64 {
-    let gathered_by = |day: f64| -plan.spread(day).powi(-2) / (2.0 * plan.spread_per_day);
-    let full_days = gathered_by(from + days) - gathered_by(from);
-    loose_ice_per_day(scale) * full_days.max(0.0)
-}
-
-/// kt a day while the swarm is as dense as on window day 0.
-pub fn loose_ice_per_day(scale: f64) -> f64 {
-    LOOSE_ICE_PER_DAY * scale / TONNES_PER_KILOTONNE
-}
-
 #[cfg(test)]
 mod tests {
+    use glam::DVec3;
+
     use super::*;
     use crate::game::campaign::{Campaign, Departure, Line, StageId};
+    use crate::game::harvesters::{FaceCracked, FaceFrame, Harvest, HarvestConfig};
+    use crate::protocol::EntityId;
 
     fn plan() -> StagePlan {
         let mut plan = StagePlan::on_time(StageId::MidBelt);
@@ -142,10 +115,10 @@ mod tests {
     }
 
     #[test]
-    fn the_floors_are_six_tenths_of_the_targets_on_arrival() {
+    fn the_floors_and_targets_on_arrival() {
         let plan = plan();
         for (line, floor, target) in
-            [(Line::Water, 0.18, 0.3), (Line::NickelIron, 72.0, 120.0), (Line::PgmOre, 54.0, 90.0)]
+            [(Line::Water, 9.6, 19.6), (Line::NickelIron, 45.0, 75.0), (Line::PgmOre, 42.0, 70.0)]
         {
             assert!((plan.floor(line, 0.0) - floor).abs() < 1e-9, "{line:?}");
             assert!((plan.target(line, 0.0) - target).abs() < 1e-9, "{line:?}");
@@ -175,7 +148,7 @@ mod tests {
         };
         // Blocks weigh 15 to 35 t: one of each more than the targets ask.
         let block = Lines { nickel_iron: 25.0, pgm_ore: 25.0, ..Lines::ZERO };
-        assert!(matches!(affords(block), (true, 1..=2)), "{:?}", affords(block));
+        assert!(matches!(affords(block), (true, 1..=3)), "{:?}", affords(block));
         // A third over the targets.
         let third = Lines { nickel_iron: NICKEL_IRON / 3.0, pgm_ore: PGM_ORE / 3.0, ..Lines::ZERO };
         assert!(matches!(affords(third), (true, 1..=3)), "{:?}", affords(third));
@@ -198,22 +171,51 @@ mod tests {
         assert!(tonnes(spare_price(Spare::Electronics, 1.0)) > 0.7 * mean);
     }
 
-    #[test]
-    fn waiting_pays_for_about_four_weeks_then_costs() {
+    /// kt of water over the target on each day of the window, for a crew that
+    /// cracked `faces` faces to `loose` on arrival, 500 m to 1,000 m out, and
+    /// then only waits.
+    fn surplus(faces: u32, loose: f64) -> Vec<f64> {
         let plan = plan();
-        let gain = |day: f64| loose_ice(&plan, 1.0, 0.0, day) - (plan.target(Line::Water, day) - plan.water_open);
-        let best = (1..=60).max_by(|&a, &b| gain(f64::from(a)).total_cmp(&gain(f64::from(b)))).unwrap();
-        assert!((24..=30).contains(&best), "the surplus peaks on day {best}");
-        assert!((0.11..0.14).contains(&gain(f64::from(best))), "at {} kt", gain(f64::from(best)));
-        assert!(gain(60.0) < 0.5 * gain(f64::from(best)), "and most of it is gone by the close");
+        let mut harvest = Harvest::new(HarvestConfig::for_plan(&plan, 1.0), DVec3::ZERO);
+        for rock in 0..faces {
+            let position = DVec3::X * (500.0 + 500.0 * f64::from(rock) / f64::from(faces));
+            let frame = FaceFrame { at: DVec3::Z, right: DVec3::X, up: DVec3::Y };
+            let rock = EntityId(rock);
+            harvest.crack_face(FaceCracked { rock, position, frame, loose, cells: [255; 8], burst: 0 });
+        }
+        let projection = harvest.project(60.0, |day| plan.spread(day));
+        projection.by_day.iter().map(|d| d.water - plan.target(Line::Water, d.day)).collect()
+    }
+
+    fn best_day(surplus: &[f64]) -> usize {
+        (0..surplus.len()).max_by(|&a, &b| surplus[a].total_cmp(&surplus[b])).unwrap()
     }
 
     #[test]
-    fn two_waits_gather_what_one_long_one_does() {
-        let plan = plan();
-        let split = loose_ice(&plan, 1.0, 0.0, 10.0) + loose_ice(&plan, 1.0, 10.0, 12.0);
-        assert!((split - loose_ice(&plan, 1.0, 0.0, 22.0)).abs() < 1e-12);
-        assert_eq!(loose_ice(&plan, 1.0, 5.0, 0.0), 0.0);
+    fn no_crew_leaves_on_target_without_waiting_and_none_should_wait_to_the_close() {
+        for faces in 1..=9 {
+            let surplus = surplus(faces, 0.875);
+            assert!(surplus[0] < -16.0, "the tanks are nearly empty on arrival");
+            let best = best_day(&surplus);
+            assert!(best > 0 && best < 60, "{faces} faces: best on day {best}");
+            assert!(surplus[60] < surplus[best] - 0.2, "{faces} faces: waiting on costs water");
+        }
+    }
+
+    #[test]
+    fn six_faces_meet_the_water_target_and_each_one_more_moves_the_best_day() {
+        // The auto-crazer calls a face at 85% loose, which is 55 cells of 64.
+        let auto = 55.0 / 64.0;
+        let peak = |faces: u32| {
+            let surplus = surplus(faces, auto);
+            let day = best_day(&surplus);
+            (day, surplus[day])
+        };
+        assert!(peak(5).1 < 0.0 && peak(6).1 > 0.0, "{:?} and {:?}", peak(5), peak(6));
+        let days: Vec<_> = (2..=8).map(|faces| peak(faces).0).collect();
+        assert!(days.windows(2).all(|d| d[0] < d[1]), "each face is worth more days: {days:?}");
+        // A hand that cracks whole faces needs one fewer.
+        assert!(best_day(&surplus(5, 1.0)) < 60 && surplus(5, 1.0).iter().any(|&kt| kt > 0.0));
     }
 
     #[test]
@@ -234,13 +236,16 @@ mod tests {
     }
 
     #[test]
-    fn the_shield_stops_lending_after_three_loans() {
-        let mut plan = StagePlan::on_time(StageId::MidBelt);
-        plan.owed.water = 0.3;
-        adjust(&mut plan, 1.0);
-        assert!((plan.shield_lendable - 0.06).abs() < 1e-12, "half a loan left");
-        plan.owed.water = 0.4;
-        adjust(&mut plan, 1.0);
-        assert_eq!(plan.floor(Line::Water, 0.0), plan.water_open, "none left: the floor is the whole leg");
+    fn a_shield_loan_goes_onto_the_next_stops_target() {
+        let mut campaign = Campaign::starting_at(StageId::MidBelt);
+        let plan = campaign.begin_stage_with(|plan| adjust(plan, 1.0)).unwrap();
+        assert_eq!(plan.shield_lendable, 10.0);
+        let held = crate::game::campaign::Lines { water: plan.floor(Line::Water, 0.0), ..plan.base_targets };
+        campaign.depart(Departure { day: 0.0, held }).unwrap();
+        campaign.choose(crate::game::campaign::FailureChoice::ShieldLoan).unwrap();
+        campaign.visit(StageId::MidBelt);
+        let next = campaign.begin_stage_with(|plan| adjust(plan, 1.0)).unwrap();
+        assert!((next.owed.water - 10.0).abs() < 1e-9, "the loan is on the next target");
+        assert!((next.target(Line::Water, 0.0) - 29.6).abs() < 1e-9);
     }
 }

@@ -21,4 +21,9 @@ forcesBurn: boolean,
 /**
  * Research the wait would finish, in order.
  */
-researched: Array<ResearchId>, };
+researched: Array<ResearchId>, 
+/**
+ * What the drones hand over from each cracked face during the wait, t,
+ * in the order of [`HarvestState::sites`].
+ */
+faces: Array<number>, };

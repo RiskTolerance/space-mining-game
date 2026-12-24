@@ -240,6 +240,7 @@ impl World {
             for ship in self.ships.values_mut() {
                 ship.fill_tanks();
             }
+            self.lay_water_line(&next_stop(&self.campaign, self.quota_scale));
         }
         self.campaign_due = true;
         self.save_due = true;
@@ -399,7 +400,7 @@ mod tests {
         for &line in plan.lines() {
             brought[line] = plan.target(line, world.mission.window.day()) - held[line];
         }
-        world.mission.brought_in += brought + Lines { nickel_iron: extra, pgm_ore: extra, ..Lines::ZERO };
+        world.bring_in(brought + Lines { nickel_iron: extra, pgm_ore: extra, ..Lines::ZERO });
         world.step(DT);
         let crew: Vec<PlayerId> = world.players.keys().copied().collect();
         for player in crew {
@@ -709,7 +710,7 @@ mod tests {
         let rocks: Vec<_> = world.rocks.parents().map(|(_, r)| r.position).collect();
         world.queue_research(P1, ResearchId::Machining).unwrap();
         world.queue_research(P1, ResearchId::PulsedMode).unwrap();
-        world.mission.brought_in.water += 1.0;
+        world.bring_in(Lines { water: 1.0, ..Lines::ZERO });
         world.propose_wait(P1, 50.0);
         world.vote_wait(P2, true);
         world.step(DT);
@@ -737,7 +738,7 @@ mod tests {
     fn a_restart_during_the_burn_comes_back_to_the_shop_and_one_after_the_end_starts_over() {
         let mut world = world();
         world.add_player(P1);
-        world.mission.brought_in = Lines { water: 1.0, nickel_iron: 200.0, pgm_ore: 200.0, ..Lines::ZERO };
+        world.bring_in(Lines { water: 20.0, nickel_iron: 200.0, pgm_ore: 200.0, ..Lines::ZERO });
         world.step(DT);
         world.vote_leave(P1, true);
         world.step(DT);
@@ -794,7 +795,7 @@ mod tests {
     fn nothing_is_sold_or_stripped_until_the_shop_opens() {
         let mut world = world();
         world.add_player(P1);
-        world.mission.brought_in = Lines { water: 1.0, nickel_iron: 300.0, pgm_ore: 300.0, ..Lines::ZERO };
+        world.bring_in(Lines { water: 20.0, nickel_iron: 300.0, pgm_ore: 300.0, ..Lines::ZERO });
         world.step(DT);
         world.vote_leave(P1, true);
         world.step(DT);

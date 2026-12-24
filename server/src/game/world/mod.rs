@@ -16,6 +16,7 @@
 //! - `deck.rs`: the blocks a tug has aboard, from catch to unloading;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
+//! - `harvest.rs`: cracked ice faces, the drones that work them and the refinery;
 //! - `mission.rs`: starting a stop, its phases and the departure;
 //! - `window.rs`: the burn window: the stores, the board, waits and leaving,
 //!   with the places later systems plug into them;
@@ -33,6 +34,7 @@ mod crew;
 mod deck;
 mod docking;
 mod flight;
+mod harvest;
 mod impacts;
 mod jets;
 mod mining;
@@ -58,6 +60,7 @@ use super::burn_window::BurnWindow;
 use super::campaign::{Campaign, Phase};
 use super::cutter::{self, Head};
 use super::field;
+use super::harvesters::{Harvest, HarvestConfig};
 use super::maintenance::Director;
 use super::meridian::LAYOUT;
 use super::rocks::{self, Rocks};
@@ -70,6 +73,7 @@ use crew::Player;
 use docking::BERTH_SPEED;
 pub use flight::Controls;
 use flight::{MIN_THRUST_TO_TURN, TURN_RATE};
+use harvest::{DRONE_CELLS, DRONE_SADDLES};
 use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
 use mission::Mission;
 use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
@@ -103,7 +107,7 @@ pub struct World {
     rocks: Rocks,
     /// Rubble piles: solid and never mined. Only a wait moves them.
     landmarks: Vec<field::Landmark>,
-    /// Rocks a block came off this tick, reported in the snapshot.
+    /// Rocks a block came off or a face cracked on this tick, reported in the snapshot.
     changed: BTreeSet<EntityId>,
     /// This tick's mining events, reported in the snapshot.
     events: Vec<MiningEvent>,
@@ -119,6 +123,10 @@ pub struct World {
     /// The campaign changed, for the clients and for the save.
     campaign_due: bool,
     save_due: bool,
+    /// The cracked ice faces, the drones, the refinery and the water tanks.
+    harvest: Harvest,
+    /// The harvest's revision when clients were last sent it.
+    harvest_sent: Option<u32>,
     /// The faults a drill plants, in place of the random director.
     drill: Option<Director>,
     /// Messages for one player each.
@@ -180,6 +188,7 @@ impl World {
         let mut campaign = window::new_expedition();
         campaign.visit(window::STOP);
         let window = BurnWindow::new(window::begin_stop(&mut campaign, config.quota_scale));
+        let harvest = Harvest::new(HarvestConfig::for_plan(window.plan(), config.quota_scale), DRONE_SADDLES[0]);
         let mut world = Self {
             tick: 0,
             next_entity_id: 0,
@@ -206,6 +215,8 @@ impl World {
             renew_vote: Ballot::default(),
             campaign_due: false,
             save_due: false,
+            harvest,
+            harvest_sent: None,
             outlook_in: 0.0,
             drill: None,
             private: Private::default(),
@@ -246,6 +257,9 @@ impl World {
             berth_speed: BERTH_SPEED,
             turn_rate: TURN_RATE,
             min_thrust_to_turn: MIN_THRUST_TO_TURN,
+            min_loose: cutter::FACE_CRACKED_SHARE,
+            drone_cells: DRONE_CELLS.map(Into::into).into(),
+            drone_saddles: DRONE_SADDLES.map(Into::into).into(),
         }
     }
 
@@ -270,6 +284,7 @@ impl World {
         self.report_impacts(dt);
         self.unload(dt);
         self.refuel(dt);
+        self.work_harvest(dt);
         self.run_systems(dt);
         self.advance_mission(dt);
         self.carry_docked_ships();
@@ -332,6 +347,8 @@ impl World {
                 if let Some(parent) = ship.job_site.and_then(|site| self.rocks.parent(site.rock)) {
                     state.cutting.station_accel = parent.station_accel(ship.laser.readout().standoff);
                 }
+                state.cutting.craze = self.craze_state(ship);
+                state.cutting.craze_check = self.craze_check(id, ship);
                 state
             })
             .collect();

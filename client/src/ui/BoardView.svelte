@@ -14,6 +14,7 @@
     wouldDecide,
   } from "../game/board";
   import { controls } from "../game/crew";
+  import FaceTable from "./FaceTable.svelte";
   import { researchList } from "../game/shop";
   import Key from "./Key.svelte";
   import StandingText from "./StandingText.svelte";
@@ -266,6 +267,10 @@
       {/each}
     </tbody>
   </table>
+
+  {#if hud.harvest && hud.harvest.limit !== "off"}
+    <FaceTable harvest={hud.harvest} {preview} />
+  {/if}
 
   {#if board.notes.length > 0}
     <dl class="flex flex-col gap-1 border-t border-line pt-2.5 text-xs">

@@ -94,11 +94,11 @@ Differences made for the game:
 - **Jets.** The study has only the two main nozzles. The build adds four small flush jet banks, in the style of the tug's, so the drone has somewhere to fire jets from.
 - **Materials.** Some small parts share a neighbour's colour to save draw calls: the soles use the hull graphite, the radiator panels and the flange the hull ceramic, the guides the radiator channels' slate, and the bag's seams the strap webbing. The study's noise and bump are left out.
 - **Lamps.** The lamps' emission is 2.5, the client's cap, where the study has 5.
+- **The hull's own light.** Under the Meridian's keel and behind a rock the sun leaves a drone black, so each drone's materials carry two lights of their own (`render/drone-lamps.ts`). A soft wash, as an airliner lights its tail, falls on the hull from over the bag's handles and from ahead of the cowl, about 1 lux at the lamp against the sun's 3.5. In its cell, a drone also takes the light of the strips in the wall, which fades over the first 14 m out. The two are a term in the drones' materials rather than three.js lights, for the reason [belt-rendering.md](belt-rendering.md) gives.
 - **Ice.** The study's loose ice in the bucket is left out.
 
 ## Known gaps in the Clamshell
 
-- The client doesn't load the model yet, so the model has been checked in Blender and in three.js's loader but not in the game's own light.
 - The four jet banks fire sideways only. Nothing on the model fires up or down.
 - The bag's frame is part of `LowDetail` itself, so the low-detail bag can't slide and a drone at handover needs `HighDetail`.
 - The bucket stops 9.9 cm short of the cowl's lip at 80° and touches the work lamps at 84°, so the hinge has no room for a wider swing.

@@ -2,6 +2,7 @@ import type { CampaignState } from "../net/protocol/CampaignState";
 import type { Catalogue } from "../net/protocol/Catalogue";
 import type { ClientMsg } from "../net/protocol/ClientMsg";
 import type { EntityId } from "../net/protocol/EntityId";
+import type { HarvestState } from "../net/protocol/HarvestState";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
@@ -114,6 +115,8 @@ export class Session {
   full = false;
   /** Null until our tug first docks with the rest of the crew's. */
   outlook: Outlook | null = null;
+  /** The cracked ice faces and the Meridian's drones; null until the server first says. */
+  harvest: HarvestState | null = null;
   /**
    * The last wait the crew agreed while we were connected. Set as soon as its
    * snapshot arrives, about 100 ms before the frame it changes is drawn, so
@@ -245,6 +248,7 @@ export class Session {
         this.lastOwnShip = null;
         this.outlook = null;
         this.campaign = null;
+        this.harvest = null;
         this.skipped = null;
         this.lastWaitTick = undefined;
         this.onWelcome(msg.rules);
@@ -258,6 +262,10 @@ export class Session {
         this.field.replace(msg.asteroids, msg.landmarks, msg.tick);
         for (const { ship, scan } of msg.scans) this.scans.set(ship, scan);
         break;
+      case "harvest":
+        this.harvest = msg;
+        this.field.setFaces(msg.sites);
+        break;
       case "scan":
         this.scans.set(msg.ship, msg.scan);
         break;
@@ -269,7 +277,7 @@ export class Session {
         if (this.rules) this.rules = fitted(this.rules, msg.fit);
         break;
       case "outlook":
-        this.outlook = { waits: msg.waits, leave: msg.leave };
+        this.outlook = { waits: msg.waits, leave: msg.leave, harvest: msg.harvest };
         break;
       case "snapshot":
         this.noteWait(msg.mission.lastWait);

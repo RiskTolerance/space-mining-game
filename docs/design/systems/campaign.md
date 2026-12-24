@@ -248,7 +248,7 @@ Metal and ore are limited by the field's tonnage and the crew's time, which the 
   - the world: tug mass, `propellant_scale` and `exhaust_scale` on its 18 t and 4.4 km/s, hold, catch speed, sealed hold.
 - **The world needs** a "tug lost" event that calls `replace_tug()`.
 - **Saves and the empty server** are done: see [Saves](#saves).
-- **Seams with the other drafts:** the harvesters draft's 3 kt `ARRIVAL_RESERVE` and stage-1 water should come from the plan's `carried.water`, so the water isn't counted twice.
+- **Water aboard on arrival** is the plan's `carried.water`, and the harvesters start their tanks from it. The mid belt adds its 3 kt abort reserve there (`mid_belt.rs`).
 
 ## Protocol for the whole campaign
 

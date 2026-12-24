@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tugColor } from "../game/resources";
+  import { RESOURCE_INFO, tugColor } from "../game/resources";
   import type { MarkerView } from "./state.svelte";
 
   let { markers }: { markers: MarkerView } = $props();
@@ -133,6 +133,27 @@
     </div>
   </div>
 {/if}
+
+{#each markers.faces as face (face.number)}
+  <!-- A cracked ice face: how much ice is left, and more of it in the middle of the view. -->
+  <div
+    class={["absolute top-0 left-0 will-change-transform", face.hidden && "opacity-45"]}
+    style:transform="translate({face.x}px, {face.y}px)"
+    style:--res={RESOURCE_INFO.ice.color}
+  >
+    <div
+      class="absolute -top-[5px] -left-[5px] grid size-2.5 grid-cols-2 gap-px"
+      aria-hidden="true"
+    >
+      <i class="bg-(--res)"></i><i class="border border-(--res)"></i>
+      <i class="border border-(--res)"></i><i class="bg-(--res)"></i>
+    </div>
+    <div class="absolute top-2.5 left-0 -translate-x-1/2 text-center font-mono whitespace-nowrap">
+      <div class="text-[11px] text-(--res)">{face.label}</div>
+      {#if face.detail}<div class="text-[10px] text-dim">{face.detail}</div>{/if}
+    </div>
+  </div>
+{/each}
 
 {#each markers.tags as tag (tag.tug)}
   <div

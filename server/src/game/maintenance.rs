@@ -82,7 +82,7 @@ pub const STOCK_RADIATORS: f64 = 50.0e6;
 /// Radiator panels on the loop, each rejecting an equal share.
 const PANELS: usize = 3;
 /// Above this share of the sink the laser derates itself, to nothing when it's full.
-const DERATE_FROM: f64 = 0.9;
+pub const DERATE_FROM: f64 = 0.9;
 const COOLANT_FULL: f64 = 40.0; // kg of ammonia in the loop (tuning)
 /// Below this share of its coolant the loop starts losing flow.
 const COOLANT_STARVED: f64 = 0.6;
@@ -296,7 +296,7 @@ const PLATE_IRON: f64 = 1.0;
 
 // Annunciator thresholds. Each light comes on after its trend is readable.
 const TRANSMISSION_CAUTION: f64 = 0.85;
-const SINK_CAUTION: f64 = 0.75;
+pub const SINK_CAUTION: f64 = 0.75;
 const COOLANT_CAUTION: f64 = 0.85; // share of full
 const FLOW_CAUTION: f64 = 0.85;
 const FLOW_WARNING: f64 = 0.5;
