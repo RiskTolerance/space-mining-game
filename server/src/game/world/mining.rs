@@ -11,14 +11,15 @@ use glam::DVec3;
 
 use super::World;
 use super::flight::landmark_radius_towards;
+use super::impacts::Strike;
 use super::ship::{CARGO_CAPACITY, Ship};
 use crate::game::cutter::{self, BlockView, Conditions, Face, Job, Material, Mode};
 use crate::game::field::Rng;
 use crate::game::meridian::LAYOUT;
-use crate::game::rocks::{self, Catch, HullBox, ParentRock, RockEvent, TugView};
+use crate::game::rocks::{self, BlockBump, Catch, HullBox, ParentRock, RockEvent, TugView};
 use crate::protocol::{
     AsteroidState, BlockPlanState, Blocked, CatchCheck, CatchState, CutMarkState, CutterJob, CutterMode, CutterState,
-    EntityId, MiningEvent, PlayerId, Regime, Resource, ScanState, Seat, SegmentState, ServerMsg, ShipScan,
+    EntityId, MiningEvent, Obstacle, PlayerId, Regime, Resource, ScanState, Seat, SegmentState, ServerMsg, ShipScan,
 };
 
 /// The hull as freed blocks meet it: four boxes round the crew module, the
@@ -187,7 +188,7 @@ impl World {
                 Job::Despin(despin) => match self.rocks.block(despin.block()) {
                     Some(block) => {
                         let target = block.position;
-                        let at = Conditions::clean(head, target);
+                        let at = ship.beam_conditions(target);
                         let material = Material::from(block.resource);
                         let impulse = ship.laser.pulse_impulse(material, &at);
                         let view = BlockView {
@@ -208,11 +209,12 @@ impl World {
                 _ => (head + nose * 50.0, None, None),
             };
             let blocked = if ship.boost && *ship.laser.job() != Job::Idle { Some(Blocked::Unsteady) } else { blocked };
-            let mut at = Conditions::clean(head, target);
+            let mut at = ship.beam_conditions(target);
             if blocked.is_some() {
                 at.power_cap = 0.0;
             }
             let events = ship.laser.step(dt, &at, view.as_ref());
+            ship.feel_beam(&events, &at);
             let r = ship.laser.readout();
             ship.beam_on =
                 r.mode != Mode::Idle && !matches!(r.regime, cutter::Regime::Off | cutter::Regime::OutOfRange);
@@ -284,7 +286,7 @@ impl World {
                 cutter::Event::OutOfReach { block } => {
                     self.events.push(MiningEvent::OutOfReach { ship: ship_id, block });
                 }
-                // Heat, fouling, ejecta and current spikes wait for maintenance.
+                // Heat, fouling, ejecta and current spikes went to the tug's systems (`Ship::feel_beam`).
                 _ => {}
             }
         }
@@ -309,7 +311,11 @@ impl World {
                 catch_point: ship.position + ship.orientation * CATCH_POINT,
                 hold_space: CARGO_CAPACITY - ship.cargo.total() - towed,
             };
-            ship.velocity += self.rocks.collide_tug(&view);
+            let (change, bump) = self.rocks.collide_tug(&view);
+            ship.velocity += change;
+            if let Some(BlockBump { block, at, push, speed, impulse }) = bump {
+                ship.strike(Strike { with: Obstacle::Block, other: Some(block), at, push, speed, impulse });
+            }
             views.push(TugView { velocity: ship.velocity, ..view });
         }
         let ms = &self.mothership;
@@ -332,8 +338,11 @@ impl World {
         for event in self.rocks.step(dt, &views) {
             match event {
                 RockEvent::Caught(caught) => {
-                    self.rocks.take(caught.block);
+                    let block = self.rocks.take(caught.block);
                     let Some(ship) = self.ships.get_mut(&caught.tug) else { continue };
+                    if let Some(block) = &block {
+                        ship.deck.stow(caught.block, block);
+                    }
                     ship.velocity += caught.tug_velocity_change;
                     ship.cargo[caught.resource] += caught.mass;
                     ship.haul[caught.resource] +=
@@ -469,7 +478,9 @@ fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSi
     let nose = ship.orientation * DVec3::NEG_Z;
     // The face nearest the head, on the rock as drawn.
     let spot = rock.position + outward * rock.surface_along(outward);
-    if spot.distance(head) > cutter::BEAM_RANGE || nose.angle_between(spot - head) > LASER_ARC {
+    if spot.distance(head) > cutter::BEAM_RANGE * ship.effects.sensor_range
+        || nose.angle_between(spot - head) > LASER_ARC
+    {
         return None;
     }
     let material = Material::from(resource);
@@ -761,6 +772,9 @@ mod tests {
         let s = ship(&world, P2);
         assert!((s.cargo.ice - mass).abs() < 1e-9);
         assert!((s.haul.ice - Material::Ice.standard_tonnes(mass, grade)).abs() < 1e-9);
+        let stowed = s.deck.state();
+        assert_eq!((stowed.len(), stowed[0].id, stowed[0].resource), (1, block, Resource::Ice), "on the deck");
+        assert!((stowed[0].mass - mass).abs() < 1e-9);
         assert!(world.events.iter().any(|e| matches!(e, MiningEvent::Caught { .. })));
         world.step(DT);
         assert_eq!(*ship(&world, P1).laser.job(), Job::Idle, "P1's despin ends with its block gone");

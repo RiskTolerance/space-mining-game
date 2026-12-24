@@ -37,7 +37,8 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - the seated eyes, 1.28 m above the deck and 0.87 m above the cushion. Straight ahead of either seat, the glass runs from 18.7° above the horizon, at the upper band's edge, to 18.6° below it, at the lower band's (ray casts from `EyePilot` and `EyeCutter` at azimuth 0; the two seats measure the same). The nose, the thrust and the crosshair point along the horizon, so they sit in the window's middle;
   - the cabin light;
   - the capture point over the cargo deck, where blocks are caught (the server's `CATCH_POINT`);
-  - the docking port and the two stow positions, for later;
+  - the two stow positions, where the first two blocks lie (see [Blocks on the deck](#blocks-on-the-deck));
+  - the docking port, for later;
   - the three cameras whose pictures the camera screens show. Each anchor's -Z points along its view and its +Y up the picture:
     - `CamDock`, on the bumper's nose, looks ahead;
     - `CamHead`, on the cutting head's fixed collar, looks along the head's rest direction;
@@ -240,12 +241,48 @@ It confirmed:
 - **Your own tug** is drawn whole in the cockpit pass (`client/src/render/cockpit.ts`), not just the cab. From the seats you see the bumper, the cargo deck and the radiators through the glass. The cockpit's sun shadows cover the whole tug, so the window frames' shadows sweep across the cab as the tug turns. Spread over the whole tug, that map's texels are about 1.4 cm, which showed as steps along the frames' shadows on the dash. So a second, fine map covers 3 m round the seat's eye at about 3 mm a texel; the cab's materials read it there and fade to the whole-tug map towards its edge. It costs about 0.2 ms of GPU time. It draws straight onto the screen after the world's composite and costs about 0.3 ms at 1080p on the development machine. It used to have a multisampled target of its own, which cost about 3 ms (see the performance notes in [belt-rendering.md](belt-rendering.md)).
 - **The bay.** Docked tugs ride in the Meridian's ventral bay, nose down out of its mouth, in the berths the Foundry study placed them in. The pilot launches with **L**, and docks by flying back into the bay slowly enough for the berth to catch the tug ([meridian.md](meridian.md)). While a berth turns the tug, the crew's view turns with their seats.
 
+## Manoeuvring jets
+
+The hull has four flush vernier banks, fore and aft on each side, of three outlets each. `tug.glb` has no anchors for the outlets, so `JETS` in `client/src/game/jets.ts` lists all twelve, measured from `flush_control_bank` in the build script: move a bank there, and that table has to follow.
+
+- **Which outlet blows which way is that table's choice.** In each bank one outlet blows fore (fore banks) or aft (aft banks), one up and one down, all slanted 40° off the skin. Together the twelve can push and turn the tug about every axis.
+- **The server says how hard the jets work** (`ShipState.jets`: the push and the turn), since only the server knows a jet's push from a bump against a rock. `shareOut` shares that work out among the outlets, and `TugJets` holds an outlet open for a hard push or pulses it for a gentle one.
+- **The puffs** (`render/jet-puffs.ts`) and the valves' ticks and hiss ([sound.md](sound.md)) both follow `JetWorks`, so what the crew sees and hears agree.
+
 ## Collisions and the cutting head
 
 - **Hull box.** The server treats a tug as a box round its hull, 13.0 × 5.3 × 20.3 m, centred off the tug's origin (`HULL_BOX_CENTRE`, `HULL_BOX_HALF` in `server/src/game/world/flight.rs`). Rocks meet it as they're drawn: the server tests their surface at the box's point nearest the rock's centre and at its corners, edge midpoints and face centres, and pushes the tug out along the face's normal, so it slides along a slanted face. The Meridian is a sphere at the closest point of its spine, and a landmark is a sphere as tall as its surface towards the tug. Before this it was a 6 m sphere, so rocks could reach 5 m into the crew module and the drives.
 - **Cutting head.** The laser's range and arc are measured from the cutting head under the cab's chin (`CUTTING_HEAD`, the `Laser` anchor). It's sent to the client in `Rules`, so the HUD's distances agree with the server's.
 - **Freed blocks** collide with four boxes instead (`HULL_PARTS`): the crew module, the forward frame, the aft housing and the deck slab. They leave the space over the deck open, so a block can settle onto the capture point (`CATCH_POINT`, the `Capture` anchor), which is sent to the client in `Rules` for the deck marker.
 - **Interiors at range.** Other tugs draw their interior only within 300 m (`INTERIOR_RANGE` in `client/src/render/ships.ts`).
+
+## Blocks on the deck
+
+A caught block stays on the tug, lashed to the cargo deck, until the Meridian has unloaded it. The block is the same chunk of rock that was drifting, at its real size.
+
+- **The server** keeps each tug's blocks in the order they were caught (`server/src/game/world/deck.rs`) and sends them as `ShipState.stowed`: `id`, `resource`, `mass` still aboard and `halfExtents`. The Meridian takes the last block on first, at 30 t/s, so no block is ever pulled from under another.
+- **The hold's rule is tonnes, not places.** The hold takes 60 t, and a face yields blocks of 15–35 t, so a full hold is usually two to four blocks and can be more. The deck has two pads. The first two blocks lie on those, aft then forward (the `StowAft` and `StowForward` anchors), and each block after them goes wherever it lies lowest: beside the others if there's room, on top of them if not (`restingPlace` in `client/src/game/deck.ts`). Nothing in the rules depends on where a block lies.
+- **Straps** run from the pads' tie-down sockets over whatever is under them, along the convex hull of the stone (`strapOver`). A block that lies between the straps' four planes isn't held by one.
+- **Drawing.** `client/src/render/deck.ts` eases a caught block from where it was caught to its place in 1.3 s, and lifts an unloaded one off. The local player's own deck is drawn with the cockpit, so its materials go through `Cockpit.dress`; the other tug's is drawn in the world, with the asteroids' far shapes from ten block radii away (`AsteroidRenderer.detailChunk`), which keeps its cost in the sun's shadow maps small. Both take the bay's lamps, but cast no shadow from those.
+- **Views.** The forward load frame stands between both seats and the deck, so the crew see their own blocks only once the load is stacked higher than the frame. The other tug's crew see them plainly.
+
+## Impacts
+
+A tug's hull striking a rock, a landmark, the Meridian or a freed block is an `impact` event in the snapshot of its tick (`MiningEvent::Impact`, `server/src/game/world/impacts.rs`). Impacts do no damage.
+
+| Field           | What the field holds                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------- |
+| `ship`          | The tug struck                                                                              |
+| `with`, `other` | What the tug struck (`rock`, `landmark`, `meridian`, `block`), and the rock's or block's id |
+| `at`, `hull`    | Where they met, in the world and in the tug's own frame, so a system can tell what was hit  |
+| `push`          | The way the tug was pushed, a unit vector in the world                                      |
+| `speed`         | How fast the hull was closing, m/s                                                          |
+| `impulse`       | The momentum the tug took, kN·s: over the tug's mass in tonnes, the jolt in m/s             |
+
+- **One blow, one event.** Collisions call `Ship::strike`, and `World::report_impacts` sends each tug's hardest strike of the tick. A tug left thrusting against a rock meets the rock every tick, so a strike counts only when it's faster than 0.4 m/s and twice as fast as what the tug has just been meeting (forgotten over about an eighth of a second).
+- **Server systems** read the tick's impacts from `World::events` after `report_impacts` has run in `World::step`.
+- **How hard a blow feels** is `impactStrength` in `client/src/game/impact.ts`, 0–1 on a logarithmic scale of the jolt: about 0.2 for 1 m/s, 0.5 for 5 m/s and 0.8 for 20 m/s. The shake, the dust, the sparks and the sound all follow that number.
+- **The cab's shake** (`client/src/render/shake.ts`) moves the eye up to 2.5 cm in its seat and is over in half a second. The eye never turns, and aim and thrust don't use the camera, so a blow can't throw either off. The shake is off by default for players whose system asks for reduced motion, and the settings have a switch.
 
 ## Known gaps
 

@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -94,8 +94,34 @@ pub enum ClientMsg {
     TakeSeat { ship: EntityId, seat: Seat },
     /// Leave the berth: the Meridian releases a docked tug with a gentle push
     /// out of the bay. Only counts from whoever works the pilot's controls,
-    /// and not once the Meridian is departing.
+    /// and not once the Meridian is departing. A launch ends any vote at the
+    /// departure board.
     Launch,
+    /// Put a wait of `days` on the departure board, which is also a vote for
+    /// it. A different number from the one on the board clears the votes for
+    /// that one. Refused while [`BoardState::wait_holds`] lists anything.
+    ProposeWait { days: f64 },
+    /// Vote for the wait on the board, or withdraw the vote.
+    VoteWait { yes: bool },
+    /// Vote for the Meridian to leave now, or withdraw the vote. Refused
+    /// while [`BoardState::leave_holds`] lists anything.
+    VoteLeave { yes: bool },
+    /// The player touched the keys or the mouse. Clients send this every few
+    /// seconds while the player does anything at all, and
+    /// [`PlayerState::idle`] goes by it. Votes count as activity too. Controls
+    /// don't: a client also sends those by itself, when a seat changes hands.
+    Active,
+    /// Work a switch, valve or tool of the tug the player is aboard. Either
+    /// seat may work any of them. The server answers what it can't do with
+    /// [`ServerMsg::SystemRefused`].
+    Interact { action: SystemAction },
+    /// Open one system's panel, or close it with `None`. The server sends a
+    /// system's gauges ([`SystemPage`]) only while its panel is open. The
+    /// panel is the player's own tug's, or the other tug's while patched in.
+    OpenSystem { system: Option<TugSystem> },
+    /// Patch into the other tug's systems, to read them but not work them, or
+    /// drop the patch with `None`.
+    PatchIn { ship: Option<EntityId> },
 }
 
 /// Server → client.
@@ -118,14 +144,15 @@ pub enum ServerMsg {
     Pong {
         client_time: f64,
     },
-    /// Every asteroid in the field. Sent after `Welcome`, when the level
-    /// resets, and to resync a client that missed snapshots (and with them
-    /// asteroid changes). Replaces whatever the client had.
+    /// Every asteroid in the field. Sent after `Welcome`, when a stop starts,
+    /// when the crew waits (the belt drifts apart meanwhile), and to resync a
+    /// client that missed snapshots (and with them asteroid changes).
+    /// Replaces whatever the client had.
     Field {
         /// The tick the rocks' spin angles are given at.
         tick: u32,
         asteroids: Vec<AsteroidState>,
-        /// The level's rubble-pile landmarks. They never change mid-level.
+        /// The belt's rubble-pile landmarks. Only a wait moves them.
         landmarks: Vec<LandmarkState>,
         /// Every tug's last scan, so a resynced client has them.
         scans: Vec<ShipScan>,
@@ -133,6 +160,17 @@ pub enum ServerMsg {
     /// A tug's cutter scanned a face, or its scan was used up or dropped.
     /// Sent when it changes; [`ServerMsg::Field`] carries them all.
     Scan(ShipScan),
+    /// What waiting and leaving would mean, for the departure board. Sent
+    /// about once a second while every crewed tug is docked. The server
+    /// applies the same numbers when a vote passes.
+    Outlook {
+        /// Each wait the crew could choose, shortest first: a whole number of
+        /// days each, then the one that reaches the close. Empty where the
+        /// crew can't wait.
+        waits: Vec<WaitPreview>,
+        /// How the stop would end if the Meridian left now.
+        leave: DepartureState,
+    },
     /// World state as of `tick`. Sent every tick.
     Snapshot {
         tick: u32,
@@ -147,7 +185,29 @@ pub enum ServerMsg {
         blocks: Vec<BlockState>,
         /// What happened this tick, for effects and the HUD.
         events: Vec<MiningEvent>,
-        mission: MissionState,
+        mission: Box<MissionState>,
+    },
+    /// What this player may know of a tug's systems. Sent about ten times a
+    /// second, only to the tug's own crew and to a player patched into it.
+    Systems(SystemsState),
+    /// Something happened in a tug's systems. Sent to the same players as
+    /// [`ServerMsg::Systems`].
+    SystemEvent {
+        ship: EntityId,
+        event: SystemEvent,
+    },
+    /// An ultrasonic reading on one hull panel, 0 (silence) to 1 (full
+    /// scale). Sent only to the player who probed.
+    Probe {
+        ship: EntityId,
+        zone: u32,
+        panel: u32,
+        signal: f64,
+    },
+    /// The tug couldn't do what this player asked. Sent only to that player.
+    SystemRefused {
+        action: SystemAction,
+        reason: SystemRefusal,
     },
 }
 
@@ -270,6 +330,9 @@ pub struct PlayerState {
     /// The tug this player is aboard.
     pub ship: EntityId,
     pub seat: Seat,
+    /// The player hasn't touched the game for two minutes. Votes at the
+    /// departure board pass without them until they are back.
+    pub idle: bool,
 }
 
 /// The two forward seats in a tug.
@@ -306,6 +369,9 @@ pub struct ShipState {
     pub pilot: Option<PlayerId>,
     pub cutter: Option<PlayerId>,
     pub cargo: Tonnes,
+    /// The blocks `cargo` is, in the order they were caught. The Meridian
+    /// takes the last one off first.
+    pub stowed: Vec<StowedBlock>,
     /// Tonnes left in the tanks.
     pub propellant: f64,
     /// Velocity change the tanks can still buy at the tug's current mass, m/s.
@@ -328,9 +394,23 @@ pub struct ShipState {
     pub cutting: CutterState,
     /// The free block nearest the cargo deck's catch point, within 100 m.
     pub catch: Option<CatchState>,
+    /// What the manoeuvring jets did this tick.
+    pub jets: JetState,
     /// Where the tug is with the mothership. An empty tug left alongside is
     /// docked, and so is everyone during departure.
     pub dock: DockPhase,
+}
+
+/// The work of a tug's manoeuvring jets over one tick, in the tug's frame
+/// (nose -Z, up +Y). The main drive's share is `EntityState::throttle`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JetState {
+    /// Force from the jets, kN: strafing, reversing, braking and holding station.
+    pub push: Vec3,
+    /// Angular acceleration the jets give, rad/s² about each axis.
+    pub turn: Vec3,
 }
 
 /// Where a tug is with the mothership.
@@ -402,6 +482,20 @@ pub struct BlockState {
     pub half_extents: Vec3,
     /// The rock it came from.
     pub parent: EntityId,
+}
+
+/// A caught block on a tug's deck, until it's unloaded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StowedBlock {
+    /// The id the block had when it was loose.
+    pub id: EntityId,
+    pub resource: Resource,
+    /// What's still aboard, t: the mass falls as the block is unloaded.
+    pub mass: f64,
+    /// Half its size along its own axes, longest first, m.
+    pub half_extents: Vec3,
 }
 
 /// One tug's scan of a face.
@@ -596,7 +690,7 @@ pub enum CatchCheck {
     Tumbling,
 }
 
-/// Something that happened at a rock this tick.
+/// Something that happened this tick at a rock, or to a tug's hull.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -615,6 +709,36 @@ pub enum MiningEvent {
     Caught { ship: EntityId, block: EntityId, at: Vec3 },
     /// A block drifted out of the swarm and is gone.
     Lost { block: EntityId },
+    /// A tug's hull struck something. A tug left leaning on what it struck
+    /// doesn't report it again.
+    Impact {
+        ship: EntityId,
+        with: Obstacle,
+        /// The rock or block struck.
+        other: Option<EntityId>,
+        /// Where they met, in the world and in the tug's own frame (nose -Z, up +Y).
+        at: Vec3,
+        hull: Vec3,
+        /// Unit vector the tug was pushed along, out of what it struck; world.
+        push: Vec3,
+        /// How fast the hull was closing along `push`, m/s.
+        speed: f64,
+        /// Momentum the tug took, kN·s: over its mass in tonnes, the jolt in m/s.
+        impulse: f64,
+    },
+}
+
+/// What a tug's hull can strike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Obstacle {
+    Rock,
+    /// A rubble pile.
+    Landmark,
+    Meridian,
+    /// A block cut free.
+    Block,
 }
 
 /// A rubble-pile landmark: hundreds of metres across, not mined, but solid.
@@ -734,35 +858,824 @@ impl IndexMut<Resource> for Tonnes {
     }
 }
 
+/// Where the stop stands: the departure board, and how the last wait and the
+/// departure went.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct MissionState {
     pub phase: MissionPhase,
-    /// Seconds of play this level (counts only while someone is connected).
+    /// Seconds of play at this stop (counts only while someone is connected).
     pub elapsed: f64,
     /// Seconds left in the current phase, for phases that end on a clock.
     pub timer: Option<f64>,
-    /// What the mothership needs before it can leave.
-    pub required: Tonnes,
-    /// What the crew has unloaded so far.
+    /// What the tugs have unloaded at this stop, in standard tonnes.
     pub delivered: Tonnes,
-    /// Tonnes of propellant the mothership has pumped into tugs this level.
+    /// Tonnes of propellant the mothership has pumped into tugs at this stop.
     pub propellant_issued: f64,
+    pub board: BoardState,
+    /// The last wait at this stop, if the crew has waited.
+    pub last_wait: Option<WaitRecord>,
+    /// How the Meridian left, once it is leaving.
+    pub departure: Option<DepartureState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum MissionPhase {
-    /// Fill the quotas.
-    Mining,
-    /// Quotas met: get back aboard before the timer runs out.
-    Recall,
+    /// The burn window is open: the crew works the belt, waits and votes.
+    OnStation,
     /// Everyone's aboard and the mothership is burning out of the belt.
     Departing,
-    /// Level over. The next one starts when the timer runs out.
+    /// The stop is over. The next one starts when the timer runs out.
     Complete,
+}
+
+/// The lines of the departure board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Line {
+    /// Reaction water for the next leg. Hauled clean ice counts.
+    Water,
+    NickelIron,
+    PgmOre,
+    Carbon,
+    Nitrogen,
+}
+
+impl Line {
+    /// In board order.
+    pub const ALL: [Line; 5] = [Line::Water, Line::NickelIron, Line::PgmOre, Line::Carbon, Line::Nitrogen];
+}
+
+/// Where a line stands against its floor and target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Standing {
+    MetTarget,
+    /// Enough to make the trip, at a price (core-loop §7).
+    BetweenFloorAndTarget,
+    /// Not enough to make the trip at all. At the close, the expedition ends.
+    BelowFloor,
+}
+
+/// The departure board. Amounts are in tonnes on every line: water by mass,
+/// the others in standard tonnes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BoardState {
+    /// Which stage of the voyage the stop is, from 1.
+    pub stage: u32,
+    /// Window day: 0 is the stop's fixed arrival date.
+    pub day: f64,
+    pub days_left: f64,
+    /// How wide the swarm is, as a multiple of its size on window day 0.
+    pub spread: f64,
+    pub lines: Vec<BoardLine>,
+    /// Rows other systems add under the lines.
+    pub notes: Vec<BoardNote>,
+    /// The longest wait the window allows, days.
+    pub longest_wait: f64,
+    /// The wait on the board, days.
+    pub wait: Option<f64>,
+    /// Who has voted for that wait, and who has voted to leave.
+    pub wait_votes: Vec<PlayerId>,
+    pub leave_votes: Vec<PlayerId>,
+    /// Why nobody can vote to wait, or to leave. Empty: the vote is open.
+    pub wait_holds: Vec<Hold>,
+    pub leave_holds: Vec<Hold>,
+    /// Seconds the count still waits for a player who dropped out during a vote.
+    pub count_held: Option<f64>,
+}
+
+/// One line of the departure board.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BoardLine {
+    pub line: Line,
+    /// Needed to make the trip at all, today.
+    pub floor: f64,
+    /// Needed to arrive on time and intact, today.
+    pub target: f64,
+    /// What the Meridian holds now.
+    pub held: f64,
+    /// How fast the target rises for each day waited, now.
+    pub target_per_day: f64,
+    pub standing: Standing,
+}
+
+/// A row a system adds to the departure board, worded by that system.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BoardNote {
+    pub label: String,
+    pub value: String,
+    /// What the row means for the crew, in a few words.
+    pub detail: String,
+    /// The crew should look at this row before voting.
+    pub caution: bool,
+}
+
+/// Something that stops a vote.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum Hold {
+    /// A crewed tug isn't in its berth. Its `ShipState` says who is aboard
+    /// and whether it is out, alongside or berthing.
+    TugAway { ship: EntityId },
+    /// The Meridian holds `short` tonnes less of a line than its floor.
+    BelowFloor { line: Line, short: f64 },
+    /// The crew can't wait at this stop.
+    NoWaiting,
+    /// Another system keeps the Meridian here, in that system's words.
+    System { reason: String },
+}
+
+/// What one wait would mean. Amounts as on [`BoardState`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitPreview {
+    pub days: f64,
+    /// Days the window has left after the wait.
+    pub days_left: f64,
+    pub spread: f64,
+    /// Each line as it would stand after the wait.
+    pub lines: Vec<WaitLine>,
+    /// The wait reaches the close, so the Meridian leaves straight after.
+    pub forces_burn: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitLine {
+    pub line: Line,
+    pub floor: f64,
+    pub target: f64,
+    pub held: f64,
+}
+
+/// A wait the crew agreed, as it went.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitRecord {
+    /// The tick the days passed on. The picture before that tick doesn't lead
+    /// smoothly into the one after: the belt moved out from the Meridian, and
+    /// a tug left in the belt came home.
+    pub tick: u32,
+    pub from_day: f64,
+    pub days: f64,
+    /// How wide the swarm was before and after.
+    pub spread: [f64; 2],
+    pub lines: Vec<WaitChange>,
+}
+
+/// What a wait did to a line, t.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitChange {
+    pub line: Line,
+    /// What came in.
+    pub gained: f64,
+    /// How much the target rose.
+    pub target_rise: f64,
+}
+
+/// How the Meridian came to leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum LeaveReason {
+    /// The whole crew voted to leave at the departure board.
+    Voted,
+    /// The window closed, through a wait that reached it or in real time,
+    /// and the Meridian left regardless.
+    WindowClosed,
+}
+
+/// How a stop ended and what it means for the next one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DepartureState {
+    pub reason: LeaveReason,
+    /// Window day of the burn.
+    pub day: f64,
+    /// Days of the window the crew waited out.
+    pub waited: f64,
+    pub lines: Vec<DepartureLine>,
+    /// Water borrowed from the Meridian's radiation shield to make the leg, t.
+    pub shield_loan: f64,
+    /// Days late at the next stop, by the long way round.
+    pub late_days: f64,
+    /// A line was below its floor: the expedition is over.
+    pub ended: bool,
+}
+
+/// How one line stood at the burn, t.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DepartureLine {
+    pub line: Line,
+    pub floor: f64,
+    pub target: f64,
+    pub held: f64,
+    pub standing: Standing,
+    /// Left over, aboard for the next stop.
+    pub surplus: f64,
+    /// Added to the next stop's target.
+    pub owed: f64,
+}
+
+// Tug systems: what a crew sees and works while it keeps a tug running. The
+// server never sends where a fault is, except to a lone crew as a
+// `SystemHint` and to any crew on the bay's job board.
+
+/// A tug's five systems, each with a light and a panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TugSystem {
+    /// The laser's output window and its cover slides.
+    Optics,
+    /// The coolant loop, the heat sink and the radiators.
+    Thermal,
+    /// The bus and its breakers.
+    Power,
+    /// The cabin's air, hatches and hull panels.
+    Hull,
+    /// The manoeuvring jets.
+    Jets,
+}
+
+/// How a system is doing, from fine to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SystemStatus {
+    Nominal,
+    /// Working round something, or in the middle of a job. Nothing needs doing now.
+    Advisory,
+    /// Act soon.
+    Caution,
+    /// Act now.
+    Warning,
+    /// Offline, or down to its last resort, until fixed.
+    Failed,
+}
+
+/// What a tug's sensors have to say about a system: a reading or a switch, never the cause.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Symptom {
+    /// Deposits on the output window block part of the beam.
+    BeamDim,
+    /// The output window is absorbing beam and heating up.
+    WindowHot,
+    /// The output window has cracked: the laser is out until the bay fits another.
+    WindowCracked,
+    /// A purge, a warm-off or a slide change is under way.
+    WindowWork,
+    /// The heat sink is filling up. From 90% the laser derates.
+    SinkHot,
+    SinkFull,
+    CoolantLow,
+    FlowLow,
+    /// The coolant pumps have no power.
+    NoFlow,
+    /// A radiator panel is valved out.
+    PanelShut,
+    /// The loop runs on pump B.
+    OnPumpB,
+    /// The laser draws far more current than it should: easing the beam off lets the surge pass.
+    CurrentHigh,
+    /// The main bus breaker is open: the whole tug is dark.
+    MainOpen,
+    /// A circuit's breaker is open.
+    BreakerOpen,
+    /// A circuit has burnt out.
+    CircuitBurnt,
+    /// The tug runs on the B bus, which feeds the laser less.
+    OnBusB,
+    /// A circuit runs on its spare harness, at reduced load.
+    OnSpareHarness,
+    /// The regulator is feeding make-up air: the cabin is losing some.
+    MakeupFlowing,
+    /// A pressure zone is low.
+    PressureLow,
+    /// The cockpit is below helmet pressure.
+    HelmetsOn,
+    HatchShut,
+    /// A jet runs hot.
+    JetHot,
+    /// A jet won't stop firing.
+    JetStuck,
+    /// A jet doesn't answer, or is switched off.
+    JetOut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SystemAlert {
+    pub system: TugSystem,
+    pub status: SystemStatus,
+    pub symptom: Symptom,
+}
+
+/// What the plume lays on the laser's output window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Deposit {
+    /// From ice. The beam at low power warms frost off.
+    Frost,
+    /// From nickel-iron: bonded and absorbing, the worst. Only a fresh slide clears film.
+    Film,
+    /// From PGM ore and stone. A purge blows grit off.
+    Grit,
+}
+
+/// The circuits on the breaker board, in the order the lists below use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Circuit {
+    Laser,
+    /// The coolant pumps.
+    Pumps,
+    /// Manoeuvring jet valves and heaters.
+    Jets,
+    /// Scanners, lidar and cameras.
+    Sensors,
+    /// Fans, scrubbers and the make-up air regulator.
+    LifeSupport,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CoolantPump {
+    A,
+    B,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PowerBus {
+    A,
+    B,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum HullPatch {
+    /// Tape: instant, and leaves a fifth of a hole open.
+    Kapton,
+    /// Seals a hole once cured.
+    Epoxy,
+}
+
+/// One thing a crew member does at a panel. Switches carry the position they
+/// go to rather than "toggle", so two people on one panel can't undo each
+/// other by pressing at once. Zones, panels, hatches and jets count from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SystemAction {
+    /// A puff of gas across the output window: takes most grit and some frost.
+    Purge,
+    /// Hold the beam at low power for a few seconds to warm frost off the window.
+    WarmWindow,
+    /// Turn the carousel to a fresh cover slide. Needs the beam off.
+    IndexSlide,
+    /// Open or shut a radiator panel's valve.
+    SetPanel {
+        panel: u32,
+        open: bool,
+    },
+    SetPump {
+        pump: CoolantPump,
+    },
+    /// Open or shut the sublimator vent, which boils feedwater off to dump heat.
+    SetVent {
+        open: bool,
+    },
+    /// The main bus breaker.
+    SetMain {
+        closed: bool,
+    },
+    SetBreaker {
+        circuit: Circuit,
+        closed: bool,
+    },
+    SetBus {
+        bus: PowerBus,
+    },
+    /// Move a circuit onto its spare harness, round its wiring. Needs its breaker open.
+    Reroute {
+        circuit: Circuit,
+    },
+    /// Hatch 0 is between the cockpit and the cabin, hatch 1 between the cabin and the tunnel.
+    SetHatch {
+        hatch: u32,
+        open: bool,
+    },
+    /// Listen at one hull panel; answered with [`ServerMsg::Probe`].
+    Probe {
+        zone: u32,
+        panel: u32,
+    },
+    Patch {
+        zone: u32,
+        panel: u32,
+        patch: HullPatch,
+    },
+    SetJet {
+        jet: u32,
+        enabled: bool,
+    },
+}
+
+/// Why the tug didn't do what a player asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SystemRefusal {
+    /// The tug has no such panel, hatch, zone or jet.
+    NoSuchPart,
+    /// The beam has to be off first.
+    LaserOn,
+    /// The laser has no power.
+    NoPower,
+    /// The last job at that part isn't finished.
+    Busy,
+    /// Nothing left: no slides, purge gas, patches, feedwater or spare harness.
+    NoneLeft,
+    /// The circuit's breaker has to be open first.
+    Live,
+    /// Burnt out: only a new part at the bay fixes the circuit.
+    Burnt,
+    /// That hull panel is patched already.
+    AlreadyPatched,
+}
+
+/// What one player may know of one tug's systems.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SystemsState {
+    pub ship: EntityId,
+    /// The player is patched in from the other tug: gauges only.
+    pub read_only: bool,
+    /// One light per system, in [`TugSystem`]'s order: its worst alert.
+    pub lights: [SystemStatus; 5],
+    /// Everything the sensors report, worst first.
+    pub alerts: Vec<SystemAlert>,
+    pub switches: SwitchStates,
+    pub limits: TugLimits,
+    /// The gauges of the panel this player has open.
+    pub page: Option<SystemPage>,
+    /// Which panels the tug's crew have open, so two people can share the work.
+    pub panels: Vec<PanelUse>,
+    /// Where to look, once a fault has stayed open a while, for a crew with
+    /// one player at work: alone in the tug, or with an idle crewmate. Never
+    /// sent to a pair at work or to a patched-in player.
+    pub hint: Option<SystemHint>,
+    /// The Meridian's job board for the tug, while it's alongside or docked.
+    pub bay: Option<BayState>,
+}
+
+/// Where every switch and valve stands. Anyone aboard can see these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwitchStates {
+    /// The main bus breaker is closed.
+    pub main: bool,
+    /// Each circuit's breaker is closed, in [`Circuit`]'s order.
+    pub breakers: [bool; 5],
+    pub bus: PowerBus,
+    pub pump: CoolantPump,
+    /// Each radiator panel's valve is open.
+    pub panels: [bool; 3],
+    pub vent: bool,
+    /// Each hatch is open, cockpit to cabin first.
+    pub hatches: [bool; 2],
+    /// Each jet is switched on: starboard, port, up, down, aft, forward,
+    /// by the way it pushes the tug.
+    pub jets: [bool; 6],
+}
+
+/// What the tug can do as its systems stand, each a share of normal.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TugLimits {
+    /// Most of its rated power the cutter may run. 0 with the laser out.
+    pub cutter_power: f64,
+    pub thrust: f64,
+    /// How far the scanners and lidar reach.
+    pub sensor_range: f64,
+    /// The cockpit is below helmet pressure: the crew is on suit air.
+    pub helmets: bool,
+}
+
+/// A crew member at a system's panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PanelUse {
+    pub player: PlayerId,
+    pub system: TugSystem,
+}
+
+/// One system's gauges. Trends are the last two minutes, oldest first, a
+/// sample every [`TREND_INTERVAL`] seconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "system", rename_all = "camelCase")]
+#[ts(export)]
+pub enum SystemPage {
+    Optics(OpticsPage),
+    Thermal(ThermalPage),
+    Power(PowerPage),
+    Hull(HullPage),
+    Jets(JetsPage),
+}
+
+/// Seconds between the samples of a [`SystemPage`]'s trends.
+pub const TREND_INTERVAL: f64 = 2.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OpticsPage {
+    /// Share of the beam that gets through the window.
+    pub transmission: f64,
+    /// K.
+    pub window_temp: f64,
+    /// Window temperatures that light the caution, light the warning and crack it, K.
+    pub window_limits: [f64; 3],
+    /// Share of the window under frost, film and grit, in [`Deposit`]'s order.
+    pub deposits: [f64; 3],
+    /// Fresh cover slides left in the carousel.
+    pub slides: u32,
+    pub purge_charges: u32,
+    /// The job under way at the window.
+    pub work: Option<OpticsWorkState>,
+    pub transmission_trend: Vec<f64>,
+    pub window_temp_trend: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OpticsWorkState {
+    pub kind: OpticsWork,
+    /// Seconds left, of how many.
+    pub left: f64,
+    pub of: f64,
+}
+
+/// A job at the output window; the window does one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum OpticsWork {
+    Purging,
+    Warming,
+    /// The laser is out until the slide is in.
+    Indexing,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ThermalPage {
+    /// How full the heat sink is, 0–1, and from where the laser derates.
+    pub sink: f64,
+    pub derate_from: f64,
+    /// K.
+    pub sink_temp: f64,
+    /// Heat going into the loop, and what the radiators and vent take out, MW.
+    pub load: f64,
+    pub rejection: f64,
+    pub venting: f64,
+    /// kg, of how much. Below `coolant_starved` the loop loses flow.
+    pub coolant: f64,
+    pub coolant_full: f64,
+    pub coolant_starved: f64,
+    /// Share of the loop's nominal flow.
+    pub flow: f64,
+    /// Water left for the vent, kg, of how much.
+    pub feedwater: f64,
+    pub feedwater_full: f64,
+    pub sink_trend: Vec<f64>,
+    pub coolant_trend: Vec<f64>,
+    pub flow_trend: Vec<f64>,
+}
+
+/// The breaker board's meters. Lists are in [`Circuit`]'s order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PowerPage {
+    /// V, and what a healthy bus holds.
+    pub bus_voltage: f64,
+    pub bus_nominal: f64,
+    /// A.
+    pub currents: [f64; 5],
+    /// The circuit runs on its spare harness.
+    pub rerouted: [bool; 5],
+    pub burnt: [bool; 5],
+    pub voltage_trend: Vec<f64>,
+}
+
+/// The cabin's air. Zones are the cockpit, the cabin and the cargo tunnel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HullPage {
+    /// kPa.
+    pub pressures: [f64; 3],
+    /// The crew needs helmets below this cockpit pressure, kPa.
+    pub helmet_pressure: f64,
+    /// Make-up air left, kg, of how much.
+    pub makeup: f64,
+    pub makeup_full: f64,
+    /// What the regulator feeds the cockpit's side of the hatches, g/s.
+    pub makeup_flow: f64,
+    pub kapton: u32,
+    pub epoxy: u32,
+    /// Hull panels in each zone that a probe or a patch can go on.
+    pub panels_per_zone: u32,
+    /// Where the crew has put patches, right or wrong.
+    pub patches: Vec<PatchState>,
+    /// Each zone's pressure, kPa.
+    pub pressure_trends: [Vec<f64>; 3],
+    pub makeup_flow_trend: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PatchState {
+    pub zone: u32,
+    pub panel: u32,
+    pub patch: HullPatch,
+    /// Seconds until an epoxy patch has cured.
+    pub curing: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JetsPage {
+    /// Each jet's temperature, K, in [`SwitchStates::jets`]'s order.
+    pub temps: [f64; 6],
+    /// Above this the jets are hot enough to fail, K.
+    pub safe_temp: f64,
+    /// Share of the time the jets are firing.
+    pub duty: f64,
+    pub temp_trends: [Vec<f64>; 6],
+}
+
+/// Where a lone crew's computer says to look. A hint names a site, never the fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SystemHint {
+    /// Optics: the output window.
+    Window,
+    /// Power: this circuit's wiring.
+    Circuit { circuit: Circuit },
+    /// Power: bus A, upstream of the breakers.
+    BusA,
+    /// Thermal: this radiator panel.
+    RadiatorPanel { panel: u32 },
+    /// Thermal: pump A.
+    PumpA,
+    /// Hull: this pressure zone. The probe still has to find the panel.
+    Zone { zone: u32 },
+    /// Jets: this jet.
+    Jet { jet: u32 },
+}
+
+/// Something the crew should hear about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SystemEvent {
+    /// A system's light changed.
+    Light { system: TugSystem, status: SystemStatus },
+    /// A breaker opened by itself: a circuit's, or the main bus breaker (`None`).
+    Tripped { circuit: Option<Circuit> },
+    /// Someone aboard worked a switch or tool. A probe isn't announced: only
+    /// the player who probed knows what they heard.
+    Acted { player: PlayerId, action: SystemAction },
+}
+
+/// The Meridian's job board for one tug.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BayState {
+    /// The job under way, with seconds left, of how many.
+    pub job: Option<BayJobState>,
+    /// What the bay does next, in order.
+    pub queue: Vec<BayJob>,
+    /// What the bay can't do now, and what each job lacks.
+    pub held: Vec<HeldJob>,
+    /// What the Meridian has for repairs.
+    pub stock: RepairStock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BayJobState {
+    pub job: BayJob,
+    pub left: f64,
+    pub of: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HeldJob {
+    pub job: BayJob,
+    /// Parts the job takes. A job with its parts in stock is held because
+    /// it's too heavy for a turnaround and waits for an overhaul.
+    pub needs: RepairStock,
+    pub heavy: bool,
+}
+
+/// What repairs draw on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RepairStock {
+    /// Nickel-iron from the board, t of feedstock: the Meridian's shop
+    /// machines it into harnesses, panels, pumps, jets and hull plate.
+    pub nickel_iron: f64,
+    /// Spares the belt can't supply. Output windows are crystal.
+    pub laser_crystals: u32,
+    /// Breakers, switchgear and power conditioning.
+    pub electronics: u32,
+}
+
+/// One job for the bay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum BayJob {
+    // Restocking.
+    /// Coolant and feedwater.
+    TopUpLoop,
+    /// Kapton, epoxy and make-up air, and every zone back to cabin pressure.
+    RestockHull,
+    /// Purge gas and a full carousel of cover slides.
+    RestockOptics,
+    // Minor fixes.
+    /// Wipe the window.
+    CleanWindow,
+    /// Re-wrap a chafed harness that hasn't burnt or been bypassed.
+    Rewire { circuit: Circuit },
+    // Burnt-out parts.
+    /// A new output window for a cracked one: a laser crystal.
+    ReplaceWindow,
+    /// A burnt circuit's breaker and switchgear: electronics.
+    ReplaceCircuit { circuit: Circuit },
+    /// A new spare harness for one spent by a reroute, and the chafed run rewired: nickel-iron.
+    ReplaceHarness { circuit: Circuit },
+    /// A pitted radiator panel: nickel-iron.
+    ReplacePanel { panel: u32 },
+    /// A worn-out pump A: nickel-iron.
+    ReplacePump,
+    /// A cooked jet: nickel-iron.
+    ReplaceJet { jet: u32 },
+    /// Hull plate over a hole that wasn't sealed with epoxy: nickel-iron.
+    PlateHole { zone: u32, panel: u32 },
+    // Heavy work.
+    /// Bus A's upstream fault, deep in the power conditioning: electronics.
+    RepairBus,
+    // Last of all.
+    /// Every switch back to normal, except what a fault still in the tug needs left off.
+    Lineup,
 }
 
 pub fn encode(msg: &ServerMsg) -> Message {
@@ -853,6 +1766,25 @@ mod tests {
             ClientMsg::TakeSeat { ship: EntityId(3), seat: Seat::Cutter }
         );
         assert_eq!(decode_text(r#"{"type":"launch"}"#).unwrap(), ClientMsg::Launch);
+        assert_eq!(decode_text(r#"{"type":"proposeWait","days":6}"#).unwrap(), ClientMsg::ProposeWait { days: 6.0 });
+        assert_eq!(decode_text(r#"{"type":"voteWait","yes":true}"#).unwrap(), ClientMsg::VoteWait { yes: true });
+        assert_eq!(decode_text(r#"{"type":"voteLeave","yes":false}"#).unwrap(), ClientMsg::VoteLeave { yes: false });
+        assert_eq!(decode_text(r#"{"type":"active"}"#).unwrap(), ClientMsg::Active);
+        assert_eq!(
+            decode_text(r#"{"type":"interact","action":{"kind":"setBreaker","circuit":"lifeSupport","closed":false}}"#)
+                .unwrap(),
+            ClientMsg::Interact { action: SystemAction::SetBreaker { circuit: Circuit::LifeSupport, closed: false } }
+        );
+        assert_eq!(
+            decode_text(r#"{"type":"openSystem","system":null}"#).unwrap(),
+            ClientMsg::OpenSystem { system: None }
+        );
+        assert_eq!(
+            decode_text(r#"{"type":"patchIn","ship":2}"#).unwrap(),
+            ClientMsg::PatchIn { ship: Some(EntityId(2)) }
+        );
+        let out_of_range = r#"{"type":"interact","action":{"kind":"probe","zone":-1,"panel":0}}"#;
+        assert!(decode_text(out_of_range).is_err());
         assert!(decode_text(r#"{"type":"nope"}"#).is_err());
         assert!(decode(&Message::Ping(Default::default())).is_none(), "control frames carry no message");
     }
@@ -862,8 +1794,23 @@ mod tests {
         let full = ServerMsg::Full { max_players: 4 };
         assert_eq!(encoded(&full), r#"{"type":"full","maxPlayers":4}"#);
 
+        let probe = ServerMsg::Probe { ship: EntityId(1), zone: 2, panel: 4, signal: 0.5 };
+        assert_eq!(encoded(&probe), r#"{"type":"probe","ship":1,"zone":2,"panel":4,"signal":0.5}"#);
+        let tripped = ServerMsg::SystemEvent { ship: EntityId(1), event: SystemEvent::Tripped { circuit: None } };
+        assert_eq!(encoded(&tripped), r#"{"type":"systemEvent","ship":1,"event":{"kind":"tripped","circuit":null}}"#);
+        let page = SystemPage::Jets(JetsPage {
+            temps: [290.0; 6],
+            safe_temp: 400.0,
+            duty: 0.0,
+            temp_trends: std::array::from_fn(|_| Vec::new()),
+        });
+        assert_eq!(
+            serde_json::to_string(&page).unwrap(),
+            r#"{"system":"jets","temps":[290.0,290.0,290.0,290.0,290.0,290.0],"safeTemp":400.0,"duty":0.0,"tempTrends":[[],[],[],[],[],[]]}"#
+        );
+
         let welcome = ServerMsg::Welcome {
-            protocol_version: 7,
+            protocol_version: 8,
             player_id: PlayerId(2),
             tick_rate: 30,
             rules: Rules {
@@ -890,7 +1837,7 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":7,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":8,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
@@ -968,14 +1915,64 @@ mod tests {
             asteroids: vec![],
             blocks: vec![],
             events: vec![MiningEvent::Lost { block: EntityId(12) }],
-            mission: MissionState {
-                phase: MissionPhase::Recall,
+            mission: Box::new(MissionState {
+                phase: MissionPhase::Departing,
                 elapsed: 1.5,
-                timer: Some(60.0),
-                required: Tonnes { ice: 1.0, iron: 2.0, platinum: 3.0 },
-                delivered: Tonnes::default(),
+                timer: Some(14.0),
+                delivered: Tonnes { ice: 1.0, iron: 2.0, platinum: 3.0 },
                 propellant_issued: 0.0,
-            },
+                board: BoardState {
+                    stage: 2,
+                    day: 6.0,
+                    days_left: 54.0,
+                    spread: 1.5,
+                    lines: vec![BoardLine {
+                        line: Line::NickelIron,
+                        floor: 6.0,
+                        target: 10.0,
+                        held: 2.0,
+                        target_per_day: 0.0,
+                        standing: Standing::BelowFloor,
+                    }],
+                    notes: vec![BoardNote {
+                        label: "Blocks adrift".into(),
+                        value: "2".into(),
+                        detail: "a wait brings them in".into(),
+                        caution: false,
+                    }],
+                    longest_wait: 54.0,
+                    wait: Some(4.0),
+                    wait_votes: vec![PlayerId(2)],
+                    leave_votes: vec![],
+                    wait_holds: vec![Hold::TugAway { ship: EntityId(3) }],
+                    leave_holds: vec![Hold::BelowFloor { line: Line::NickelIron, short: 4.0 }],
+                    count_held: None,
+                },
+                last_wait: Some(WaitRecord {
+                    tick: 2,
+                    from_day: 0.0,
+                    days: 6.0,
+                    spread: [1.0, 1.5],
+                    lines: vec![WaitChange { line: Line::Water, gained: 9.0, target_rise: 2.0 }],
+                }),
+                departure: Some(DepartureState {
+                    reason: LeaveReason::Voted,
+                    day: 6.0,
+                    waited: 6.0,
+                    lines: vec![DepartureLine {
+                        line: Line::Water,
+                        floor: 1.0,
+                        target: 2.0,
+                        held: 3.0,
+                        standing: Standing::MetTarget,
+                        surplus: 1.0,
+                        owed: 0.0,
+                    }],
+                    shield_loan: 0.0,
+                    late_days: 0.0,
+                    ended: false,
+                }),
+            }),
         };
         assert_eq!(
             encoded(&snapshot),
@@ -983,9 +1980,48 @@ mod tests {
                 r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"mothership","#,
                 r#""position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"throttle":0.0,"#,
                 r#""spin":null}],"players":[],"ships":[],"asteroids":[],"blocks":[],"#,
-                r#""events":[{"kind":"lost","block":12}],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
-                r#""required":{"ice":1.0,"iron":2.0,"platinum":3.0},"delivered":{"ice":0.0,"iron":0.0,"platinum":0.0},"#,
-                r#""propellantIssued":0.0}}"#
+                r#""events":[{"kind":"lost","block":12}],"mission":{"phase":"departing","elapsed":1.5,"timer":14.0,"#,
+                r#""delivered":{"ice":1.0,"iron":2.0,"platinum":3.0},"propellantIssued":0.0,"#,
+                r#""board":{"stage":2,"day":6.0,"daysLeft":54.0,"spread":1.5,"#,
+                r#""lines":[{"line":"nickelIron","floor":6.0,"target":10.0,"held":2.0,"targetPerDay":0.0,"#,
+                r#""standing":"belowFloor"}],"#,
+                r#""notes":[{"label":"Blocks adrift","value":"2","detail":"a wait brings them in","caution":false}],"#,
+                r#""longestWait":54.0,"wait":4.0,"waitVotes":[2],"leaveVotes":[],"#,
+                r#""waitHolds":[{"kind":"tugAway","ship":3}],"#,
+                r#""leaveHolds":[{"kind":"belowFloor","line":"nickelIron","short":4.0}],"countHeld":null},"#,
+                r#""lastWait":{"tick":2,"fromDay":0.0,"days":6.0,"spread":[1.0,1.5],"#,
+                r#""lines":[{"line":"water","gained":9.0,"targetRise":2.0}]},"#,
+                r#""departure":{"reason":"voted","day":6.0,"waited":6.0,"lines":[{"line":"water","floor":1.0,"#,
+                r#""target":2.0,"held":3.0,"standing":"metTarget","surplus":1.0,"owed":0.0}],"#,
+                r#""shieldLoan":0.0,"lateDays":0.0,"ended":false}}}"#
+            )
+        );
+
+        let outlook = ServerMsg::Outlook {
+            waits: vec![WaitPreview {
+                days: 54.0,
+                days_left: 0.0,
+                spread: 2.7,
+                lines: vec![WaitLine { line: Line::Water, floor: 1.0, target: 2.0, held: 3.0 }],
+                forces_burn: true,
+            }],
+            leave: DepartureState {
+                reason: LeaveReason::Voted,
+                day: 6.0,
+                waited: 6.0,
+                lines: vec![],
+                shield_loan: 75.0,
+                late_days: 0.0,
+                ended: false,
+            },
+        };
+        assert_eq!(
+            encoded(&outlook),
+            concat!(
+                r#"{"type":"outlook","waits":[{"days":54.0,"daysLeft":0.0,"spread":2.7,"#,
+                r#""lines":[{"line":"water","floor":1.0,"target":2.0,"held":3.0}],"forcesBurn":true}],"#,
+                r#""leave":{"reason":"voted","day":6.0,"waited":6.0,"lines":[],"shieldLoan":75.0,"lateDays":0.0,"#,
+                r#""ended":false}}"#
             )
         );
     }

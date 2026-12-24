@@ -1,11 +1,15 @@
 import * as THREE from "three";
+import type { SunLightShadow } from "three/addons/lights/SunLightShadow.js";
 
 import type { Seat } from "../net/protocol/Seat";
+import type { BayLights } from "./bay-lights";
 import { CabParts } from "./cab-parts";
 import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
+import { Shake } from "./shake";
 import { type Rect, rectOnView, screenPlane } from "./screen-plane";
+import { softShadowPars } from "./shadow-filter";
 
 /** Near and far planes for the tug: it's drawn in its own pass, so it can sit right at the eye. */
 const NEAR = 0.02;
@@ -65,6 +69,9 @@ export class Cockpit implements CabPass {
   /** The switches and screens the player can aim at. */
   readonly parts = new CabParts();
 
+  /** The crew's heads swaying after a blow; `View` turns it off for players who ask. */
+  readonly shake = new Shake();
+
   private readonly focus = new FocusCamera();
   /** The name of the screen the camera is on or heading to. */
   private focused: string | null = null;
@@ -72,12 +79,13 @@ export class Cockpit implements CabPass {
   /** The tug's materials, copied so they can add the glare; disposed with the tug. */
   private materials: THREE.Material[] = [];
   private readonly glare: GlareUniforms;
+  private readonly bay: BayLights;
   private tugNumber = 0;
   private eyes = DEFAULT_EYES;
   private readonly sun: THREE.DirectionalLight;
   /**
    * Lights nothing (no intensity) but carries the fine shadow map round the
-   * eye, which the cab's materials read in place of the sun's (withNearShadow).
+   * eye, which the cab's materials read in place of the sun's (withSunShadows).
    */
   private readonly nearSun: THREE.DirectionalLight;
   private readonly cabinLight: THREE.PointLight;
@@ -85,6 +93,11 @@ export class Cockpit implements CabPass {
   private readonly bounds = new THREE.Sphere(new THREE.Vector3(), 12);
   private readonly inverse = new THREE.Quaternion();
   private readonly toSun = new THREE.Vector3();
+  /** The world's shadow over the tug: see shadeFrom. */
+  private readonly worldShade: WorldShadeUniforms = {
+    uWorldShadow: { value: null },
+    uWorldShadowFromView: { value: new THREE.Matrix4() },
+  };
   /** Sees only the lights: see updateShadow. */
   private readonly lightsCamera = new THREE.Camera();
   /** Somewhere for that empty draw to go. */
@@ -95,8 +108,10 @@ export class Cockpit implements CabPass {
     sunColor: THREE.ColorRepresentation,
     sunIntensity: number,
     glare: GlareUniforms,
+    bay: BayLights,
   ) {
     this.glare = glare;
+    this.bay = bay;
     this.scene.environment = environment;
     this.scene.environmentIntensity = 0.3;
     // As little fill as the world gets, plus a dim cabin light so the
@@ -149,7 +164,7 @@ export class Cockpit implements CabPass {
     if (this.tug) this.scene.remove(this.tug);
     for (const material of this.materials) material.dispose();
     this.tug = model.scene.clone();
-    this.materials = withOwnMaterials(this.tug, this.glare);
+    this.materials = withOwnMaterials(this.tug, (material) => this.dress(material));
     showTugNumber(this.tug, this.tugNumber);
     this.scene.add(this.tug);
     this.leaveScreen(true); // measured on the model before
@@ -163,6 +178,17 @@ export class Cockpit implements CabPass {
     else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
     new THREE.Box3().setFromObject(this.tug).getBoundingSphere(this.bounds);
     this.fitShadows();
+  }
+
+  /**
+   * Has `material` take the sun's glare, the sun's shadows and the bay's
+   * lamps, as the tug's own materials do. Anything lit that joins `scene`
+   * needs all three.
+   */
+  dress(material: THREE.MeshStandardMaterial): void {
+    addGlare(material, this.glare);
+    withSunShadows(material, this.worldShade);
+    this.bay.lightMaterial(material, true);
   }
 
   /** Shows tug `tug`'s hull number (tug 0 is 01). */
@@ -189,6 +215,20 @@ export class Cockpit implements CabPass {
     renderer.setRenderTarget(this.lightsTarget);
     renderer.render(this.scene, this.lightsCamera);
     renderer.setRenderTarget(target);
+  }
+
+  /**
+   * Takes the shadows the Meridian and the rocks cast on the tug from the
+   * world's sun `shadow`, as drawn for `camera` this frame. The world doesn't
+   * draw this tug, so its shadow map holds only what stands between the tug
+   * and the sun. The near cascade covers the whole cab.
+   */
+  shadeFrom(shadow: SunLightShadow, camera: THREE.Camera): void {
+    this.worldShade.uWorldShadow.value = shadow.map?.depthTexture ?? null;
+    this.worldShade.uWorldShadowFromView.value.multiplyMatrices(
+      shadow.getMatrix(0),
+      camera.matrixWorld, // the cab's view space is the world camera's
+    );
   }
 
   /** The seat's eye, ship-local. */
@@ -259,6 +299,12 @@ export class Cockpit implements CabPass {
     this.nearSun.target.position.copy(this.camera.position);
     this.nearSun.position.copy(toSun).multiplyScalar(reach).add(this.camera.position);
     this.scene.environmentRotation.setFromQuaternion(this.inverse);
+
+    // Only the eye in its seat sways: a screen being read holds still.
+    this.shake.update(dt);
+    if (this.focus.screen || !this.focus.settled) return;
+    this.camera.position.add(this.shake.offset);
+    this.camera.updateMatrixWorld();
   }
 
   /**
@@ -298,10 +344,13 @@ export class Cockpit implements CabPass {
 
 /**
  * Gives `root`'s meshes their own copies of their materials (shared ones
- * stay shared between its meshes), with the sun's glare added to the lit
- * ones. The originals are the world's tugs' too, which mustn't add it.
+ * stay shared between its meshes), with `dress` run on the lit ones. The
+ * originals are the world's tugs' too, which mustn't change with them.
  */
-function withOwnMaterials(root: THREE.Object3D, glare: GlareUniforms): THREE.Material[] {
+function withOwnMaterials(
+  root: THREE.Object3D,
+  dress: (material: THREE.MeshStandardMaterial) => void,
+): THREE.Material[] {
   const copies = new Map<THREE.Material, THREE.Material>();
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -309,10 +358,7 @@ function withOwnMaterials(root: THREE.Object3D, glare: GlareUniforms): THREE.Mat
     let copy = copies.get(original);
     if (!copy) {
       copy = original.clone();
-      if (copy instanceof THREE.MeshStandardMaterial) {
-        addGlare(copy, glare);
-        withNearShadow(copy);
-      }
+      if (copy instanceof THREE.MeshStandardMaterial) dress(copy);
       copies.set(original, copy);
     }
     obj.material = copy;
@@ -322,7 +368,7 @@ function withOwnMaterials(root: THREE.Object3D, glare: GlareUniforms): THREE.Mat
 
 /**
  * The sun's shadow line in three's light loop, as of three r187. The cab's
- * materials swap it for the fine map near the eye (withNearShadow).
+ * materials swap it for the fine map near the eye (withSunShadows).
  */
 const SUN_SHADOW_LINE =
   "directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;";
@@ -336,7 +382,9 @@ const NEAR_SHADOW_LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(
   SUN_SHADOW_LINE,
   /* glsl */ `
   #if UNROLLED_LOOP_INDEX == 0 && NUM_DIR_LIGHT_SHADOWS > 1
-  {
+  float shade = worldShade( geometryPosition );
+  directLight.color *= shade;
+  if ( shade > 0.0 && receiveShadow ) {
     vec4 nearCoord = vDirectionalShadowCoord[ 1 ];
     vec2 fromCentre = abs( nearCoord.xy / nearCoord.w - 0.5 ) * 2.0;
     float coarse = smoothstep( ${NEAR_SHADOW_FADE.toFixed(2)}, 1.0, max( fromCentre.x, fromCentre.y ) );
@@ -349,7 +397,7 @@ const NEAR_SHADOW_LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(
       DirectionalLightShadow whole = directionalLightShadows[ 0 ];
       lit = mix( lit, getShadow( directionalShadowMap[ 0 ], whole.shadowMapSize, whole.shadowIntensity, whole.shadowBias, whole.shadowRadius, vDirectionalShadowCoord[ 0 ] ), coarse );
     }
-    directLight.color *= ( directLight.visible && receiveShadow ) ? lit : 1.0;
+    directLight.color *= lit;
   }
   #elif UNROLLED_LOOP_INDEX == 1 && NUM_DIR_LIGHT_SHADOWS > 1
   directLight.color = vec3( 0.0 );
@@ -361,16 +409,40 @@ if (NEAR_SHADOW_LIGHTS === THREE.ShaderChunk.lights_fragment_begin) {
   console.error("cockpit: three's light loop changed; the cab falls back to the coarse shadow");
 }
 
-/** Has `material` shadow the sun with the fine map near the eye (see NEAR_SHADOW_LIGHTS). */
-function withNearShadow(material: THREE.MeshStandardMaterial): void {
+/** The world's sun shadow map and the way to it from the cab's view space (see Cockpit.shadeFrom). */
+interface WorldShadeUniforms {
+  [name: string]: THREE.IUniform;
+  uWorldShadow: THREE.IUniform<THREE.Texture | null>;
+  uWorldShadowFromView: THREE.IUniform<THREE.Matrix4>;
+}
+
+/**
+ * How much of the sun gets past the Meridian and the rocks to a point on the
+ * tug. The map's texels are about half a metre there, so the shadow's edge is
+ * a couple of metres wide, and slides across the cab.
+ */
+const worldShadePars = /* glsl */ `
+  ${softShadowPars}
+  uniform highp sampler2DShadow uWorldShadow;
+  uniform mat4 uWorldShadowFromView;
+  float worldShade( vec3 at ) {
+    return softShadow( uWorldShadow, ( uWorldShadowFromView * vec4( at, 1.0 ) ).xyz ); // an orthographic camera: no division
+  }
+`;
+
+/**
+ * Has `material` shadow the sun with the fine map near the eye (see
+ * NEAR_SHADOW_LIGHTS), and with whatever of the world stands in the way.
+ */
+function withSunShadows(material: THREE.MeshStandardMaterial, shade: WorldShadeUniforms): void {
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <lights_fragment_begin>",
-      NEAR_SHADOW_LIGHTS,
-    );
+    Object.assign(shader.uniforms, shade);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <lights_pars_begin>", `#include <lights_pars_begin>\n${worldShadePars}`)
+      .replace("#include <lights_fragment_begin>", NEAR_SHADOW_LIGHTS);
   };
-  material.customProgramCacheKey = () => `${key}+near-shadow`;
+  material.customProgramCacheKey = () => `${key}+sun-shadows`;
 }

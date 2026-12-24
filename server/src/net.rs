@@ -132,7 +132,18 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                 Ok(ClientMsg::TakeSeat { ship, seat }) => {
                     game.send(Command::TakeSeat { player_id, ship, seat }).await;
                 }
+                Ok(ClientMsg::Interact { action }) => {
+                    game.send(Command::Interact { player_id, action }).await;
+                }
+                Ok(ClientMsg::OpenSystem { system }) => {
+                    game.send(Command::OpenSystem { player_id, system }).await;
+                }
+                Ok(ClientMsg::PatchIn { ship }) => game.send(Command::PatchIn { player_id, ship }).await,
                 Ok(ClientMsg::Launch) => game.send(Command::Launch { player_id }).await,
+                Ok(ClientMsg::ProposeWait { days }) => game.send(Command::ProposeWait { player_id, days }).await,
+                Ok(ClientMsg::VoteWait { yes }) => game.send(Command::VoteWait { player_id, yes }).await,
+                Ok(ClientMsg::VoteLeave { yes }) => game.send(Command::VoteLeave { player_id, yes }).await,
+                Ok(ClientMsg::Active) => game.send(Command::Active { player_id }).await,
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }
         }

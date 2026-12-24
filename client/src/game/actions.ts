@@ -5,7 +5,7 @@ import type { PanelName, UiAction } from "../ui/actions";
 import type { Ui } from "../ui/state.svelte";
 import type { Cab } from "./cab";
 import { holder, otherSeat, SEATS } from "./crew";
-import type { Session, Situation } from "./session";
+import { atBoard, type Session, type Situation } from "./session";
 import type { Target } from "./targeting";
 
 /**
@@ -36,7 +36,7 @@ export class Actions {
         this.back();
         break;
       case "openPanel":
-        this.focus.openPanel(action.panel);
+        if (action.panel !== "board" || atBoard(s)) this.focus.openPanel(action.panel);
         break;
       case "closePanel":
         this.closePanel(action.panel);
@@ -65,7 +65,18 @@ export class Actions {
         }
         break;
       case "launch":
-        if (s.canPilot && myShip?.dock === "docked") this.session.send({ type: "launch" });
+        if (s.canPilot && myShip?.dock === "docked" && this.session.send({ type: "launch" })) {
+          this.closePanel("board"); // the keys fly from here on
+        }
+        break;
+      case "proposeWait":
+        if (atBoard(s)) this.session.send({ type: "proposeWait", days: action.days });
+        break;
+      case "voteWait":
+        if (atBoard(s)) this.session.send({ type: "voteWait", yes: action.yes });
+        break;
+      case "voteLeave":
+        if (atBoard(s)) this.session.send({ type: "voteLeave", yes: action.yes });
         break;
       case "switchSeat":
         if (me) this.session.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
@@ -96,9 +107,25 @@ export class Actions {
       case "despin":
         if (myShip?.catch) this.cutterJob(s, { kind: "despin", block: myShip.catch.block });
         break;
+      case "openSystem":
+        if (!me) break;
+        this.focus.openPanel("systems");
+        this.session.openSystem(action.system);
+        break;
+      case "interact":
+        if (me) this.session.send({ type: "interact", action: action.action });
+        break;
+      case "patchIn":
+        if (me) this.session.patchIn(action.ship);
+        break;
       default:
         action satisfies never;
     }
+  }
+
+  /** Closes the departure board once our tug has left its berth or the Meridian is leaving. */
+  keepUp(s: Situation): void {
+    if (!atBoard(s)) this.closePanel("board");
   }
 
   /** Backs out one level: the text field, the panel in front, the captured mouse, then the menu. */
@@ -123,8 +150,12 @@ export class Actions {
   }
 
   private closePanel(panel: PanelName): void {
-    if (panel === "screen") this.cab.leaveScreen();
-    else this.focus.closePanel(panel);
+    if (panel === "screen") {
+      this.cab.leaveScreen();
+      return;
+    }
+    if (panel === "systems") this.session.leaveSystems();
+    this.focus.closePanel(panel);
   }
 
   /** Asks for a cutter job if the cutter's controls are ours and the tug is out of the bay. */

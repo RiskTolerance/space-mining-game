@@ -9,9 +9,14 @@
 use glam::{DQuat, DVec3};
 
 use super::Mothership;
+use super::deck::Deck;
 use super::docking::Dock;
+use super::impacts::Strikes;
+use super::jets::Jets;
 use super::mining::{JobSite, ScanSite};
+use super::upkeep::Strain;
 use crate::game::cutter::{self, Cutter, Head};
+use crate::game::maintenance::{Director, Effects, Fit, ShipSystems};
 use crate::protocol::{Blocked, EntityId, PlayerId, Seat, ShipState, Tonnes};
 
 // Mass and propellant. Tugs burn hydrogen and oxygen made from mined water.
@@ -35,7 +40,13 @@ pub(super) struct Ship {
     /// Flight computer on.
     pub(super) assist: bool,
     pub(super) throttle: f64,
+    /// What the manoeuvring jets did this tick.
+    pub(super) jets: Jets,
+    /// What the hull struck this tick.
+    pub(super) strikes: Strikes,
     pub(super) cargo: Tonnes,
+    /// The blocks that `cargo` is.
+    pub(super) deck: Deck,
     /// Tonnes left in the tanks.
     pub(super) propellant: f64,
     /// Standard tonnes the hold counts for on the board (see `ShipState::haul`);
@@ -65,10 +76,20 @@ pub(super) struct Ship {
     /// closer to the bay's walls than a flying tug gets, so a launched tug
     /// has some until it's clear of them.
     pub(super) hull_slack: f64,
+    /// The tug's running systems, and what the last tick left them able to do.
+    pub(super) systems: ShipSystems,
+    pub(super) effects: Effects,
+    /// What the tug has done to its systems so far this tick.
+    pub(super) strain: Strain,
+    /// Fragments striking the hull, per second.
+    pub(super) debris: f64,
+    /// Overhauled, and not flown since.
+    pub(super) overhauled: bool,
 }
 
 impl Ship {
     pub(super) fn new(tug: u32) -> Self {
+        let systems = ShipSystems::new(u64::from(tug), Fit::STOCK, Director::Random);
         Self {
             tug,
             pilot: None,
@@ -81,7 +102,10 @@ impl Ship {
             boost: false,
             assist: true,
             throttle: 0.0,
+            jets: Jets::default(),
+            strikes: Strikes::default(),
             cargo: Tonnes::default(),
+            deck: Deck::default(),
             propellant: PROPELLANT_CAPACITY,
             haul: Tonnes::default(),
             delivered: Tonnes::default(),
@@ -95,6 +119,11 @@ impl Ship {
             dock: Dock::Docked,
             drift: None,
             hull_slack: 0.0,
+            effects: systems.effects(),
+            systems,
+            strain: Strain::default(),
+            debris: 0.0,
+            overhauled: false,
         }
     }
 
@@ -156,6 +185,7 @@ impl Ship {
             pilot: self.pilot,
             cutter: self.cutter,
             cargo: self.cargo,
+            stowed: self.deck.state(),
             propellant: self.propellant,
             delta_v: self.delta_v(),
             propellant_home: self.propellant_home(ms.dock_centre()),
@@ -165,6 +195,7 @@ impl Ship {
             delivered: self.delivered,
             cutting: self.cutter_state(),
             catch: None,
+            jets: self.jets.state(),
             dock: ms.dock_phase(self),
         }
     }

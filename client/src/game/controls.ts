@@ -35,6 +35,7 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   KeyT: { kind: "changeTug" },
   KeyX: { kind: "assist" },
   KeyL: { kind: "launch" },
+  KeyB: { kind: "openPanel", panel: "board" },
   KeyF: { kind: "scan" },
   Digit1: { kind: "cutBlock", block: 0 },
   Digit2: { kind: "cutBlock", block: 1 },
@@ -42,6 +43,7 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   KeyC: { kind: "autoCutter" },
   Backspace: { kind: "stopCut" },
   KeyG: { kind: "despin" },
+  KeyR: { kind: "openSystem", system: null },
 };
 
 /**

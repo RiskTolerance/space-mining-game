@@ -1,7 +1,9 @@
+import type { Outlook } from "../game/session";
 import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
 import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
+import type { EntityId } from "../net/protocol/EntityId";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
@@ -9,14 +11,24 @@ import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { WaitRecord } from "../net/protocol/WaitRecord";
 import { ActionQueue, type PanelName, type UiAction } from "./actions";
 import { loadSettings, saveSettings, type Settings } from "./settings";
+import { NO_SYSTEMS, type SystemsView } from "./systems/view";
 
 export type { PanelName, UiAction };
 
 // The protocol types the components read, so they import game state from
 // here and nowhere in net/.
+export type { BoardLine } from "../net/protocol/BoardLine";
+export type { BoardNote } from "../net/protocol/BoardNote";
+export type { BoardState } from "../net/protocol/BoardState";
+export type { DepartureState } from "../net/protocol/DepartureState";
+export type { Hold } from "../net/protocol/Hold";
+export type { Line } from "../net/protocol/Line";
 export type { MissionPhase } from "../net/protocol/MissionPhase";
+export type { Standing } from "../net/protocol/Standing";
+export type { WaitPreview } from "../net/protocol/WaitPreview";
 export type { Blocked } from "../net/protocol/Blocked";
 export type { CatchState } from "../net/protocol/CatchState";
 export type { CatchCheck } from "../net/protocol/CatchCheck";
@@ -25,7 +37,42 @@ export type { SegmentState } from "../net/protocol/SegmentState";
 export type { CutterState } from "../net/protocol/CutterState";
 export type { DockPhase } from "../net/protocol/DockPhase";
 export type { Regime } from "../net/protocol/Regime";
-export type { MissionState, PlayerId, PlayerState, Rect, Rules, ScanState, Seat, ShipState };
+export type { BayJob } from "../net/protocol/BayJob";
+export type { BayState } from "../net/protocol/BayState";
+export type { Circuit } from "../net/protocol/Circuit";
+export type { Deposit } from "../net/protocol/Deposit";
+export type { HullPage } from "../net/protocol/HullPage";
+export type { HullPatch } from "../net/protocol/HullPatch";
+export type { JetsPage } from "../net/protocol/JetsPage";
+export type { OpticsPage } from "../net/protocol/OpticsPage";
+export type { PowerPage } from "../net/protocol/PowerPage";
+export type { RepairStock } from "../net/protocol/RepairStock";
+export type { Resource } from "../net/protocol/Resource";
+export type { SwitchStates } from "../net/protocol/SwitchStates";
+export type { Symptom } from "../net/protocol/Symptom";
+export type { SystemAlert } from "../net/protocol/SystemAlert";
+export type { SystemHint } from "../net/protocol/SystemHint";
+export type { SystemStatus } from "../net/protocol/SystemStatus";
+export type { ThermalPage } from "../net/protocol/ThermalPage";
+export type { SystemAction } from "../net/protocol/SystemAction";
+export type { SystemEvent } from "../net/protocol/SystemEvent";
+export type { SystemRefusal } from "../net/protocol/SystemRefusal";
+export type { SystemsState } from "../net/protocol/SystemsState";
+export type { TugSystem } from "../net/protocol/TugSystem";
+export type { ProbeReading, SystemLogEntry, SystemsView } from "./systems/view";
+export type {
+  EntityId,
+  MissionState,
+  Outlook,
+  PlayerId,
+  PlayerState,
+  Rect,
+  Rules,
+  ScanState,
+  Seat,
+  ShipState,
+  WaitRecord,
+};
 
 /**
  * The bridge between the game loop and the Svelte UI.
@@ -54,6 +101,10 @@ export class Ui {
   aimed = $state.raw<AimedControl | null>(null);
   /** The cab screen the view is on, for the panel drawn over that screen. Refreshed every frame. */
   focus = $state.raw<FocusView | null>(null);
+  /** What this player knows of the tugs' systems. Refreshed with `hud`. */
+  systems = $state.raw<SystemsView>(NO_SYSTEMS);
+  /** The last wait the crew agreed, for the transition over it. Set the moment it's known. */
+  skipped = $state.raw<WaitRecord | null>(null);
   settings = $state.raw<Settings>(loadSettings());
 
   private readonly actions = new ActionQueue<UiAction>();
@@ -70,6 +121,14 @@ export class Ui {
 
   get showSettings(): boolean {
     return this.panels.includes("settings");
+  }
+
+  get showSystems(): boolean {
+    return this.panels.includes("systems");
+  }
+
+  get showBoard(): boolean {
+    return this.panels.includes("board");
   }
 
   /** Applies a change and saves it, so it survives a reload. The game loop calls this. */
@@ -115,6 +174,8 @@ export interface HudState {
   /** Both tugs, crewed or not. */
   ships: readonly ShipState[];
   mission: MissionState | null;
+  /** What waiting and leaving would mean; null until the server first says. */
+  outlook: Outlook | null;
   /** Speed of the tug we're aboard, m/s. */
   speed: number;
   target: Target | null;
@@ -188,6 +249,7 @@ const EMPTY_HUD: HudState = {
   players: [],
   ships: [],
   mission: null,
+  outlook: null,
   speed: 0,
   target: null,
   seat: null,

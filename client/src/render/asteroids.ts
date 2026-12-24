@@ -77,7 +77,17 @@ export class AsteroidRenderer {
     varyRock(material, random);
     const mesh = new THREE.Mesh(shape.near, material);
     mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.shape = shape;
     return mesh;
+  }
+
+  /** Draws a `chunk` in the detail its distance from the eye calls for, as rocks are. */
+  detailChunk(chunk: THREE.Mesh, distance: number): void {
+    const { near, far } = chunk.userData.shape as Shape;
+    const radius = Math.max(chunk.scale.x, chunk.scale.y, chunk.scale.z);
+    // A tenth nearer to come back than to leave, so a chunk at the edge doesn't flicker.
+    const reach = LOD_RADII * radius * (chunk.geometry === far ? 0.9 : 1);
+    chunk.geometry = distance > reach ? far : near;
   }
 
   /** The rock's scene object, for picking and markers. */

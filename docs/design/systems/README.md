@@ -2,21 +2,16 @@
 
 First drafts, 2026-11-19, of the systems still to come in the build order (§9 of [the core loop](../core-loop.md)).
 
-**Where they live.** Each draft is one module in `server/src/game/`. Rocks and the cutter are wired into the world (2026-11-21) and always built. The other four are each behind its own Cargo feature:
-
-- build and test one draft with `cargo test -p server --features draft-maintenance`;
-- build all four together with `--features drafts`.
-
-Those four don't change the world, the protocol or the client yet. Each note below says how its system plugs in.
+**Where they live.** Each draft is one module in `server/src/game/`. Rocks and the cutter (2026-11-21), and the burn window with the campaign's stage plan, and maintenance (both 2026-12-24), are wired into the world and always built. The campaign's shop, research, saves and ending are built but nothing in the game reaches them yet. The harvesters are behind a Cargo feature: build and test them with `cargo test -p server --features draft-harvesters`. They don't change the world, the protocol or the client yet. Each note below says how its system plugs in.
 
 | System                                                                        | Module           | Note                             | Replaces in `world/`                               |
 | ----------------------------------------------------------------------------- | ---------------- | -------------------------------- | -------------------------------------------------- |
-| Burn window: waits, floors and targets, board, crew votes                     | `burn_window.rs` | [burn-window.md](burn-window.md) | `MissionPhase` Mining → Recall                     |
+| Burn window: waits, floors and targets, board, crew votes                     | `burn_window.rs` | [burn-window.md](burn-window.md) | `MissionPhase` Mining → Recall (wired)             |
 | Rocks and blocks: spin, dynamic mass, freed blocks, catching, field generator | `rocks.rs`       | [rocks.md](rocks.md)             | `Asteroid` (wired; `field.rs` stays for now)       |
 | Cutter: beam, charge window, scan, Kerf Line, Despin and Catch, Crazing       | `cutter.rs`      | [cutter.md](cutter.md)           | `mine()` (wired; Crazing waits for the water line) |
 | Harvesters and refinery: the water line                                       | `harvesters.rs`  | [harvesters.md](harvesters.md)   | nothing yet (new)                                  |
-| Maintenance: tug systems, fault director, four minigames                      | `maintenance.rs` | [maintenance.md](maintenance.md) | nothing yet (new)                                  |
-| Campaign: stages, ledger, upgrades, failure, saves                            | `campaign.rs`    | [campaign.md](campaign.md)       | `start_level`'s quotas                             |
+| Maintenance: tug systems, fault director, four minigames                      | `maintenance.rs` | [maintenance.md](maintenance.md) | nothing (new; wired in `world/upkeep.rs`)          |
+| Campaign: stages, ledger, upgrades, failure, saves                            | `campaign.rs`    | [campaign.md](campaign.md)       | `start_level`'s quotas (stage plan wired)          |
 
 ## Seams
 
@@ -28,7 +23,7 @@ The drafts were written in parallel, so a few things were owned twice or not at 
    - **The cutter** works out how much heat and fouling the beam makes; **maintenance** owns what that does.
    - **Harvesters** owns the water in the Meridian's tanks: the drones' harvest, tug refuelling (`draw`) and hauled clean ice (`deposit`).
    - **The campaign's `StagePlan`** owns R(x), floors, targets and the spread. The burn window runs from it.
-3. **One stock type** (done). The campaign's `Line`/`Lines`; the burn window's `Stock` is gone, and `draft-burn-window` now requires `draft-campaign`.
+3. **One stock type** (done). The campaign's `Line`/`Lines`; the burn window's `Stock` is gone. On the wire every line is in tonnes, water included.
 4. **The same event types on both sides.** The cutter and rocks keep mirrored copies, and the world maps one onto the other. A test module in rocks.rs checks them field for field and runs a sloppy cut through release, despin, catch and stowing. The cutter's `FaceCracked { rock, at, area, loose, burst }` maps onto the harvesters' input, with `at` as `position`. When wiring, move each event to the module that receives it.
 
 ## Contracts for wiring
@@ -36,23 +31,23 @@ The drafts were written in parallel, so a few things were owned twice or not at 
 What the world has to do to join the drafts up:
 
 - **Spread** is the swarm's size relative to window open: 1.0 on window day 0 (the stop's fixed arrival date), growing linearly to 2.7 at the stock window's close. Density is spread⁻³. A late arrival opens with the swarm already wider; a hurried one, never tighter than 0.5.
-- **A wait** (`burn_window::Event::Waited { from_day, days }`), with every crewed tug docked:
+- **A wait** (`burn_window::Event::Waited { from_day, days }`), with every crewed tug docked, runs `World::skip_time` in `world/window.rs`. Step 3 and the harvesters' part of 5 are still to come:
   1. reel in any uncrewed tugs;
-  2. `maintenance::overhaul` each tug against the ledger's stores;
-  3. `harvest.advance(days, spread_at)`;
-  4. `rocks.relay(from, to)`, delivering any `Recovered` blocks to the Meridian;
-  5. move the Meridian with the swarm and call `harvest.set_intake` and `harvest.relay`;
+  2. `World::overhaul`: every repair the stores allow, on each tug;
+  3. `harvest.advance(days, spread_at)`, in place of the interim `mid_belt::loose_ice`;
+  4. `rocks.relay(from, to, fixed)` with the Meridian's position as `fixed`, delivering any `Recovered` blocks to the Meridian;
+  5. call `harvest.set_intake` and `harvest.relay`;
   6. resend the field.
 
-  **The Meridian drifts with the debris around it** (decided while reconciling): it scales about the swarm's centre like everything else, so every distance grows evenly. That is the physically natural state, at rest among its neighbours, and it is what the harvesters' trip pricing assumes. Holding station would let the nearest rocks drift into it about a quarter of the way through a window.
+  **The Meridian drifts with the debris around it** (decided while reconciling), so every distance grows evenly. The game measures from the Meridian: she and her docked tugs keep their coordinates, and the swarm scales about her instead of its own centre, which comes to the same distances. That is the physically natural state, at rest among its neighbours, and it is what the harvesters' trip pricing assumes. Holding station would let the nearest rocks drift into it about a quarter of the way through a window.
 
-- **The wait screen** combines `harvest.project(days, spread_at)` (water by day, per face, when the faces run dry) with `window.target_on` / `floor_on` / `longest_wait`.
+- **The wait preview** comes from `World::wait_brings`, which must promise what `skip_time` does. The harvesters add `harvest.project(days, spread_at)` there (water by day, per face, when the faces run dry). A system's rows on the board go in `World::board_notes`, and its reasons to hold the Meridian in `World::departure_blocks` ([the hooks](burn-window.md#hooks-for-later-systems)).
 - **The hold** counts standard tonnes: mass × grade ÷ `Material::typical_grade()`. Hauled clean ice goes to `harvest.deposit` as kt.
 - **Starting water** is `HarvestConfig.starting_water = plan.carried.water`. The harvesters' `ARRIVAL_RESERVE` and `STAGE_1_WATER` are test defaults; using them as well would double-count.
 - **Loadout to maintenance's `Fit`:** sink = stock × `sink_scale`; radiators = stock × `radiator_scale` × (3 − `radiator_panels_down`) ÷ 3. The harvesters read `refinery_rate` (already reduced while a PGM gap is open) and `extra_drones`.
-- **Bay service:** each tick alongside, fill `maintenance::Stores` from the board's nickel-iron and the ledger's spares, call `service`, and debit `report.spent`.
+- **Bay service:** each tick alongside, `World::run_systems` fills a `RepairStock` from the board's nickel-iron and the ledger's spares, calls `service`, and debits `report.spent`.
 - **Fine-pointing:** while the cutter fires, cap the tug's station-keeping at `rocks::FINE_POINTING_ACCEL` (0.15 m/s²).
-- **Votes** to wait, to leave, to choose a failure option, to start a stage and to abort are all unanimous among the connected players. The burn window counts its own two; the world counts the rest.
+- **Votes** to wait, to leave, to choose a failure option, to start a stage and to abort are all unanimous among the connected players, skipping anyone who hasn't touched the game for two minutes (`PlayerState.idle`). The burn window counts its own two; the world counts the rest.
 
 ## Decided 2026-11-19
 
@@ -65,7 +60,7 @@ The user went through every open question. Each note's last section lists its an
 - **Voyage:** fixed arrival dates, about 6.6 years.
 - **Cutting:** the 600× is renamed the cut-rate bend (done in code). Cut energies follow the physics (done in code): ice 17 s, PGM ore 22 s and nickel-iron 87 s for a stock block. Heat is metal's problem, and the sink stays as sized.
 
-**Code status:** all six drafts are reworked to these decisions; each note's Decisions section marks what's done. Rocks and the cutter are wired into the world, the protocol and the client (2026-11-21; see their notes' "In the game" sections). The other four aren't wired yet.
+**Code status:** all six drafts are reworked to these decisions; each note's Decisions section marks what's done. Rocks and the cutter (2026-11-21), the burn window and maintenance (2026-12-24) are wired into the world, the protocol and the client; see their notes' "In the game" sections. Until the harvesters are connected, the mid belt plays on [interim numbers](burn-window.md#interim-numbers-for-the-mid-belt). The harvesters and the rest of the campaign aren't wired yet.
 
 **Results worth knowing:**
 
@@ -79,15 +74,15 @@ The user went through every open question. Each note's last section lists its an
 
 - **Hurrying is short now.** A swarm that ends 2.7× wider is only about 35 days old at stage 2's window open, and capping at half that spread allows about 18 days early, against the old 60.
 
-**New, not yet designed:** in-game text chat (the user expects most talk over external voice chat), and the wait and mission-projection screens themselves. Their data exists in the drafts.
+**New, not yet designed:** in-game text chat (the user expects most talk over external voice chat), and the mission-projection screen. Its data exists in the campaign.
 
 ## Wiring order
 
 Follows the build order. Each step is one change to the `world/` modules and the protocol, so it also needs the matching client work (bump `PROTOCOL_VERSION`).
 
-1. **Burn window with the campaign's stage plan.** It replaces the mission phases, with the board, the wait screen, floors and targets, and votes to wait and to leave. It replaces the quota panel.
-2. **Rocks.** Spin and blocks as entities, and positions re-laid after each wait.
-3. **Cutter.** Replaces `mine()`; the hold fills only from caught blocks, counted as mass × grade.
+1. **Burn window with the campaign's stage plan** (done 2026-12-24). It replaces the mission phases, with the board, the wait screen, floors and targets, and votes to wait and to leave. It replaces the quota panel.
+2. **Rocks** (done 2026-11-21). Spin and blocks as entities, and positions re-laid after each wait.
+3. **Cutter** (done 2026-11-21, but Crazing waits for the harvesters). Replaces `mine()`; the hold fills only from caught blocks, counted as mass × grade.
 4. **Harvesters.** Needs the cutter's Crazing (with the loose share) and the burn window's waits.
-5. **Maintenance.** Needs the cutter's hazard events and the cockpit's focus mode for the minigames.
+5. **Maintenance** (done 2026-12-24). The cutter's hazard events feed the tugs' systems, and the four minigames are Svelte panels that the cab's screens can open.
 6. **Campaign shop, projection and saves**, between stages.

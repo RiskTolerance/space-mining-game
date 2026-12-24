@@ -189,6 +189,10 @@ export class ShipRenderer {
     const body = this.model?.scene.clone() ?? new THREE.Group();
     body.visible = visual.body.visible;
     showTugNumber(body, Math.max(visual.tug, 0));
+    body.traverse((obj) => {
+      // The sun must not light the windscreen of a tug in the Meridian's shade.
+      if (obj instanceof THREE.Mesh) obj.receiveShadow = true;
+    });
     visual.body = body;
     visual.interior = body.children.filter((child) => INTERIOR_PARTS.test(child.name));
     visual.controls = body.children.filter((child) => CONTROL_PARTS.test(child.name));

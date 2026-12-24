@@ -7,18 +7,26 @@ import { PROTOCOL_VERSION } from "../net/protocol/ProtocolVersion";
 import type { Resource } from "../net/protocol/Resource";
 import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
+import type { ServerMsg } from "../net/protocol/ServerMsg";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { SystemsState } from "../net/protocol/SystemsState";
+import type { TugSystem } from "../net/protocol/TugSystem";
+import type { WaitRecord } from "../net/protocol/WaitRecord";
 import { Connection, type ConnectionStatus, type InboundMsg } from "../net/connection";
 import { controls } from "./crew";
 import { held } from "./dock";
 import { AsteroidField } from "./field";
 import { totalTonnes } from "./resources";
 import { type EntityFrame, type Frame, SnapshotBuffer } from "./snapshots";
+import { Upkeep } from "./upkeep";
 
 /** Wait this long before retrying when the crew is full. */
 const FULL_RETRY_MS = 5000;
 /** Wait this long before retrying a server built for a different protocol. */
 const MISMATCH_RETRY_MS = 5000;
+
+/** What waiting and leaving would mean, as the server last worked them out. */
+export type Outlook = Omit<Extract<ServerMsg, { type: "outlook" }>, "type">;
 
 /**
  * The world as the local player's client sees it this frame, and which of
@@ -54,9 +62,16 @@ export interface Situation {
   flies: boolean;
   /** Our tug's last scan. */
   scan: ScanState | null;
+  /** Our tug's systems, as far as this player may know them; null until the server says. */
+  systems: SystemsState | null;
   /** Tonnes in our tug's hold, and whether the hold is full. */
   load: number;
   hauling: boolean;
+}
+
+/** The departure board is ours to work: our tug is docked and the Meridian is staying. */
+export function atBoard({ mission, myShip }: Situation): boolean {
+  return mission?.phase === "onStation" && myShip?.dock === "docked";
 }
 
 /**
@@ -69,6 +84,8 @@ export class Session {
   readonly snapshots = new SnapshotBuffer();
   /** What each freed block is made of, kept after it's caught so effects can colour it. */
   readonly blockResources = new Map<EntityId, Resource>();
+  /** What we know of the tugs' systems. */
+  readonly upkeep = new Upkeep();
 
   playerId: PlayerId | null = null;
   rules: Rules | null = null;
@@ -77,6 +94,14 @@ export class Session {
   tickSeconds = 1 / 30;
   /** The server turned us away because the crew is full. */
   full = false;
+  /** Null until our tug first docks with the rest of the crew's. */
+  outlook: Outlook | null = null;
+  /**
+   * The last wait the crew agreed while we were connected. Set as soon as its
+   * snapshot arrives, about 100 ms before the frame it changes is drawn, so
+   * the transition can cover the belt's jump.
+   */
+  skipped: WaitRecord | null = null;
   /** Set while the server speaks a different protocol version; we don't play then. */
   mismatch: { server: number; client: number } | null = null;
 
@@ -92,6 +117,8 @@ export class Session {
   /** The last world state drawn; reused when no newer snapshot has arrived. */
   private lastFrame: Frame | null = null;
   private lastOwnShip: EntityId | null = null;
+  /** The tick of the last wait seen; undefined until the first snapshot since `welcome`. */
+  private lastWaitTick: number | null | undefined = undefined;
 
   constructor(url: string, onWelcome: (rules: Rules) => void) {
     this.onWelcome = onWelcome;
@@ -108,6 +135,22 @@ export class Session {
   /** Returns false (and drops the message) if not connected. */
   send(msg: ClientMsg): boolean {
     return this.connection.send(msg);
+  }
+
+  /** Opens the panel of `system`, or the overview with null. */
+  openSystem(system: TugSystem | null): void {
+    if (this.send({ type: "openSystem", system })) this.upkeep.open(system);
+  }
+
+  /** Reads the systems of `ship`, or of our own tug again with null. */
+  patchIn(ship: EntityId | null): void {
+    if (this.send({ type: "patchIn", ship })) this.upkeep.patchIn(ship);
+  }
+
+  /** The systems panel closed: the server stops sending gauges. */
+  leaveSystems(): void {
+    this.openSystem(null);
+    this.patchIn(null);
   }
 
   get status(): ConnectionStatus {
@@ -133,6 +176,7 @@ export class Session {
     const canPilot = me !== null && myShip !== null && controls(myShip, me.id, "pilot");
     const canCut = me !== null && myShip !== null && controls(myShip, me.id, "cutter");
     const load = myShip ? totalTonnes(myShip.cargo) : 0;
+    const systems = this.upkeep.at(now).own;
     return {
       frame,
       rules,
@@ -149,6 +193,7 @@ export class Session {
       canCut,
       flies: canPilot && me?.seat === "pilot",
       scan: myShip ? (this.scans.get(myShip.id) ?? null) : null,
+      systems: systems?.ship === myShip?.id ? systems : null,
       load,
       hauling: rules !== null && load >= rules.cargoCapacity - 1e-6,
     };
@@ -176,8 +221,12 @@ export class Session {
         this.field.clear();
         this.scans.clear();
         this.blockResources.clear();
+        this.upkeep.reset();
         this.lastFrame = null; // the old world, read with the new player id, would mislead
         this.lastOwnShip = null;
+        this.outlook = null;
+        this.skipped = null;
+        this.lastWaitTick = undefined;
         this.onWelcome(msg.rules);
         break;
       case "full":
@@ -192,12 +241,31 @@ export class Session {
       case "scan":
         this.scans.set(msg.ship, msg.scan);
         break;
+      case "outlook":
+        this.outlook = { waits: msg.waits, leave: msg.leave };
+        break;
       case "snapshot":
+        this.noteWait(msg.mission.lastWait);
         this.field.update(msg.asteroids, msg.tick);
         for (const block of msg.blocks) this.blockResources.set(block.id, block.resource);
         this.snapshots.push(msg, performance.now());
         break;
+      case "systems":
+      case "systemEvent":
+      case "probe":
+      case "systemRefused":
+        this.upkeep.receive(msg, performance.now());
+        break;
     }
+  }
+
+  /** Marks a wait as skipped time to show, unless it was over before we joined. */
+  private noteWait(wait: WaitRecord | null): void {
+    const tick = wait?.tick ?? null;
+    if (tick !== null && this.lastWaitTick !== undefined && tick !== this.lastWaitTick) {
+      this.skipped = wait;
+    }
+    this.lastWaitTick = tick;
   }
 
   private statusChanged(status: ConnectionStatus): void {

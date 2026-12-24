@@ -29,6 +29,7 @@
     { keys: ["X"], action: "flight assist" },
   ];
   const LAUNCH: Control = { keys: ["L"], action: "launch from the bay" };
+  const BOARD: Control = { keys: ["B"], action: "departure board · wait or leave" };
   const CUT: Control[] = [
     { keys: ["F"], action: "scan the rock you look at" },
     { keys: ["1 2 3"], action: "cut a block" },
@@ -49,6 +50,7 @@
     cutter: { keys: ["Tab"], action: "switch seat · to fly" },
   };
   const CREW: Control[] = [
+    { keys: ["R"], action: "tug systems · repairs" },
     { keys: ["T"], action: "change tug · at the Meridian" },
     { keys: ["Esc"], action: "free the mouse · settings" },
     { keys: ["`"], action: "debug" },
@@ -60,6 +62,7 @@
       : [
           ...LOOK,
           ...(pilot && docked ? [LAUNCH] : []),
+          ...(docked ? [BOARD] : []),
           ...(pilot && seat === "pilot" ? FLY : []),
           ...(cutter && seat === "cutter" ? [...CUT, ...KNOBS] : []),
           SWITCH[seat],

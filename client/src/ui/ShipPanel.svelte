@@ -1,6 +1,7 @@
 <script lang="ts">
   import { controls } from "../game/crew";
   import { dockReadout } from "../game/dock";
+  import { bingo } from "../game/propellant";
   import {
     formatDistance,
     formatTonnes,
@@ -25,21 +26,18 @@
     speed: number;
     /** Metres to the edge of the delivery zone (0 inside), or null if unknown. */
     dockDistance: number | null;
+    /** The vote the docked crew has started, if any. */
+    call: string | null;
   }
 
-  let { me, ship, rules, target, scan, seat, speed, dockDistance }: Props = $props();
-
-  /** Warn once the tanks hold less than this multiple of the propellant needed to get home. */
-  const BINGO_MARGIN = 1.25;
+  let { me, ship, rules, target, scan, seat, speed, dockDistance, call }: Props = $props();
 
   const capacity = $derived(rules.cargoCapacity);
   const load = $derived(totalTonnes(ship.cargo));
   const pilot = $derived(controls(ship, me.id, "pilot"));
   const cutter = $derived(controls(ship, me.id, "cutter"));
   const tanks = $derived(rules.propellantCapacity);
-  const bingo = $derived(
-    ship.propellantHome > 0 && ship.propellant < ship.propellantHome * BINGO_MARGIN,
-  );
+  const shortOfPropellant = $derived(bingo(ship));
   const role = $derived(
     pilot && cutter
       ? seat === "cutter"
@@ -56,8 +54,8 @@
     const flies = pilot && seat === "pilot";
     if (ship.dock === "docked") {
       return pilot
-        ? { text: "Docked · L to launch", tone: "ready" }
-        : { text: "Docked · your pilot launches", tone: "idle" };
+        ? { text: "Docked · L to launch · B for the departure board", tone: "ready" }
+        : { text: "Docked · your pilot launches · B for the departure board", tone: "idle" };
     }
     if (ship.dock === "berthing") {
       return { text: "Berthing · the Meridian is drawing the tug in", tone: "active" };
@@ -65,7 +63,7 @@
     if (ship.propellant <= 0) {
       return { text: "Tanks dry · cold gas only · crawl back to the Meridian", tone: "warn" };
     }
-    if (bingo) {
+    if (shortOfPropellant) {
       return {
         text: `Bingo propellant · head home now · about ${formatTonnes(ship.propellantHome)} t to get back`,
         tone: "warn",
@@ -132,7 +130,7 @@
     }
     if (target) {
       const name = RESOURCE_INFO[target.asteroid.resource].name;
-      const range = rules.beamRange;
+      const range = Math.round(target.reach);
       return flies
         ? {
             text: `${name} · ${formatDistance(target.distance)} · close to ${range} m to scan`,
@@ -156,6 +154,9 @@
 <section
   class="absolute bottom-7 left-1/2 w-[440px] -translate-x-1/2 text-center max-sm:w-[calc(100vw-32px)]"
 >
+  {#if call}
+    <div class="mb-1 text-sm tracking-[0.08em] text-accent">{call} · B to vote</div>
+  {/if}
   <div
     class={[
       "mb-2.5 text-sm tracking-[0.08em]",
@@ -192,7 +193,7 @@
       <div
         class={[
           "h-full shadow-[inset_0_0_6px_rgb(0_0_0/0.4)] transition-[width] duration-200 ease-linear",
-          bingo || ship.propellant <= 0 ? "bg-warn" : "bg-prop",
+          shortOfPropellant || ship.propellant <= 0 ? "bg-warn" : "bg-prop",
         ]}
         style:width="{(ship.propellant / tanks) * 100}%"
       ></div>

@@ -24,12 +24,13 @@ use std::sync::LazyLock;
 
 use glam::{DMat3, DQuat, DVec3};
 
+use super::impacts::Strike;
 use super::ship::{DRY_MASS, PROPELLANT_CAPACITY, Ship};
 use super::{Mothership, World};
 use crate::game::field;
 use crate::game::meridian::{self, LAYOUT};
 use crate::game::rocks::{self, ParentRock};
-use crate::protocol::{PlayerId, Seat, Vec3};
+use crate::protocol::{EntityId, Obstacle, PlayerId, Seat, Vec3};
 
 const THRUST_ACCEL: f64 = 30.0; // m/s² at full thrust, full tanks and an empty hold
 const BOOST_FACTOR: f64 = 3.0;
@@ -111,13 +112,14 @@ impl World {
 
         for ship in self.ships.values_mut() {
             if ship.held() {
+                ship.jets.shut();
                 continue;
             }
             if ship.thrust != DVec3::ZERO {
                 ship.drift = None;
             }
             let mass = ship.mass();
-            let max_force = ship.max_force();
+            let max_force = ship.max_force() * ship.effects.thrust;
             let mut force = match ship.speed_limit() {
                 // Thrust toward the commanded velocity, as hard as needed to get there this tick.
                 Some(limit) => {
@@ -142,10 +144,15 @@ impl World {
                 ship.propellant = (ship.propellant - force.length() / EXHAUST_SPEED * dt).max(0.0);
             }
             ship.velocity += force / mass * dt;
+            // A jet stuck on pushes too, whatever the pilot wants.
+            ship.velocity += ship.orientation * ship.effects.stuck_jet.unwrap_or_default() * dt;
             // The main drive pushes along the nose. Jets do the rest (braking,
             // reversing, strafing) and make no plume; neither does cold gas.
             let nose = ship.orientation * DVec3::NEG_Z;
-            ship.throttle = if on_main_drive { force.dot(nose).max(0.0) / MAIN_THRUST } else { 0.0 };
+            let main = if on_main_drive { force.dot(nose).max(0.0) } else { 0.0 };
+            ship.throttle = main / MAIN_THRUST;
+            ship.feel_jets(force, nose, MAIN_THRUST);
+            let from = ship.orientation;
 
             // Turn onto the pilot's line of sight while they thrust forward
             // along it, and at no other time: not to brake, reverse or strafe,
@@ -165,12 +172,13 @@ impl World {
                 ship.hull_slack = 0.0;
             }
 
-            for (_, rock) in self.rocks.parents() {
-                push_out_of_rock(ship, rock);
+            for (id, rock) in self.rocks.parents() {
+                push_out_of_rock(ship, id, rock);
             }
             for landmark in &self.landmarks {
                 push_out_of_landmark(ship, landmark);
             }
+            ship.jets.work(force, main, from, ship.orientation, dt);
         }
     }
 }
@@ -281,9 +289,17 @@ fn push_out(ship: &mut Ship, centre: DVec3, radius: f64) {
         return;
     }
     ship.position -= normal * clearance;
-    let into = ship.velocity.dot(normal);
+    bounce(ship, Obstacle::Landmark, None, centre + normal * radius, normal, DVec3::ZERO);
+}
+
+/// Removes most of `ship`'s speed into a surface at `at` facing `out`, itself
+/// moving at `velocity`, and notes the strike.
+fn bounce(ship: &mut Ship, with: Obstacle, other: Option<EntityId>, at: DVec3, out: DVec3, velocity: DVec3) {
+    let into = (ship.velocity - velocity).dot(out);
     if into < 0.0 {
-        ship.velocity -= normal * into * (1.0 + BOUNCE);
+        let change = -into * (1.0 + BOUNCE);
+        ship.velocity += out * change;
+        ship.strike(Strike { with, other, at, push: out, speed: -into, impulse: change * ship.mass() });
     }
 }
 
@@ -303,6 +319,7 @@ fn move_past_meridian(ship: &mut Ship, turned: Option<DQuat>, ms: &Mothership, d
     let mut depth = depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| (depth - ship.hull_slack).max(0.0));
     for step in 1..=steps as usize {
         let before = (ship.position, ship.orientation, ship.velocity);
+        let struck = ship.strikes.hardest();
         ship.position += ship.velocity * (dt / steps);
         if let Some(to) = turned {
             ship.orientation = from.slerp(to, step as f64 / steps).normalize();
@@ -310,11 +327,18 @@ fn move_past_meridian(ship: &mut Ship, turned: Option<DQuat>, ms: &Mothership, d
         let mut left = push_out_of_meridian(ship, ms);
         if left > depth + CONTACT_SLOP && turned.take().is_some() {
             (ship.position, ship.orientation, ship.velocity) = before;
+            ship.strikes.set_hardest(struck); // the turn never happened, nor what it struck
             ship.position += ship.velocity * (dt / steps);
             left = push_out_of_meridian(ship, ms);
         }
         if left > depth + CONTACT_SLOP {
-            (ship.position, ship.orientation, _) = before;
+            let wedged = depth_in_meridian(ship, ms);
+            (ship.position, ship.orientation) = (before.0, before.1);
+            let lost = ms.velocity - ship.velocity;
+            if let (Some(push), Some((_, at))) = (lost.try_normalize(), wedged) {
+                let (speed, impulse) = (lost.length(), lost.length() * ship.mass());
+                ship.strike(Strike { with: Obstacle::Meridian, other: None, at, push, speed, impulse });
+            }
             ship.velocity = ms.velocity;
             break;
         }
@@ -338,10 +362,7 @@ fn push_out_of_meridian(ship: &mut Ship, ms: &Mothership) -> f64 {
         }
         let out = ms.hull_clearance(at).1;
         ship.position += out * depth;
-        let into = (ship.velocity - ms.velocity).dot(out);
-        if into < 0.0 {
-            ship.velocity -= out * into * (1.0 + BOUNCE);
-        }
+        bounce(ship, Obstacle::Meridian, None, at + out * depth, out, ms.velocity);
     }
     depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| (depth - ship.hull_slack).max(0.0))
 }
@@ -386,7 +407,7 @@ pub(super) static HULL_PROBES: LazyLock<Vec<DVec3>> = LazyLock::new(|| {
 
 /// Pushes `ship`'s hull out of `rock` as it's drawn, and removes most of its
 /// speed into it.
-fn push_out_of_rock(ship: &mut Ship, rock: &ParentRock) {
+fn push_out_of_rock(ship: &mut Ship, id: EntityId, rock: &ParentRock) {
     if ship.position.distance(rock.position) >= rock.outer_radius() + HULL_REACH {
         return;
     }
@@ -395,10 +416,8 @@ fn push_out_of_rock(ship: &mut Ship, rock: &ParentRock) {
     // hull slides along a slanted face rather than being shoved off it.
     let face = rock.normal_along(out);
     ship.position += face * (depth * out.dot(face).max(0.2));
-    let into = ship.velocity.dot(face);
-    if into < 0.0 {
-        ship.velocity -= face * into * (1.0 + BOUNCE);
-    }
+    let at = rock.position + out * rock.surface_along(out);
+    bounce(ship, Obstacle::Rock, Some(id), at, face, DVec3::ZERO);
 }
 
 /// How far `rock`'s surface reaches into `ship`'s hull box at the deepest of

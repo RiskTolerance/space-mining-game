@@ -1,3 +1,6 @@
+import type { EntityId } from "../net/protocol/EntityId";
+import type { SystemAction } from "../net/protocol/SystemAction";
+import type { TugSystem } from "../net/protocol/TugSystem";
 import type { Settings } from "./settings";
 
 /**
@@ -25,6 +28,12 @@ export type UiAction =
   | { kind: "assist"; on?: boolean }
   /** Launch our docked tug from its berth. */
   | { kind: "launch" }
+  /** Put a wait of `days` to the crew, which counts as our vote for it. */
+  | { kind: "proposeWait"; days: number }
+  /** Vote for the wait on the departure board, or take that vote back. */
+  | { kind: "voteWait"; yes: boolean }
+  /** Vote for the Meridian to leave, or take that vote back. */
+  | { kind: "voteLeave"; yes: boolean }
   | { kind: "switchSeat" }
   | { kind: "changeTug" }
   /** Scan the rock in the player's line of sight. */
@@ -35,10 +44,16 @@ export type UiAction =
   | { kind: "autoCutter"; on?: boolean }
   | { kind: "stopCut" }
   /** Despin the free block nearest the deck. */
-  | { kind: "despin" };
+  | { kind: "despin" }
+  /** Open the panel of one of the tug's systems; null opens the overview of all five. */
+  | { kind: "openSystem"; system: TugSystem | null }
+  /** Work a switch, valve or tool of our tug's systems. */
+  | { kind: "interact"; action: SystemAction }
+  /** Read the other tug's systems, or go back to our own with null. */
+  | { kind: "patchIn"; ship: EntityId | null };
 
 /** Panels over the whole view, which a component or key can open. */
-export type MenuName = "settings";
+export type MenuName = "settings" | "board" | "systems";
 
 /**
  * The panels that take the keyboard and mouse from flying while they're
