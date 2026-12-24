@@ -28,6 +28,7 @@
 //! with the Meridian; a system that flies or works a tug skips one whose
 //! berth holds it (`Ship::held`).
 
+mod contact;
 mod crew;
 mod deck;
 mod docking;
@@ -35,6 +36,8 @@ mod flight;
 mod harvest;
 mod impacts;
 mod jets;
+#[cfg(test)]
+mod lab;
 mod mining;
 mod mission;
 #[cfg(test)]

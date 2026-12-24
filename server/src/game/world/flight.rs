@@ -24,6 +24,7 @@ use std::sync::LazyLock;
 
 use glam::{DMat3, DQuat, DVec3};
 
+use super::contact::{SWEEP_STEP, move_past_meridian};
 use super::impacts::Strike;
 use super::ship::{DRY_MASS, PROPELLANT_CAPACITY, Ship};
 use super::{Mothership, World};
@@ -43,10 +44,10 @@ pub(super) const MIN_THRUST_TO_TURN: f64 = 0.05;
 /// The tug's hull for collisions: a box round the Sidecar (tug.glb), ship-local
 /// (nose -Z, up +Y). The tug's origin is on the thrust axis mid-deck, so the
 /// box sits off it: the crew module is to port and the drives aft.
-const HULL_BOX_CENTRE: DVec3 = DVec3::new(-0.61, 0.68, 1.105);
-const HULL_BOX_HALF: DVec3 = DVec3::new(6.48, 2.64, 10.255);
+pub(super) const HULL_BOX_CENTRE: DVec3 = DVec3::new(-0.61, 0.68, 1.105);
+pub(super) const HULL_BOX_HALF: DVec3 = DVec3::new(6.48, 2.64, 10.255);
 /// The box's furthest corner from the tug's origin.
-const HULL_REACH: f64 = 13.8;
+pub(super) const HULL_REACH: f64 = 13.8;
 const BOUNCE: f64 = 0.3; // share of impact speed kept when hitting something
 /// Main drive thrust in kN (t·m/s²), set so a fuelled, empty tug gets THRUST_ACCEL.
 const MAIN_THRUST: f64 = THRUST_ACCEL * (DRY_MASS + PROPELLANT_CAPACITY);
@@ -57,15 +58,6 @@ const EXHAUST_SPEED: f64 = 4_400.0;
 const RESERVE_THRUST_SHARE: f64 = 0.12;
 /// Most a tug's hull box is tested at: points over its surface no further apart.
 const PROBE_SPACING: f64 = 2.0; // m
-/// Near the Meridian no part of a tug's hull moves further than this in one
-/// step, whether the tug flies or turns, so it can't step over a thin part:
-/// the hull's field holds them as slabs about 2 m thick.
-const SWEEP_STEP: f64 = 1.0; // m
-/// Pushes tried per step to clear the Meridian's hull: a tug in a corner
-/// needs one for each wall.
-const MAX_PUSHES: usize = 4;
-/// Overlap a step may add without counting as going deeper, m.
-const CONTACT_SLOP: f64 = 0.01;
 
 /// One player's control state, from `ClientMsg::Input`. Each part only counts
 /// from a player who works that seat's controls.
@@ -294,91 +286,13 @@ fn push_out(ship: &mut Ship, centre: DVec3, radius: f64) {
 
 /// Removes most of `ship`'s speed into a surface at `at` facing `out`, itself
 /// moving at `velocity`, and notes the strike.
-fn bounce(ship: &mut Ship, with: Obstacle, other: Option<EntityId>, at: DVec3, out: DVec3, velocity: DVec3) {
+pub(super) fn bounce(ship: &mut Ship, with: Obstacle, other: Option<EntityId>, at: DVec3, out: DVec3, velocity: DVec3) {
     let into = (ship.velocity - velocity).dot(out);
     if into < 0.0 {
         let change = -into * (1.0 + BOUNCE);
         ship.velocity += out * change;
         ship.strike(Strike { with, other, at, push: out, speed: -into, impulse: change * ship.mass() });
     }
-}
-
-/// Moves `ship` for a tick near the Meridian, turning it to `turned` on the
-/// way. The move and the turn go together in steps that carry no part of the
-/// hull further than SWEEP_STEP, so neither can swing the tug through a thin
-/// part. A step that would leave the tug deeper in the hull than it was is
-/// undone. If the turn was what wedged the tug, say with its tail against the
-/// bay's wall, the tug flies on without turning until its tail is clear. If
-/// not, the step ends the tick's movement. A tug's `hull_slack` lasts until
-/// it's clear of the hull.
-fn move_past_meridian(ship: &mut Ship, turned: Option<DQuat>, ms: &Mothership, dt: f64) {
-    let from = ship.orientation;
-    let mut turned = turned;
-    let travel = ship.velocity.length() * dt + turned.map_or(0.0, |to| from.angle_between(to)) * HULL_REACH;
-    let steps = (travel / SWEEP_STEP).ceil().max(1.0);
-    let mut depth = depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| (depth - ship.hull_slack).max(0.0));
-    for step in 1..=steps as usize {
-        let before = (ship.position, ship.orientation, ship.velocity);
-        let struck = ship.strikes.hardest();
-        ship.position += ship.velocity * (dt / steps);
-        if let Some(to) = turned {
-            ship.orientation = from.slerp(to, step as f64 / steps).normalize();
-        }
-        let mut left = push_out_of_meridian(ship, ms);
-        if left > depth + CONTACT_SLOP && turned.take().is_some() {
-            (ship.position, ship.orientation, ship.velocity) = before;
-            ship.strikes.set_hardest(struck); // the turn never happened, nor what it struck
-            ship.position += ship.velocity * (dt / steps);
-            left = push_out_of_meridian(ship, ms);
-        }
-        if left > depth + CONTACT_SLOP {
-            let wedged = depth_in_meridian(ship, ms);
-            (ship.position, ship.orientation) = (before.0, before.1);
-            let lost = ms.velocity - ship.velocity;
-            if let (Some(push), Some((_, at))) = (lost.try_normalize(), wedged) {
-                let (speed, impulse) = (lost.length(), lost.length() * ship.mass());
-                ship.strike(Strike { with: Obstacle::Meridian, other: None, at, push, speed, impulse });
-            }
-            ship.velocity = ms.velocity;
-            break;
-        }
-        depth = left;
-    }
-    if ship.hull_slack > 0.0 && depth_in_meridian(ship, ms).is_none() {
-        ship.hull_slack = 0.0;
-    }
-}
-
-/// Pushes `ship`'s hull out of the Meridian's, down to its slack, and removes
-/// most of its speed into it (relative to the Meridian, which moves when it
-/// burns). Returns how much deeper than its slack the hull still is, m: 0
-/// unless the tug is wedged between two parts.
-fn push_out_of_meridian(ship: &mut Ship, ms: &Mothership) -> f64 {
-    for _ in 0..MAX_PUSHES {
-        let Some((depth, at)) = depth_in_meridian(ship, ms) else { return 0.0 };
-        let depth = depth - ship.hull_slack;
-        if depth <= 0.0 {
-            return 0.0;
-        }
-        let out = ms.hull_clearance(at).1;
-        ship.position += out * depth;
-        bounce(ship, Obstacle::Meridian, None, at + out * depth, out, ms.velocity);
-    }
-    depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| (depth - ship.hull_slack).max(0.0))
-}
-
-/// How deep `ship`'s hull is in the Meridian's at the deepest of its probes,
-/// and where that probe is. `None`: clear.
-fn depth_in_meridian(ship: &Ship, ms: &Mothership) -> Option<(f64, DVec3)> {
-    let mut deepest: Option<(f64, DVec3)> = None;
-    for probe in HULL_PROBES.iter() {
-        let point = ship.position + ship.orientation * *probe;
-        let depth = -ms.clearance(point);
-        if depth > deepest.map_or(0.0, |(d, _)| d) {
-            deepest = Some((depth, point));
-        }
-    }
-    deepest
 }
 
 /// Points over a tug's hull box, ship-local, no more than PROBE_SPACING apart:
@@ -466,6 +380,7 @@ pub(super) fn landmark_radius_towards(landmark: &field::Landmark, point: DVec3) 
 mod tests {
     use super::*;
     use crate::game::field::Rng;
+    use crate::game::world::contact::contact;
     use crate::game::world::ship::CARGO_CAPACITY;
     use crate::game::world::test_support::*;
     use crate::protocol::Resource;
@@ -721,7 +636,7 @@ mod tests {
             world.step(DT);
             let s = ship(&world, P1);
             assert!(s.position.x > 86.0, "tick {tick}: the tug went through the panel to {}", s.position);
-            let depth = depth_in_meridian(s, &world.mothership).map_or(0.0, |(depth, _)| depth);
+            let depth = contact(s, &world.mothership).map_or(0.0, |c| c.depth);
             assert!(depth < 0.05, "tick {tick}: the hull is {depth} m into the panel");
         }
     }
@@ -744,7 +659,7 @@ mod tests {
                 let aim = (towards + DVec3::new(axis(), axis(), axis())).normalize_or(towards);
                 world.set_input(P1, Controls { boost: true, ..aimed(aim, aim) });
                 world.step(DT);
-                let depth = depth_in_meridian(ship(&world, P1), &world.mothership).map_or(0.0, |(depth, _)| depth);
+                let depth = contact(ship(&world, P1), &world.mothership).map_or(0.0, |c| c.depth);
                 assert!(depth < 0.05, "run {run}, tick {tick}: {depth} m into the hull");
             }
         }

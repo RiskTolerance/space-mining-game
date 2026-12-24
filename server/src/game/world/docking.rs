@@ -35,6 +35,11 @@ const LAUNCH_RUN: f64 = 46.0;
 /// A launched tug closing on its berth faster than this has turned back, so
 /// the berth may catch it again, m/s.
 const TURNED_BACK: f64 = 0.5;
+/// A launched tug that gets no further from its berth for this long has
+/// stopped short, say against the bay's wall, so the berth may catch it again, s.
+const STOPPED_SHORT: f64 = 2.0;
+/// How much further a launched tug has to get to count as still leaving, m.
+const HEADWAY: f64 = 0.1;
 /// How far into the margin round the Meridian's hull a berth takes a tug, m:
 /// on the way in where it can, and on launch until the tug is clear of the
 /// hull (see `Ship::hull_slack`). The margin is 1.1 m, so the hulls don't meet.
@@ -64,12 +69,34 @@ pub(super) enum Dock {
     /// Flying. The tug's berth catches it if it comes in near and slow enough.
     Free,
     /// Flying, launched but not yet out of its berth's reach: the berth
-    /// doesn't catch it again unless its pilot turns back.
-    Leaving,
+    /// doesn't catch it again unless its pilot turns back or it stops short.
+    Leaving(Leaving),
     /// Caught: the berth is drawing the tug in. Nobody flies it.
     Berthing(Box<Berthing>),
     /// The tug is in its berth, carried by the mothership.
     Docked,
+}
+
+/// How a launched tug is getting on with leaving its berth.
+#[derive(Default)]
+pub(super) struct Leaving {
+    /// The furthest it has been from the berth, m.
+    furthest: f64,
+    /// How long ago it got there, s.
+    since: f64,
+}
+
+impl Leaving {
+    /// Notes that the tug is `away` from its berth after `dt` more seconds.
+    /// Returns whether it has stopped short.
+    fn stops_short(&mut self, away: f64, dt: f64) -> bool {
+        if away > self.furthest + HEADWAY {
+            *self = Self { furthest: away, since: 0.0 };
+        } else {
+            self.since += dt;
+        }
+        self.since >= STOPPED_SHORT
+    }
 }
 
 /// A tug's way from where its berth caught it into the berth, in the
@@ -197,10 +224,10 @@ impl Mothership {
         match ship.dock {
             Dock::Docked => DockPhase::Docked,
             Dock::Berthing(_) => DockPhase::Berthing,
-            Dock::Free | Dock::Leaving if ship.position.distance(self.dock_centre()) <= LAYOUT.dock_range => {
+            Dock::Free | Dock::Leaving(_) if ship.position.distance(self.dock_centre()) <= LAYOUT.dock_range => {
                 DockPhase::Alongside
             }
-            Dock::Free | Dock::Leaving => DockPhase::Out,
+            Dock::Free | Dock::Leaving(_) => DockPhase::Out,
         }
     }
 }
@@ -220,7 +247,7 @@ impl World {
         ship.let_go_of_the_stick();
         ship.drift = Some(ship.velocity);
         ship.hull_slack = HULL_SLACK;
-        ship.dock = Dock::Leaving;
+        ship.dock = Dock::Leaving(Leaving::default());
         true
     }
 
@@ -237,17 +264,21 @@ impl World {
             }
             let velocity = ship.velocity - ms.velocity;
             let turned_back = velocity.dot(out.normalize_or_zero()) < -TURNED_BACK;
-            match ship.dock {
-                Dock::Leaving if away > BERTH_RANGE || turned_back => ship.dock = Dock::Free,
-                Dock::Free if ship.is_crewed() && away <= BERTH_RANGE && velocity.length() < BERTH_SPEED => {
-                    let from = Pose {
-                        position: to_local * (ship.position - ms.position),
-                        orientation: to_local * ship.orientation,
-                    };
-                    let way = Berthing::plan(from, to_local * velocity, LAYOUT.berth(ship.tug));
-                    ship.dock = Dock::Berthing(Box::new(way));
+            if let Dock::Leaving(leaving) = &mut ship.dock {
+                if leaving.stops_short(away, dt) || away > BERTH_RANGE || turned_back {
+                    ship.dock = Dock::Free;
                 }
-                _ => {}
+            } else if matches!(ship.dock, Dock::Free)
+                && ship.is_crewed()
+                && away <= BERTH_RANGE
+                && velocity.length() < BERTH_SPEED
+            {
+                let from = Pose {
+                    position: to_local * (ship.position - ms.position),
+                    orientation: to_local * ship.orientation,
+                };
+                let way = Berthing::plan(from, to_local * velocity, LAYOUT.berth(ship.tug));
+                ship.dock = Dock::Berthing(Box::new(way));
             }
 
             let Dock::Berthing(way) = &mut ship.dock else { continue };
