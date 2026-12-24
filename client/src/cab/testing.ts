@@ -68,6 +68,7 @@ const SHIP: ShipState = {
   delivered: { ice: 0, iron: 0, platinum: 0 },
   cutting: CUTTING,
   catch: null,
+  stowed: [],
   dock: "out",
 } as unknown as ShipState;
 

@@ -305,6 +305,7 @@ impl World {
                 self.mission.delivered[r] += ship.haul[r];
             }
             ship.cargo = Tonnes::default();
+            ship.deck.clear();
             ship.haul = Tonnes::default();
         }
     }

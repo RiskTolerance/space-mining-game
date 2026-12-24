@@ -10,6 +10,7 @@ import { Crew } from "./crew";
 import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
+import { Shake } from "./shake";
 import {
   distanceTo,
   distanceToFill,
@@ -107,6 +108,9 @@ export class Cockpit implements CabPass {
   bright = true;
 
   private moving: Switches | null = null;
+
+  /** The crew's heads swaying after a blow; `View` turns it off for players who ask. */
+  readonly shake = new Shake();
 
   private readonly focus = new FocusCamera();
   /** The name of the screen the camera is on or heading to. */
@@ -206,7 +210,7 @@ export class Cockpit implements CabPass {
     if (this.tug) this.scene.remove(this.tug);
     for (const material of this.materials) material.dispose();
     this.tug = model.scene.clone();
-    this.materials = this.ownMaterials(this.tug);
+    this.materials = withOwnMaterials(this.tug, (material) => this.dress(material));
     showTugNumber(this.tug, this.tugNumber);
     this.scene.add(this.tug);
     this.leaveScreen(true); // measured on the model before
@@ -229,7 +233,7 @@ export class Cockpit implements CabPass {
   /** Draws `model` in the tug's taken seats. */
   setCrewModel(model: Model): void {
     this.crewModel = model.scene.clone();
-    this.ownMaterials(this.crewModel);
+    withOwnMaterials(this.crewModel, (material) => this.dress(material));
     this.seatCrew();
   }
 
@@ -244,33 +248,6 @@ export class Cockpit implements CabPass {
     if (!this.crewModel || !this.tug) return;
     this.crew = new Crew(this.crewModel, this.tug, this.eyes);
     this.scene.add(this.crew.group);
-  }
-
-  /**
-   * Gives `root`'s meshes their own copies of their materials (shared ones
-   * stay shared between its meshes), with the sun's glare, the world's
-   * shadows, the bay's lamps and the screens' light added to the lit ones.
-   * The originals are the world's tugs' too, which mustn't add the glare.
-   */
-  private ownMaterials(root: THREE.Object3D): THREE.Material[] {
-    const copies = new Map<THREE.Material, THREE.Material>();
-    root.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      const original = obj.material as THREE.Material;
-      let copy = copies.get(original);
-      if (!copy) {
-        copy = original.clone();
-        if (copy instanceof THREE.MeshStandardMaterial) {
-          addGlare(copy, this.glare);
-          withSunShadows(copy, this.worldShade);
-          this.bay.lightMaterial(copy, true);
-          this.spill.lightMaterial(copy);
-        }
-        copies.set(original, copy);
-      }
-      obj.material = copy;
-    });
-    return [...copies.values()];
   }
 
   /** The tug's keys, levers and knobs; null until the model loads. */
@@ -290,6 +267,18 @@ export class Cockpit implements CabPass {
    */
   sight(x: number, y: number, out: THREE.Vector3): THREE.Vector3 {
     return out.set(x, y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
+  }
+
+  /**
+   * Has `material` take the sun's glare, the sun's shadows, the bay's lamps
+   * and the light of the cab's screens, as the tug's own materials do.
+   * Anything lit that joins `scene` needs them all.
+   */
+  dress(material: THREE.MeshStandardMaterial): void {
+    addGlare(material, this.glare);
+    withSunShadows(material, this.worldShade);
+    this.bay.lightMaterial(material, true);
+    this.spill.lightMaterial(material);
   }
 
   /** Shows tug `tug`'s hull number (tug 0 is 01). */
@@ -413,6 +402,12 @@ export class Cockpit implements CabPass {
     this.nearSun.target.position.copy(this.camera.position);
     this.nearSun.position.copy(toSun).multiplyScalar(reach).add(this.camera.position);
     this.scene.environmentRotation.setFromQuaternion(this.inverse);
+
+    // Only the eye in its seat sways: a screen being read holds still.
+    this.shake.update(dt);
+    if (this.focus.screen || !this.focus.settled) return;
+    this.camera.position.add(this.shake.offset);
+    this.camera.updateMatrixWorld();
   }
 
   /**
@@ -448,6 +443,30 @@ export class Cockpit implements CabPass {
     near.far = 4 * r;
     near.updateProjectionMatrix();
   }
+}
+
+/**
+ * Gives `root`'s meshes their own copies of their materials (shared ones
+ * stay shared between its meshes), with `dress` run on the lit ones. The
+ * originals are the world's tugs' too, which mustn't change with them.
+ */
+function withOwnMaterials(
+  root: THREE.Object3D,
+  dress: (material: THREE.MeshStandardMaterial) => void,
+): THREE.Material[] {
+  const copies = new Map<THREE.Material, THREE.Material>();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const original = obj.material as THREE.Material;
+    let copy = copies.get(original);
+    if (!copy) {
+      copy = original.clone();
+      if (copy instanceof THREE.MeshStandardMaterial) dress(copy);
+      copies.set(original, copy);
+    }
+    obj.material = copy;
+  });
+  return [...copies.values()];
 }
 
 /**

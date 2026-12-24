@@ -1,6 +1,6 @@
 <script lang="ts">
   import SettingGroup from "./SettingGroup.svelte";
-  import { BLOOMS, LIGHTINGS, RESOLUTIONS, type Settings } from "./settings";
+  import { BLOOMS, cabShakes, LIGHTINGS, RESOLUTIONS, type Settings } from "./settings";
   import type { Size } from "./state.svelte";
 
   interface Props {
@@ -15,6 +15,7 @@
 
   let { settings, renderSize, nativeSize, onchange, onclose }: Props = $props();
 
+  const percent = $derived(Math.round(settings.volume * 100));
   const size = (s: Size) => `${s.width} × ${s.height}`;
 </script>
 
@@ -63,5 +64,53 @@
       value={settings.lighting}
       onchange={(lighting) => onchange({ lighting })}
     />
+
+    <fieldset>
+      <legend class="mb-1.5 label text-dim">Sound</legend>
+      <div class="flex items-center gap-2.5 px-2 py-1.5">
+        <label for="settings-volume" class="w-14 text-sm tracking-wide">Volume</label>
+        <input
+          id="settings-volume"
+          type="range"
+          min="0"
+          max="100"
+          step="5"
+          value={percent}
+          oninput={(event) => onchange({ volume: event.currentTarget.valueAsNumber / 100 })}
+          class="min-w-0 flex-1 cursor-pointer accent-signal"
+        />
+        <span class="w-10 text-right font-mono text-xs text-dim tabular-nums">
+          {settings.muted ? "muted" : `${percent}%`}
+        </span>
+      </div>
+      <label
+        class="flex cursor-pointer items-baseline gap-2.5 border border-transparent px-2 py-1.5 hover:bg-white/5"
+      >
+        <input
+          type="checkbox"
+          checked={settings.muted}
+          onchange={(event) => onchange({ muted: event.currentTarget.checked })}
+          class="translate-y-px accent-signal"
+        />
+        <span class="w-14 text-sm tracking-wide">Mute</span>
+        <span class="text-xs text-dim">Silences the tug and its console</span>
+      </label>
+    </fieldset>
+
+    <fieldset>
+      <legend class="mb-1.5 label text-dim">Motion</legend>
+      <label
+        class="flex cursor-pointer items-baseline gap-2.5 border border-transparent px-2 py-1.5 hover:bg-white/5"
+      >
+        <input
+          type="checkbox"
+          checked={cabShakes(settings)}
+          onchange={(event) => onchange({ shake: event.currentTarget.checked })}
+          class="translate-y-px accent-signal"
+        />
+        <span class="w-14 text-sm tracking-wide">Shake</span>
+        <span class="text-xs text-dim">The cab sways when the hull is struck</span>
+      </label>
+    </fieldset>
   </div>
 </section>

@@ -70,6 +70,11 @@ export class Look {
     this.gaze.copy(attitude).multiply(this.head);
   }
 
+  /** How far the head is turned to port of straight ahead, radians. */
+  get yaw(): number {
+    return this.euler.setFromQuaternion(this.head, "YXZ").y;
+  }
+
   /** The line of sight, in world axes. */
   forward(out = new Vector3()): Vector3 {
     return out.set(0, 0, -1).applyQuaternion(this.gaze);

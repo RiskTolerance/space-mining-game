@@ -1,6 +1,7 @@
 import { Vector3 } from "three";
 
 import { held } from "../game/dock";
+import { bingo } from "../game/propellant";
 import { formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Situation } from "../game/session";
 import type { Blocked } from "../net/protocol/Blocked";
@@ -79,16 +80,13 @@ export function lampsOf(s: Situation, warnings: readonly Warning[], sources = LA
   return lamps;
 }
 
-/** The crew hears about propellant once the tanks hold less than this multiple of the way home. */
-const BINGO_MARGIN = 1.25;
-
 function propellant({ myShip }: Situation): Warning[] {
   if (!myShip || held(myShip.dock)) return [];
   if (myShip.propellant <= 0) {
     return [{ id: "tanks", level: "warning", text: "TANKS DRY · COLD GAS ONLY" }];
   }
+  if (!bingo(myShip)) return [];
   const home = myShip.propellantHome;
-  if (home <= 0 || myShip.propellant >= home * BINGO_MARGIN) return [];
   return myShip.propellant < home
     ? [{ id: "tanks", level: "warning", text: "TOO LITTLE PROP TO GET HOME" }]
     : [{ id: "tanks", level: "caution", text: `BINGO PROP · HOME IS ${formatTonnes(home)} t` }];

@@ -90,11 +90,13 @@ server/src/
   protocol.rs      every wire message; the source of truth for both sides
   game/mod.rs      fixed-tick game loop; owns all state; crew cap, field resync
   game/world/      the simulation. mod.rs: state, step order and messages; then a module per system:
-                   ship.rs, crew.rs (players and seats), flight.rs (thrust, collisions), docking.rs
-                   (berths, launching, unloading, refuelling), mining.rs (each tug's cutter, blocks and catches),
-                   mission.rs (a stop's phases, from arrival to the next one), window.rs (the departure board,
-                   skipped time, and the hooks for systems that join them), upkeep.rs (the tugs' systems, their
-                   repairs, and who is told about them)
+                   ship.rs, crew.rs (players and seats), flight.rs (thrust, collisions), jets.rs (what the
+                   manoeuvring jets do, for the client to show), impacts.rs (blows to a hull, reported as
+                   events), deck.rs (the blocks aboard a tug), docking.rs (berths, launching, unloading,
+                   refuelling), mining.rs (each tug's cutter, blocks and catches), mission.rs (a stop's phases,
+                   from arrival to the next one), window.rs (the departure board, skipped time, and the hooks
+                   for systems that join them), upkeep.rs (the tugs' systems, their repairs, and who is
+                   told about them)
   game/burn_window.rs  a stop's window: days, waits, floors, targets and votes
   game/campaign.rs     the voyage: stage plans, what a departure costs, and (not wired yet) shop and saves
   game/mid_belt.rs     the interim amounts the mid belt plays on
@@ -107,11 +109,15 @@ client/src/
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
   game/            the session (connection and what's learned over it), controls and actions → messages,
                    the cab's controls, snapshot interpolation, asteroid field store, targeting, crew
-                   seats, the cutter's settings, building the HUD's state, resource names/colours
+                   seats, which manoeuvring jets fire, how hard a blow feels, where blocks lie on a
+                   tug's deck, the cutter's settings, building the HUD's state,
+                   resource names/colours
+  audio/           the tug's sounds, all made in code (docs/design/sound.md)
   render/view.ts   renderer, first-person camera, floating origin, frame timing
   render/          the cockpit, its clickable parts and focus camera, ships, mothership, procedural
-                   asteroids and their scars, freed blocks, drive plumes, the cutter's spot and
-                   plume, particles, backdrop, the planet in the sky
+                   asteroids and their scars, freed blocks and the ones on a tug's deck, drive plumes,
+                   jet puffs, the cutter's spot and plume, particles, the cab's shake, backdrop, the planet
+                   in the sky
   input/           keyboard, captured mouse, and who has them (flying, a panel or a text field)
   ui/              Svelte HUD: App.svelte and its panels, the tug's systems (systems/), the marker layer,
                    state.svelte.ts (the game ↔ UI bridge), actions.ts (what the UI can ask of the
@@ -134,7 +140,7 @@ View ◄─ SnapshotBuffer ◄── Snapshot ◄── ws ── net.rs writer 
 - **The game loop owns everything.** It runs in one task at 30 Hz. Connections send it `Command`s over a channel and never touch state directly, so there are no locks and every change lands on a tick boundary.
 - **Snapshots are full state, every tick,** except for asteroids. Each snapshot is serialized once and fanned out to all clients. A slow client misses snapshots rather than holding up the tick.
 - **The asteroid field is sent once, then as changes.** Rocks don't drift, so a client gets the whole field (`Field`) when it joins when a stop starts and after each wait, and each snapshot lists only the rocks that changed that tick (a block cut free, a new scar). Each rock turns at a fixed rate from an angle given at a tick, so every client turns it in step without updates. A client that misses a snapshot is flagged and sent the whole field again, so it can't drift out of step.
-- **Freed blocks are entities,** in every snapshot with their spin. **Scans** go out only when they change (`Scan`, and in `Field` for a resync), since a scan is a few kilobytes. **Mining events** (a segment cut, a block freed, a catch) ride in the snapshot of their tick and play on the client's delayed clock; they're for effects only, so a client that misses one loses nothing.
+- **Freed blocks are entities,** in every snapshot with their spin. **Scans** go out only when they change (`Scan`, and in `Field` for a resync), since a scan is a few kilobytes. **Mining events** (a segment cut, a block freed, a catch, a hull struck) ride in the snapshot of their tick and play on the client's delayed clock; they're for effects only, so a client that misses one loses nothing.
 - **A tug's systems are private.** Snapshots say nothing about them. Each player gets their own `Systems` message about ten times a second, with only what that player may know, and never where a fault is ([maintenance.md](docs/design/systems/maintenance.md#protocol)).
 - **The client renders the past.** It estimates the server clock from snapshot arrival times and draws about 100 ms behind it, interpolating between the two surrounding snapshots. The client predicts your own tug's turning (`client/src/game/attitude.ts`) but not its movement, so your tug answers thrust after a round trip plus that 100 ms delay; locally, the delay is most of it. While a berth holds your tug there is nothing to predict, so its attitude is the server's, interpolated like its position.
 - **The UI reads state and sends actions.** The game loop stays imperative. Each frame `main.ts` writes plain snapshots into one reactive `Ui` object (`ui/state.svelte.ts`): HUD data about ten times a second, marker positions every frame. Svelte components render from that and nothing else, so they never import three.js or the network code, and the game never touches the UI's DOM. The other way, a component calls `ui.act(action)`; keys and the cab's switches send the same actions, and the game loop carries them out once a frame (`game/actions.ts`). [docs/design/cockpit-ui.md](docs/design/cockpit-ui.md) shows how to add an action, a cab control, a screen or a panel over one.

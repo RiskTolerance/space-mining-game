@@ -96,6 +96,14 @@ export function softkeyName(seat: Seat, index: number): string {
   return `Control · ${seat === "pilot" ? "Pilot" : "Cutter"} · Softkey ${index + 1}`;
 }
 
+/** The name of `seat`'s key for something only this client knows about, which no `ShipState` tells. */
+export function softkeyFor(seat: Seat, label: "Next camera" | "Cabin lights"): string {
+  return softkeyName(
+    seat,
+    SOFTKEYS[seat].findIndex(({ control }) => control.label === label),
+  );
+}
+
 /**
  * The keys somebody aboard `after` has worked since `before`, told by what
  * the tug does now: so a crewmate's presses show, and ones on the keyboard.

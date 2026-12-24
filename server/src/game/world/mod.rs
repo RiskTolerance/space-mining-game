@@ -11,6 +11,9 @@
 //! - `ship.rs`: a tug's state, mass and seats;
 //! - `crew.rs`: players joining, leaving and changing seats;
 //! - `flight.rs`: thrust, turning and collisions with the hull;
+//! - `jets.rs`: what a tug's manoeuvring jets do, for the client to show;
+//! - `impacts.rs`: blows to a tug's hull, reported as events;
+//! - `deck.rs`: the blocks a tug has aboard, from catch to unloading;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
 //! - `mission.rs`: starting a stop, its phases and the departure;
@@ -25,8 +28,11 @@
 //! berth holds it (`Ship::held`).
 
 mod crew;
+mod deck;
 mod docking;
 mod flight;
+mod impacts;
+mod jets;
 mod mining;
 mod mission;
 #[cfg(test)]
@@ -206,6 +212,7 @@ impl World {
         self.fly_ships(dt);
         self.cut(dt);
         self.move_rocks(dt);
+        self.report_impacts(dt);
         self.unload(dt);
         self.refuel(dt);
         self.run_systems(dt);

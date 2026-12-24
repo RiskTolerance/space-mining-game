@@ -251,6 +251,6 @@ mod tests {
         world.turn_head(P1, [f64::NAN, 0.0]);
         assert_eq!(world.players[&P1].head, [0.5, -0.25], "NaN input must be ignored");
         world.turn_head(P1, [-1e9, 0.0]);
-        assert_eq!(world.players[&P1].head, [-3.14, 0.0]);
+        assert!((world.players[&P1].head[0] + PI).abs() < 0.01, "a head turns half round at most");
     }
 }

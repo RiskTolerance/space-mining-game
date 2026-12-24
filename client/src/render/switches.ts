@@ -51,12 +51,16 @@ export class Switches {
     });
   }
 
-  /** Presses the key named `name`, which comes up again by itself. */
-  press(name: string): void {
+  /**
+   * Presses the key named `name`, which comes up again by itself. False if
+   * there's no such key, or it's still down from the press before.
+   */
+  press(name: string): boolean {
     const key = this.switches.get(name);
-    if (!key || key.motion !== "press" || key.pressed < SAME_PRESS) return;
+    if (!key || key.motion !== "press" || key.pressed < SAME_PRESS) return false;
     key.pressed = 0;
     this.moving.add(key);
+    return true;
   }
 
   /** Puts the lever or knob named `name` over, away from how the model has it, or back. */

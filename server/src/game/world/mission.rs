@@ -108,6 +108,7 @@ impl World {
 
         for ship in self.ships.values_mut() {
             ship.cargo = Tonnes::default();
+            ship.deck.clear();
             ship.haul = Tonnes::default();
             ship.propellant = PROPELLANT_CAPACITY;
             ship.delivered = Tonnes::default();

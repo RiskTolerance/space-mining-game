@@ -17,7 +17,7 @@ use super::flight::HULL_PROBES;
 use super::ship::{PROPELLANT_CAPACITY, Ship};
 use super::{Mothership, World};
 use crate::game::meridian::{self, LAYOUT, Pose};
-use crate::protocol::{DockPhase, PlayerId, Resource, Seat};
+use crate::protocol::{DockPhase, PlayerId, Seat};
 
 /// A berth catches its own tug within this of it, m. The bay's mouth is about
 /// 15 m from the berths, so a tug has to come inside.
@@ -273,22 +273,9 @@ impl World {
             if self.mothership.dock_phase(ship) == DockPhase::Out {
                 continue;
             }
-            let mut budget = DELIVERY_RATE * dt;
-            for r in Resource::ALL {
-                let moved = ship.cargo[r].min(budget);
-                if moved <= 0.0 {
-                    continue;
-                }
-                // The board counts standard tonnes, unloaded in step with the mass.
-                let counted = ship.haul[r] * moved / ship.cargo[r];
-                ship.cargo[r] -= moved;
-                ship.haul[r] -= counted;
-                if ship.cargo[r] <= 1e-9 {
-                    (ship.cargo[r], ship.haul[r]) = (0.0, 0.0);
-                }
+            for (r, counted) in ship.take_off(DELIVERY_RATE * dt) {
                 ship.delivered[r] += counted;
                 self.mission.delivered[r] += counted;
-                budget -= moved;
             }
         }
     }

@@ -1,10 +1,10 @@
 import { Vector2 } from "three";
 
+import type { ShipAudio } from "../audio/ship-audio";
 import type { InputFocus } from "../input/focus";
 import type { Pointer } from "../input/pointer";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { SystemsState } from "../net/protocol/SystemsState";
-import type { Switches } from "../render/switches";
 import type { View } from "../render/view";
 import type { PanelName, UiAction } from "../ui/actions";
 import type { AimedControl, FocusView, Ui } from "../ui/state.svelte";
@@ -18,6 +18,7 @@ import { screenSystem, thrownSwitches } from "./system-controls";
  */
 export class Cab {
   private readonly view: View;
+  private readonly audio: ShipAudio;
   private readonly ui: Ui;
   private readonly focus: InputFocus<PanelName>;
   private readonly controls: ControlRegistry;
@@ -26,8 +27,15 @@ export class Cab {
   /** The systems the switches were last set by. */
   private thrownFor: SystemsState | null = null;
 
-  constructor(view: View, ui: Ui, focus: InputFocus<PanelName>, controls: ControlRegistry) {
+  constructor(
+    view: View,
+    audio: ShipAudio,
+    ui: Ui,
+    focus: InputFocus<PanelName>,
+    controls: ControlRegistry,
+  ) {
     this.view = view;
+    this.audio = audio;
     this.ui = ui;
     this.focus = focus;
     this.controls = controls;
@@ -59,9 +67,13 @@ export class Cab {
     if (this.ui.aimed) this.ui.act({ kind: "control", name: this.ui.aimed.name });
   }
 
-  /** The moving switches of tug `ship`. */
-  switches(ship: EntityId): Switches[] {
-    return this.view.switches(ship);
+  /**
+   * Pushes the key named `name` down in tug `ship`'s cab, whoever worked it
+   * and however. A key in our own cab (`own`) clicks.
+   */
+  pushKey(ship: EntityId, name: string, own: boolean): void {
+    const down = this.view.switches(ship).map((switches) => switches.press(name));
+    if (own && down.includes(true)) this.audio.play({ shot: "key" });
   }
 
   /** Turns the cabin's lights up or down. */

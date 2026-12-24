@@ -1,5 +1,6 @@
 import { type InputFocus, leaveTextField } from "../input/focus";
 import type { CabDisplay } from "../cab/display";
+import { softkeyFor } from "../cab/softkeys";
 import type { Pointer } from "../input/pointer";
 import type { CutterJob } from "../net/protocol/CutterJob";
 import type { PanelName, UiAction } from "../ui/actions";
@@ -55,9 +56,7 @@ export class Actions {
       case "control": {
         const asked = this.cab.press(action.name, s);
         if (!asked) break;
-        for (const switches of myShip ? this.cab.switches(myShip.id) : []) {
-          switches.press(action.name);
-        }
+        if (myShip) this.cab.pushKey(myShip.id, action.name, true);
         this.perform(asked, s, target);
         break;
       }
@@ -124,9 +123,11 @@ export class Actions {
         break;
       case "nextCamera":
         this.display.nextCamera();
+        if (me) this.cab.pushKey(me.ship, softkeyFor(me.seat, "Next camera"), true);
         break;
       case "cabinLights":
         this.cab.toggleLights();
+        if (me) this.cab.pushKey(me.ship, softkeyFor("pilot", "Cabin lights"), true);
         break;
       case "help":
         this.ui.keysList.toggle();
