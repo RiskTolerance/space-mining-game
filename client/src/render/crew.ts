@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { holder, SEATS } from "../game/crew";
+import { holder, SEAT_NAMES, SEATS } from "../game/crew";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
@@ -17,6 +17,8 @@ interface Figure {
   /** The jointed figure's nodes, and the plain figure in one mesh for further off. */
   near: THREE.Object3D[];
   low: THREE.Object3D;
+  /** The seat's own belts, laid ready: the figure wears belts too. */
+  harness: THREE.Object3D | undefined;
   head: THREE.Object3D;
   yaw: number;
   pitch: number;
@@ -31,8 +33,11 @@ export class Crew {
   readonly group = new THREE.Group();
   private readonly figures = new Map<Seat, Figure>();
 
-  /** `model` is the crew figure, whose origin is the seated eye, and `eyes` the tug's anchors. */
-  constructor(model: THREE.Object3D, eyes: Record<Seat, THREE.Vector3>) {
+  /**
+   * `model` is the crew figure, whose origin is the seated eye, `tug` the
+   * tug's own model and `eyes` its anchors.
+   */
+  constructor(model: THREE.Object3D, tug: THREE.Object3D, eyes: Record<Seat, THREE.Vector3>) {
     for (const seat of SEATS) {
       const root = model.clone();
       root.position.copy(eyes[seat]);
@@ -45,6 +50,7 @@ export class Crew {
         root,
         near: root.children.filter((child) => child !== low),
         low,
+        harness: tug.children.find((c) => c.userData.name === `Harness · ${SEAT_NAMES[seat]}`),
         head: part("Crew · Head"),
         yaw: 0,
         pitch: 0,
@@ -67,6 +73,7 @@ export class Crew {
       const id = holder(ship, seat);
       const looks = id === null ? undefined : players.find((p) => p.id === id)?.head;
       figure.root.visible = id !== null;
+      if (figure.harness) figure.harness.visible = id === null;
       if (id === null) continue;
       for (const part of figure.near) part.visible = close;
       figure.low.visible = !close;

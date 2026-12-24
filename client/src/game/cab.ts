@@ -1,4 +1,7 @@
+import { Vector2 } from "three";
+
 import type { InputFocus } from "../input/focus";
+import type { Pointer } from "../input/pointer";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Switches } from "../render/switches";
 import type { View } from "../render/view";
@@ -28,18 +31,24 @@ export class Cab {
 
   /**
    * Once a frame, after `View.sync`: updates `ui.aimed` and `ui.focus`. The
-   * reticle aims only while the mouse is captured.
+   * reticle aims while the mouse is captured, and `cursor`, the free mouse
+   * over the view, while the view is on a screen.
    */
-  update(s: Situation, mouseCaptured: boolean): void {
+  update(s: Situation, mouseCaptured: boolean, cursor: Pointer["cursor"]): void {
     this.updateScreen(s);
-    const aiming = mouseCaptured && this.focus.state === "flying";
-    const name = aiming ? this.view.aimedPart() : null;
-    const aimed = name === null ? null : this.describe(name, s);
+    const onScreen = this.focus.panels.at(-1) === "screen";
+    const aiming = onScreen || (mouseCaptured && this.focus.state === "flying");
+    const name = aiming ? this.view.aimedPart(cursor && _cursor.copy(cursor)) : null;
+    // The screen the view is on already has nothing more to open.
+    const part = onScreen && name === this.view.focusedScreen()?.name ? null : name;
+    const aimed = part === null ? null : this.describe(part, s);
+    const style = onScreen && aimed ? "pointer" : "";
+    if (this.view.canvas.style.cursor !== style) this.view.canvas.style.cursor = style;
     this.view.lightPart(aimed?.name ?? null, aimed?.blocked === null);
     if (!sameControl(aimed, this.ui.aimed)) this.ui.aimed = aimed;
   }
 
-  /** A click while the mouse is captured: works the control under the reticle, if any. */
+  /** A click on the view: works the control under the reticle or the mouse, if any. */
   click(): void {
     if (this.ui.aimed) this.ui.act({ kind: "control", name: this.ui.aimed.name });
   }
@@ -81,8 +90,8 @@ export class Cab {
       this.leaveScreen();
       return;
     }
-    const { name, rect, settled } = screen;
-    const focus = rect && { screen: name, rect, settled };
+    const { name, rect, frame, settled } = screen;
+    const focus = rect && frame && { screen: name, rect, frame, settled };
     if (!sameFocus(focus, this.ui.focus)) this.ui.focus = focus;
   }
 
@@ -93,6 +102,8 @@ export class Cab {
     return { name, label: name, blocked: "Not registered" };
   }
 }
+
+const _cursor = new Vector2();
 
 function seatOf({ me }: Situation): string {
   return me ? `${me.ship}:${me.seat}` : "";
@@ -110,6 +121,8 @@ function sameFocus(a: FocusView | null, b: FocusView | null): boolean {
     a.rect.x === b.rect.x &&
     a.rect.y === b.rect.y &&
     a.rect.width === b.rect.width &&
-    a.rect.height === b.rect.height
+    a.rect.height === b.rect.height &&
+    a.frame.y === b.frame.y &&
+    a.frame.height === b.frame.height
   );
 }

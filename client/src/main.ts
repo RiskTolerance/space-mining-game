@@ -172,7 +172,7 @@ view.start((dt, now) => {
     dt,
     now,
   );
-  cab.update(s, pointer.locked);
+  cab.update(s, pointer.locked, pointer.cursor);
 
   const target = findTarget(s, session.field, head.course, (rock, from) =>
     view.rock(rock)?.surface(from),

@@ -4,7 +4,7 @@ import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
 import type { Seat } from "../net/protocol/Seat";
 import type { View } from "../render/view";
-import { type CabData, cabDataOf } from "./cab-data";
+import { type CabData, cabDataOf, type CabState } from "./cab-data";
 import { CameraScreen } from "./camera-screen";
 import { FeedPicker, FEEDS } from "./feeds";
 import { loadCabFonts } from "./fonts";
@@ -15,6 +15,7 @@ import { type CabZone, cabZones, zoneAt } from "./zones";
 
 /** The readouts' numbers change this often at most, ms: any faster and they can't be read. */
 const REFRESH = 100;
+const NONE: ReadonlySet<string> = new Set();
 
 /**
  * Everything the local player's cab shows them: the readouts round the
@@ -86,24 +87,33 @@ export class CabDisplay {
   ): void {
     const { view } = this;
     const { camera } = view.cab;
-    const focused = view.focusedScreen()?.name ?? null;
+    const focused = view.focusedScreen();
     this.visor.update(dt, this.onCab || focused !== null);
     if (!this.ready) return;
     let drawn = false;
     if (now - this.refreshedAt >= REFRESH) {
       this.refreshedAt = now;
-      this.data = cabDataOf(s, target, course, view.cab.bright, this.data);
+      this.data = cabDataOf(s, target, course, this.cabState(), this.data);
       const readouts = this.data && view.cab.hasScreens ? readoutsOf(this.data) : null;
       drawn = this.visor.show(readouts, view.renderSize, camera.fov);
     }
     if (!this.data || drawn) return;
     const focal = view.renderSize.height / 2 / Math.tan((camera.fov * Math.PI) / 360);
-    if (this.film(focal, now)) return;
+    if (this.film(focal, focused, now)) return;
     this.screens.update(this.data, camera, focal, focused, now);
   }
 
+  private cabState(): CabState {
+    const { bright, switches } = this.view.cab;
+    return { cabinLights: bright, thrown: switches?.over ?? NONE };
+  }
+
   /** Has the view draw the chosen camera's picture when the next one is due. */
-  private film(focal: number, now: number): boolean {
+  private film(
+    focal: number,
+    focused: { name: string; distance: number } | null,
+    now: number,
+  ): boolean {
     const { camera } = this.view.cab;
     this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (!this.camera.inView(this.frustum.setFromProjectionMatrix(this.matrix))) return false;
@@ -112,7 +122,7 @@ export class CabDisplay {
     const due = feed !== this.pictured || now - this.picturedAt >= 1000 / rate;
     if (!due) return false;
     const { on, width } = FEEDS[feed];
-    this.camera.prepare(focal);
+    this.camera.prepare(focal, focused);
     const { target, aspect } = this.camera;
     if (!this.view.film({ anchor: feed, on, width, aspect, target })) return false;
     this.pictured = feed;

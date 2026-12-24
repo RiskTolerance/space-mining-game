@@ -115,13 +115,13 @@ export class CabParts {
   }
 
   /**
-   * The nearest part in the middle of `camera`'s view and within reach, by
-   * name. This casts a ray against the interactive parts only, so the rest of
+   * The nearest part within reach at `at` in `camera`'s view (-1 to 1, right
+   * and up; the middle if left out), by name. This casts a ray against the interactive parts only, so the rest of
    * the cab doesn't block it; call it once a frame.
    */
-  under(camera: THREE.Camera): string | null {
+  under(camera: THREE.Camera, at: THREE.Vector2 = CENTRE): string | null {
     if (this.meshes.length === 0) return null;
-    this.raycaster.setFromCamera(CENTRE, camera);
+    this.raycaster.setFromCamera(at, camera);
     this.hits.length = 0;
     const [hit] = this.raycaster.intersectObjects(this.meshes, false, this.hits);
     return hit ? this.names.get(hit.object)! : null;

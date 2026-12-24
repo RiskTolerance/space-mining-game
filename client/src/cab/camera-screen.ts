@@ -36,8 +36,8 @@ export class CameraScreen {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  /** Each seat's screen: where the screen is, and how wide the seat's eye sees it, as a slope. */
-  private faces: { sphere: THREE.Sphere; slope: number }[] = [];
+  /** Each seat's screen: where the screen is, how wide it is and how far from the seat's eye, m. */
+  private faces: { name: string; sphere: THREE.Sphere; width: number; range: number }[] = [];
   private shown = "";
 
   constructor() {
@@ -58,8 +58,10 @@ export class CameraScreen {
       this.aspect = plane.width / plane.height;
       const reach = Math.hypot(plane.width, plane.height) / 2;
       this.faces.push({
+        name,
         sphere: new THREE.Sphere(plane.center.clone(), reach),
-        slope: plane.width / plane.center.distanceTo(eye),
+        width: plane.width,
+        range: plane.center.distanceTo(eye),
       });
       for (const mesh of meshes) {
         mesh.material = this.picture;
@@ -78,12 +80,15 @@ export class CameraScreen {
 
   /**
    * Sizes the picture to the pixels its screen covers in a view with `focal`
-   * pixels to a unit of slope, and lights the screen.
+   * pixels to a unit of slope, and lights the screen. `focused` is the screen
+   * the view is on and how close, m.
    */
-  prepare(focal: number): void {
-    const face = this.faces[0];
+  prepare(focal: number, focused: { name: string; distance: number } | null): void {
+    const close = this.faces.find(({ name }) => name === focused?.name);
+    const face = close ?? this.faces[0];
     if (!face) return;
-    const width = Math.min(Math.ceil((face.slope * focal * 1.1) / 16) * 16, 1024);
+    const slope = face.width / (close ? focused!.distance : face.range);
+    const width = Math.min(Math.ceil((slope * focal * 1.1) / 16) * 16, 1024);
     const height = Math.round(width / this.aspect);
     if (this.target.width !== width) this.target.setSize(width, height);
     if (this.picture.map) return;

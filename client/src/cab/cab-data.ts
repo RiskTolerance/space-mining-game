@@ -48,7 +48,12 @@ export interface CabData {
   lamps: Lamps;
   /** The cabin's lights are up. */
   cabinLights: boolean;
+  /** The names of the breakers, valves and pumps that are tripped, shut or off. */
+  thrown: ReadonlySet<string>;
 }
+
+/** What `cabDataOf` takes from the cab itself. */
+export type CabState = Pick<CabData, "cabinLights" | "thrown">;
 
 /** From here to the berth, a pilot who's coming home gets the docking readouts, m. */
 const APPROACH_RANGE = 300;
@@ -89,7 +94,7 @@ export function cabDataOf(
   s: Situation,
   target: Target | null,
   view: Quaternion,
-  cabinLights: boolean,
+  cab: CabState,
   was: CabData | null,
 ): CabData | null {
   const { myShip, me } = s;
@@ -106,6 +111,6 @@ export function cabDataOf(
     tasks: { pilot: task("pilot"), cutter: task("cutter") },
     warnings,
     lamps: lampsOf(s, warnings),
-    cabinLights,
+    ...cab,
   };
 }

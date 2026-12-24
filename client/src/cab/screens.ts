@@ -90,13 +90,13 @@ export class CabScreens {
   /**
    * Looks over the screens that `camera` sees and draws at most one of them.
    * `focal` is the view's pixels to a unit of slope, and `focused` the screen
-   * the camera is on, which gets a finer canvas. Returns whether a canvas was drawn.
+   * the camera is on and how close, m, for a canvas as fine as that needs. Returns whether a canvas was drawn.
    */
   update(
     data: CabData,
     camera: THREE.PerspectiveCamera,
     focal: number,
-    focused: string | null,
+    focused: { name: string; distance: number } | null,
     now: number,
   ): boolean {
     this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -111,7 +111,7 @@ export class CabScreens {
       .slice(0, LOOKED_OVER);
     for (const screen of due) {
       screen.checkedAt = now;
-      const range = screen.name === focused ? 0.45 : screen.range;
+      const range = screen.name === focused?.name ? focused.distance : screen.range;
       if (this.draw(screen, data, scaleFor(focal, range, screen.unit))) return true;
     }
     return false;
@@ -145,7 +145,7 @@ export class CabScreens {
  */
 function scaleFor(focal: number, range: number, unit: number): number {
   const fine = (OVERSAMPLE * focal * unit) / (range * 1000);
-  return THREE.MathUtils.clamp(Math.ceil(fine * 5) / 5, 0.8, 3.2);
+  return THREE.MathUtils.clamp(Math.ceil(fine * 5) / 5, 0.8, 5);
 }
 
 function pagesOf(seat: Seat, planeOf: (name: string) => ScreenPlane | null): [string, Page][] {

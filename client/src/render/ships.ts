@@ -237,7 +237,7 @@ export class ShipRenderer {
       this.model?.anchors.get("EyeCutter"),
     ];
     if (this.crewModel && pilot && cutter) {
-      visual.crew = new Crew(this.crewModel.scene, { pilot, cutter });
+      visual.crew = new Crew(this.crewModel.scene, body, { pilot, cutter });
       body.add(visual.crew.group); // hidden with the hull of the player's own tug
     }
 

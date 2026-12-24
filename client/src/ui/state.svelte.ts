@@ -126,6 +126,8 @@ export interface FocusView {
   screen: string;
   /** Where the screen is over the view, in CSS pixels. */
   rect: Rect;
+  /** The same for the screen and the switches that go with it. */
+  frame: Rect;
   /** The view has arrived: the screen is square on and keeps still. */
   settled: boolean;
 }

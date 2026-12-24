@@ -31,6 +31,8 @@ interface Switch {
 export class Switches {
   private readonly switches = new Map<string, Switch>();
   private readonly moving = new Set<Switch>();
+  /** The names of the levers and knobs put over: tripped, shut or off (docs/design/sidecar-tug.md). */
+  readonly over = new Set<string>();
 
   /** Finds the controls under `root`, a clone of the tug model. */
   constructor(root: THREE.Object3D) {
@@ -64,6 +66,8 @@ export class Switches {
     const lever = this.switches.get(name);
     if (!lever || lever.motion === "press" || lever.to === Number(over)) return;
     lever.to = Number(over);
+    if (over) this.over.add(name);
+    else this.over.delete(name);
     this.moving.add(lever);
   }
 

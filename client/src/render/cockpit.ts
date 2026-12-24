@@ -10,7 +10,16 @@ import { Crew } from "./crew";
 import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
-import { type Rect, rectOnView, screenPlane } from "./screen-plane";
+import {
+  distanceTo,
+  distanceToFill,
+  planeRound,
+  type Rect,
+  rectOnView,
+  type ScreenPlane,
+  screenPlane,
+} from "./screen-plane";
+import { ScreenSpill } from "./screen-spill";
 import { softShadowPars } from "./shadow-filter";
 import { Switches } from "./switches";
 
@@ -40,8 +49,10 @@ const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
 };
 
 /** The cabin light's strength, cd, with the lights up and down, and how fast it changes, cd/s. */
-const LIGHTS_UP = 1.5;
+const LIGHTS_UP = 2.2;
 const LIGHTS_DOWN = 0.25;
+/** How much of the light bouncing round the cabin is left with the lights down. */
+const BOUNCE_DOWN = 0.35;
 const LIGHTS_FADE = 5;
 
 /** A cab screen the camera is square on, or easing onto. */
@@ -50,9 +61,25 @@ export interface FocusedScreen {
   name: string;
   /** The rectangle the screen covers, in CSS pixels; null while part of the screen is behind the camera. */
   rect: Rect | null;
+  /** The same for the screen and the switches round it, which the camera takes in together. */
+  frame: Rect | null;
   /** The camera has arrived. */
   settled: boolean;
+  /** How far the camera is from the screen once it has arrived, m. */
+  distance: number;
 }
+
+/** One of the cab's screens and what the camera takes in when it's on that screen. */
+interface Panel {
+  face: ScreenPlane;
+  /** The face and the switches that go with it. */
+  whole: ScreenPlane;
+}
+
+/** A switch goes with the screen nearest to it, if that's no further off than this, m. */
+const BESIDE = 0.25;
+/** The lettering round a switch, and how far a thrown lever swings, are within this, m. */
+const LETTERING = 0.03;
 
 /**
  * The local player's own tug, drawn over the world with its own camera
@@ -84,11 +111,14 @@ export class Cockpit implements CabPass {
   private readonly focus = new FocusCamera();
   /** The name of the screen the camera is on or heading to. */
   private focused: string | null = null;
+  /** The cab's screens, by name. */
+  private panels = new Map<string, Panel>();
   private tug: THREE.Object3D | null = null;
   /** The tug's materials, copied so they can add the glare; disposed with the tug. */
   private materials: THREE.Material[] = [];
   private readonly glare: GlareUniforms;
   private readonly bay: BayLights;
+  private readonly spill = new ScreenSpill();
   /** The crew in this tug's seats; null until both models load. */
   private crew: Crew | null = null;
   private crewModel: THREE.Object3D | null = null;
@@ -186,6 +216,8 @@ export class Cockpit implements CabPass {
       pilot: model.anchors.get("EyePilot") ?? DEFAULT_EYES.pilot,
       cutter: model.anchors.get("EyeCutter") ?? DEFAULT_EYES.cutter,
     };
+    this.panels = panelsOf(this.parts, this.eyes);
+    this.spill.setModel(this.parts, this.eyes);
     const light = model.anchors.get("CabinLight");
     if (light) this.cabinLight.position.copy(light);
     else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
@@ -210,14 +242,14 @@ export class Cockpit implements CabPass {
     if (this.crew) this.scene.remove(this.crew.group);
     this.crew = null;
     if (!this.crewModel || !this.tug) return;
-    this.crew = new Crew(this.crewModel, this.eyes);
+    this.crew = new Crew(this.crewModel, this.tug, this.eyes);
     this.scene.add(this.crew.group);
   }
 
   /**
    * Gives `root`'s meshes their own copies of their materials (shared ones
    * stay shared between its meshes), with the sun's glare, the world's
-   * shadows and the bay's lamps added to the lit ones.
+   * shadows, the bay's lamps and the screens' light added to the lit ones.
    * The originals are the world's tugs' too, which mustn't add the glare.
    */
   private ownMaterials(root: THREE.Object3D): THREE.Material[] {
@@ -232,6 +264,7 @@ export class Cockpit implements CabPass {
           addGlare(copy, this.glare);
           withSunShadows(copy, this.worldShade);
           this.bay.lightMaterial(copy, true);
+          this.spill.lightMaterial(copy);
         }
         copies.set(original, copy);
       }
@@ -305,18 +338,15 @@ export class Cockpit implements CabPass {
   }
 
   /**
-   * Eases the camera square onto the screen named `name`, from the seat or
-   * another screen. Returns false if the tug has no such screen.
+   * Eases the camera square onto the screen named `name` and the switches
+   * that go with it, from the seat or another screen. Returns false if the
+   * tug has no such screen.
    */
   focusScreen(name: string): boolean {
-    const meshes = this.parts.get(name);
-    if (!meshes) return false;
-    // Whichever seat a screen is for, both eyes are in front of it.
-    const plane = screenPlane(meshes, this.eyes.pilot) ?? screenPlane(meshes, this.eyes.cutter);
-    if (!plane) return false;
-    if (name === this.focused) return true;
+    const panel = this.panels.get(name);
+    if (!panel) return false;
     this.focused = name;
-    this.focus.headFor(plane, this.camera);
+    this.focus.headFor(panel.whole, this.camera);
     return true;
   }
 
@@ -329,18 +359,26 @@ export class Cockpit implements CabPass {
 
   /** The screen the camera is on or heading to, over a view of `width` × `height` CSS pixels. */
   focusedScreen(width: number, height: number): FocusedScreen | null {
-    if (this.focused === null || !this.focus.screen) return null;
+    const panel = this.focused === null ? undefined : this.panels.get(this.focused);
+    if (!panel) return null;
+    const { fov, aspect } = this.camera;
     return {
-      name: this.focused,
-      rect: rectOnView(this.focus.screen, this.camera, width, height),
+      name: this.focused!,
+      rect: rectOnView(panel.face, this.camera, width, height),
+      frame: rectOnView(panel.whole, this.camera, width, height),
       settled: this.focus.settled,
+      distance: distanceToFill(panel.whole, fov, aspect),
     };
   }
 
-  /** The part under the reticle and within reach, while the camera is in the seat. */
-  aimedPart(): string | null {
-    if (this.focus.screen || !this.focus.settled) return null;
-    return this.parts.under(this.camera);
+  /**
+   * The part within reach under the reticle or, while the camera is on a
+   * screen, under the mouse at `cursor` (-1 to 1 across the view, right and up).
+   */
+  aimedPart(cursor: THREE.Vector2 | null): string | null {
+    if (!this.focus.settled) return null;
+    if (!this.focus.screen) return this.parts.under(this.camera);
+    return cursor && this.parts.under(this.camera, cursor);
   }
 
   /**
@@ -362,6 +400,9 @@ export class Cockpit implements CabPass {
     const light = this.bright ? LIGHTS_UP : LIGHTS_DOWN;
     const change = THREE.MathUtils.clamp(light - this.cabinLight.intensity, -1, 1);
     this.cabinLight.intensity += change * Math.min(LIGHTS_FADE * dt, 1);
+    const up = (this.cabinLight.intensity - LIGHTS_DOWN) / (LIGHTS_UP - LIGHTS_DOWN);
+    this.spill.bounce = THREE.MathUtils.lerp(BOUNCE_DOWN, 1, up);
+    this.spill.sync(this.camera);
 
     this.inverse.copy(attitude).invert();
     const toSun = this.toSun.copy(sunDirection).applyQuaternion(this.inverse);
@@ -488,4 +529,36 @@ function withSunShadows(material: THREE.MeshStandardMaterial, shade: WorldShadeU
       .replace("#include <lights_fragment_begin>", NEAR_SHADOW_LIGHTS);
   };
   material.customProgramCacheKey = () => `${key}+sun-shadows`;
+}
+
+/** Measures the screens among `parts`, and gives each the switches it's nearest to. */
+function panelsOf(parts: CabParts, eyes: Record<Seat, THREE.Vector3>): Map<string, Panel> {
+  const faces = new Map<string, ScreenPlane>();
+  const switches = new Map<string, THREE.Mesh[]>();
+  for (const [name, meshes] of parts.all) {
+    if (!name.startsWith("Screen")) continue;
+    // Whichever seat a screen is for, both eyes are in front of it.
+    const face = screenPlane(meshes, eyes.pilot) ?? screenPlane(meshes, eyes.cutter);
+    if (!face) continue;
+    faces.set(name, face);
+    switches.set(name, []);
+  }
+  for (const [name, meshes] of parts.all) {
+    if (!name.startsWith("Control")) continue;
+    const at = new THREE.Box3();
+    for (const mesh of meshes) at.expandByObject(mesh);
+    const middle = at.getCenter(new THREE.Vector3());
+    let [nearest, off] = ["", BESIDE];
+    for (const [screen, face] of faces) {
+      const d = distanceTo(face, middle);
+      if (d < off) [nearest, off] = [screen, d];
+    }
+    switches.get(nearest)?.push(...meshes);
+  }
+  return new Map(
+    [...faces].map(([name, face]) => [
+      name,
+      { face, whole: planeRound(face, switches.get(name)!, LETTERING) },
+    ]),
+  );
 }

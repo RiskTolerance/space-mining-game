@@ -486,8 +486,8 @@ export class View {
    * The cab's interactive part under the reticle and within reach, by its name
    * in the tug model. Casts a ray, so call it once a frame, after `sync`.
    */
-  aimedPart(): string | null {
-    return this.seated ? this.cab.aimedPart() : null;
+  aimedPart(cursor: THREE.Vector2 | null): string | null {
+    return this.seated ? this.cab.aimedPart(cursor) : null;
   }
 
   /** Lights the cab part named `name`, or none; `ready` is whether it can be used. */
@@ -497,7 +497,7 @@ export class View {
 
   /**
    * Eases the camera square onto a cab screen, by its name in the tug model,
-   * until the screen fills most of the view. False if there's no such screen
+   * until the screen and the switches round it fill most of the view. False if there's no such screen
    * or the player isn't in a seat. The player's gaze doesn't move.
    */
   focusScreen(name: string): boolean {

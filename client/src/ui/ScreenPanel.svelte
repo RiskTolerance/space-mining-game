@@ -11,6 +11,7 @@
 
   const Contents = $derived(screenPanel(focus.screen));
   const rect = $derived(focus.rect);
+  const frame = $derived(focus.frame);
 </script>
 
 {#if Contents}
@@ -29,10 +30,20 @@
   </section>
 {/if}
 {#if focus.settled}
+  {#if ui.aimed}
+    <div
+      class="absolute left-1/2 -translate-x-1/2 bg-ground/85 px-2 py-1 font-readout text-xs whitespace-nowrap"
+      style:bottom="calc(100% - {frame.y - 8}px)"
+    >
+      {ui.aimed.label}
+      {#if ui.aimed.blocked !== null}
+        <span class="ml-1 text-caution">◆ {ui.aimed.blocked}</span>
+      {/if}
+    </div>
+  {/if}
   <button
     type="button"
-    class="pointer-events-auto absolute left-1/2 -translate-x-1/2 cursor-pointer label text-dim hover:text-ink"
-    style:top="{rect.y + rect.height + 12}px"
+    class="pointer-events-auto absolute bottom-2 left-1/2 -translate-x-1/2 cursor-pointer bg-ground/85 px-2 py-1 label text-dim hover:text-ink"
     onclick={() => ui.act({ kind: "leaveScreen" })}
   >
     <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">Esc</kbd> back to your seat

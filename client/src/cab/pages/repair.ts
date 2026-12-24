@@ -21,6 +21,33 @@ export interface RepairPage {
 }
 
 /**
+ * Says how a panel's switches stand, since the lettering beside them is too
+ * small to read from the seat: "ALL OPEN", or which ones aren't, such as
+ * "2 SHUT". `labels` are the switches' names after `prefix`.
+ */
+function standing(
+  { thrown }: CabData,
+  label: string,
+  prefix: string,
+  labels: readonly string[],
+  [healthy, over]: [string, string],
+): RepairRow {
+  const off = labels.filter((name) => thrown.has(`${prefix}${name}`));
+  if (off.length === 0) return { label, value: `ALL ${healthy}` };
+  const which = off.length === labels.length ? "ALL" : off.join(" ");
+  return { label, value: `${which} ${over}`, tone: "caution" };
+}
+
+const breakers = (data: CabData, bus: "A" | "B"): RepairRow =>
+  standing(
+    data,
+    "BREAKERS",
+    "Control · Bus · Breaker ",
+    [1, 2, 3, 4, 5].map((n) => `${bus}${n}`),
+    ["ON", "OFF"],
+  );
+
+/**
  * The repair panels, by their screens' names in the tug model. A feature that
  * simulates a system replaces the system's `rows` here; the word at the top
  * comes from the system's lamp (`LAMP_SOURCES` in cab/warnings.ts).
@@ -34,8 +61,18 @@ export const REPAIR_PAGES: Record<string, RepairPage> = {
       { label: "ASSIST", value: ship.assist ? "ON" : "OFF", tone: ship.assist ? "ink" : "caution" },
     ],
   },
-  "Screen · Pilot · Pressure": { system: "hull", title: "PRESSURE", rows: () => [] },
-  "Screen · Pilot · Bus": { system: "power", title: "BUS A", rows: () => [] },
+  "Screen · Pilot · Pressure": {
+    system: "hull",
+    title: "PRESSURE",
+    rows: (data) => [
+      standing(data, "VALVES", "Control · Pressure · Valve ", ["1", "2", "3"], ["OPEN", "SHUT"]),
+    ],
+  },
+  "Screen · Pilot · Bus": {
+    system: "power",
+    title: "BUS A",
+    rows: (data) => [breakers(data, "A")],
+  },
   "Screen · Cutter · Optics": {
     system: "optics",
     title: "OPTICS",
@@ -44,12 +81,19 @@ export const REPAIR_PAGES: Record<string, RepairPage> = {
       { label: "BEAM", value: c.firing ? "FIRING" : "OFF", tone: c.firing ? "accent" : "dim" },
     ],
   },
-  "Screen · Cutter · Coolant": { system: "thermal", title: "COOLANT", rows: () => [] },
+  "Screen · Cutter · Coolant": {
+    system: "thermal",
+    title: "COOLANT",
+    rows: (data) => [
+      standing(data, "PUMPS", "Control · Coolant · Pump ", ["1", "2"], ["ON", "OFF"]),
+    ],
+  },
   "Screen · Cutter · Bus": {
     system: "power",
     title: "BUS B",
-    rows: ({ ship: { cutting: c } }) => [
-      { label: "BEAM", value: formatPower(c.firing ? c.power : 0) },
+    rows: (data) => [
+      breakers(data, "B"),
+      { label: "BEAM", value: formatPower(data.ship.cutting.firing ? data.ship.cutting.power : 0) },
     ],
   },
 };
