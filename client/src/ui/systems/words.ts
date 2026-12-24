@@ -169,7 +169,7 @@ const COOL_SINK = [
 ];
 
 /** How to find the cause of what the sensors report, and what to do about it. */
-export const PROCEDURES: Partial<Record<Symptom, readonly string[]>> = {
+const PROCEDURES: Partial<Record<Symptom, readonly string[]>> = {
   beamDim: [
     "See what covers most of the window, and use the remedy beside it.",
     "The slide changes only while the laser is off: hold fire first. If your crewmate has the beam and is away, open the laser's breaker instead.",
@@ -181,7 +181,7 @@ export const PROCEDURES: Partial<Record<Symptom, readonly string[]>> = {
   sinkHot: COOL_SINK,
   sinkFull: COOL_SINK,
   coolantLow: [
-    "Shut one radiator panel and watch how fast the coolant falls.",
+    "Shut one radiator panel and watch for a few seconds how fast the coolant falls.",
     "If the coolant still falls, open that panel again and shut the next one.",
     "Leave the leaking panel shut. The bay fits a new panel.",
   ],
@@ -201,6 +201,27 @@ export const PROCEDURES: Partial<Record<Symptom, readonly string[]>> = {
     "Switch the hottest jet off: a jet that never stops firing runs hotter than the rest.",
   ],
 };
+
+/**
+ * The rest of a search whose first step has quietened its own alert: with the
+ * loads shed the main breaker holds, and with the hatches shut the make-up
+ * air may stop.
+ */
+const UNDER_WAY: Partial<Record<Symptom, readonly string[]>> = {
+  breakerOpen: [
+    "To trace a short, close the breakers one at a time. The circuit that trips the main has the short: open its breaker again.",
+    ...FIND_SHORT.slice(2),
+  ],
+  hatchShut: [
+    "To find a leak, watch the three zones: the pressure falls in the zone with the hole. If make-up air keeps flowing, the hole is in the cockpit.",
+    ...FIND_HOLE.slice(1),
+  ],
+};
+
+/** What to do about `alert`, step by step, if there is something to do. */
+export function stepsFor(alert: SystemAlert): readonly string[] | undefined {
+  return (urgent(alert.status) ? PROCEDURES : UNDER_WAY)[alert.symptom];
+}
 
 export function hintText(hint: SystemHint): string {
   switch (hint.kind) {

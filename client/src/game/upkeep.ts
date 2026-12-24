@@ -54,6 +54,10 @@ export class Upkeep {
         if (event.kind === "light") break;
         // A patch changes what every probe near it would hear.
         if (event.kind === "acted" && event.action.kind === "patch") this.change({ probes: [] });
+        // What the tug refused a moment ago has now been done.
+        if (event.kind === "acted" && event.action.kind === this.view.refusal?.action.kind) {
+          this.change({ refusal: null });
+        }
         const entry = { id: this.entries++, at: now, ship, event };
         this.change({ log: [...this.view.log, entry].slice(-LOG_LENGTH) });
         break;

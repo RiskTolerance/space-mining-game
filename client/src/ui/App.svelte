@@ -60,7 +60,7 @@
         rules={hud.rules}
       />
     {/if}
-    {#if me && working && ui.systems.own && !ui.showBoard}
+    {#if me && working && ui.systems.own && !ui.showBoard && !ui.showSystems}
       <SystemLights tug={ui.systems.own} />
     {/if}
     {#if me && myShip && working && hud.rules && !ui.showBoard}

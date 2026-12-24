@@ -3,7 +3,8 @@
 //! fault director. They repair from the players' messages alone, at a person's
 //! pace (`crew_bot.rs`).
 //!
-//! `cargo test --release -p server faults_per_half_hour -- --ignored --nocapture`
+//! `SEEDS=60 cargo test --release -p server faults_per_half_hour -- --ignored --nocapture`
+//! (24 seeds without `SEEDS`)
 
 use std::collections::BTreeMap;
 

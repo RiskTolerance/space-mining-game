@@ -30,6 +30,12 @@
   /** The panel the probe and the patches go on. */
   let picked = $state.raw({ zone: 0, panel: 0 });
 
+  /**
+   * One scale for all three zones, close enough to normal pressure that a slow
+   * leak shows its slope, and stretched to hold the lowest zone.
+   */
+  const scale = $derived<[number, number]>([Math.min(100, ...page.pressureTrends.flat()), 101.6]);
+
   const kilopascals = (v: number) => `${v.toFixed(1)} kPa`;
   const patchOn = (zone: number, panel: number) =>
     page.patches.find((p) => p.zone === zone && p.panel === panel);
@@ -100,7 +106,7 @@
           label={name}
           values={page.pressureTrends[zone]!}
           now={page.pressures[zone]!}
-          range={[90, 102]}
+          range={scale}
           marks={zone === 0 ? [{ at: page.helmetPressure, label: "helmets" }] : []}
           format={kilopascals}
           note={rate(zone)}

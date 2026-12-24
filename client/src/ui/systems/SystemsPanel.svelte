@@ -23,8 +23,8 @@
     CIRCUIT_NAMES,
     hintSystem,
     hintText,
-    PROCEDURES,
     refusalText,
+    stepsFor,
     SYSTEM_NAMES,
     SYSTEMS,
     urgent,
@@ -52,11 +52,9 @@
   const otherTug = $derived(hud.ships.find((s) => s.id !== ship.id));
   const shownTug = $derived(locked ? otherTug : ship);
 
-  /** The worst trouble with the open system, or with any on the overview. */
+  /** What to work on: the open system's worst alert with steps, or any system's on the overview. */
   const trouble = $derived(
-    tug?.alerts.find(
-      (a) => (open === null || a.system === open) && urgent(a.status) && PROCEDURES[a.symptom],
-    ),
+    tug?.alerts.find((a) => (open === null ? urgent(a.status) : a.system === open) && stepsFor(a)),
   );
   const log = $derived(systems.log.filter((entry) => entry.ship === shownTug?.id).reverse());
 
@@ -199,7 +197,7 @@
           <ol
             class="mt-2 flex list-outside list-decimal flex-col gap-1.5 pl-4 text-xs leading-relaxed text-dim"
           >
-            {#each PROCEDURES[trouble.symptom] ?? [] as step (step)}
+            {#each stepsFor(trouble) ?? [] as step (step)}
               <li>{step}</li>
             {/each}
           </ol>

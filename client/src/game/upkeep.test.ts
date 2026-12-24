@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SystemsState } from "../net/protocol/SystemsState";
-import { systemWarnings } from "../ui/systems/words";
+import { stepsFor, systemWarnings } from "../ui/systems/words";
 import { Upkeep } from "./upkeep";
 
 /** A healthy tug's state, with `part` of it changed. */
@@ -76,6 +76,21 @@ describe("Upkeep", () => {
     expect(upkeep.at(2000).refusal?.reason).toBe("busy");
     expect(upkeep.at(9000).refusal).toBeNull();
   });
+
+  it("drops a refusal once the tug has done what was asked", () => {
+    const upkeep = new Upkeep();
+    const action = { kind: "indexSlide" } as const;
+    upkeep.receive({ type: "systemRefused", action, reason: "laserOn" }, 0);
+    const acted = (kind: "purge" | "indexSlide") =>
+      upkeep.receive(
+        { type: "systemEvent", ship: 1, event: { kind: "acted", player: 1, action: { kind } } },
+        100,
+      );
+    acted("purge");
+    expect(upkeep.at(200).refusal?.reason).toBe("laserOn");
+    acted("indexSlide");
+    expect(upkeep.at(200).refusal).toBeNull();
+  });
 });
 
 describe("systemWarnings", () => {
@@ -90,5 +105,21 @@ describe("systemWarnings", () => {
       { system: "thermal", severity: "caution", text: "Coolant leaking out" },
     ]);
     expect(systemWarnings(null)).toEqual([]);
+  });
+});
+
+describe("stepsFor", () => {
+  it("keeps a search's steps up once its first step has quietened the alert", () => {
+    const steps = (
+      symptom: "mainOpen" | "breakerOpen" | "makeupFlowing" | "hatchShut" | "jetOut",
+    ) =>
+      stepsFor({
+        system: "hull",
+        status: symptom === "mainOpen" || symptom === "makeupFlowing" ? "caution" : "advisory",
+        symptom,
+      });
+    expect(steps("breakerOpen")).toHaveLength(steps("mainOpen")!.length - 1);
+    expect(steps("hatchShut")).toHaveLength(steps("makeupFlowing")!.length);
+    expect(steps("jetOut")).toBeUndefined();
   });
 });
