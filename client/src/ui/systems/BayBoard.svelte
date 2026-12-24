@@ -39,7 +39,9 @@
         <li class="flex justify-between gap-3">
           <span class="text-ink">{bayJobText(held.job)}</span>
           <span class="text-dim">
-            {held.heavy ? "waits for the next overhaul" : `needs ${stockText(held.needs)}`}
+            {held.heavy && bay.stock.electronics >= held.needs.electronics
+              ? "waits for the next overhaul"
+              : `needs ${stockText(held.needs)}`}
           </span>
         </li>
       {/each}

@@ -528,7 +528,7 @@ impl RepairStock {
     // `RepairStock` with what the bay may spend, and debits what a
     // `ServiceReport` says was spent.
 
-    fn covers(&self, cost: RepairStock) -> bool {
+    pub fn covers(&self, cost: RepairStock) -> bool {
         self.nickel_iron >= cost.nickel_iron
             && self.laser_crystals >= cost.laser_crystals
             && self.electronics >= cost.electronics

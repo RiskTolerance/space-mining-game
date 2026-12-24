@@ -85,7 +85,7 @@ The world's side (`world/upkeep.rs`) has the hooks for other systems:
 - **`World::overhaul()`** does every job the parts allow on both tugs at once and resets wear. `World::skip_time` calls the overhaul once per wait, after the tugs are stowed, and `World::ready_systems` calls it on the leg to each new stop.
 - **`World::overhaul_bill()`** says what an overhaul would take now. The wait preview subtracts the nickel-iron, so the board promises what the wait delivers.
 - **`World::fit_out(Fit)`** gives both tugs the shop's upgrades. Nothing calls `fit_out` yet; build the `Fit` from the campaign's `Loadout` as [the wiring contract](README.md#contracts-for-wiring) says.
-- **`World::repair_notes()`** makes the departure board's rows: nickel-iron used and spares left, tugs with repairs on hold, and tugs fresh from an overhaul. A damaged tug never stops the Meridian from leaving.
+- **`World::repair_notes()`** makes the departure board's rows: nickel-iron used and spares left, tugs that need an overhaul, repairs a wait would leave undone for want of parts, and tugs fresh from an overhaul. A damaged tug never stops the Meridian from leaving.
 
 ## Parts and stores
 

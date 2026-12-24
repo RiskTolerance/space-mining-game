@@ -233,14 +233,22 @@ impl World {
         for ship in self.ships.values() {
             let label = format!("Tug {}", ship.tug + 1);
             let held = ship.systems.bay(stock).map(|bay| bay.held).unwrap_or_default();
-            if held.iter().any(|job| job.heavy) {
+            // Bus A is the one job too heavy for a turnaround.
+            let bus = held.iter().any(|job| job.heavy && stock.covers(job.needs));
+            let short = held.len() - usize::from(bus);
+            if bus {
+                let bus = "a wait or the leg ahead repairs bus A";
                 notes.push(BoardNote {
                     label,
                     value: "needs an overhaul".into(),
-                    detail: "a wait or the leg ahead repairs bus A".into(),
+                    detail: match short {
+                        0 => bus.into(),
+                        1 => format!("{bus}; another repair is short of parts, and R shows which"),
+                        _ => format!("{bus}; {short} other repairs are short of parts, and R shows which"),
+                    },
                     caution: true,
                 });
-            } else if !held.is_empty() {
+            } else if short > 0 {
                 notes.push(BoardNote {
                     label,
                     value: "repairs on hold".into(),
@@ -933,6 +941,31 @@ mod tests {
         assert_eq!(world.held().nickel_iron, before - 9.0, "the board pays");
         assert_eq!(s.switches().bus, PowerBus::B, "the bay leaves the workaround in place");
         assert!(world.repair_notes().iter().any(|note| note.value == "needs an overhaul"));
+    }
+
+    #[test]
+    fn the_board_says_which_repairs_a_wait_would_leave_undone() {
+        let mut world = pair_and_solo();
+        for fault in [FaultKind::BusFault, FaultKind::RadiatorLeak { panel: 1 }, FaultKind::PumpWear] {
+            systems(&mut world, P1).inject(fault);
+        }
+        listen(&mut world, 120.0);
+        park_at_dock(&mut world, P1);
+        listen(&mut world, 60.0);
+        let row = |world: &World| {
+            let label = format!("Tug {}", ship(world, P1).tug + 1);
+            world.repair_notes().into_iter().find(|note| note.label == label).expect("a row for the damaged tug")
+        };
+        assert_eq!(world.held().nickel_iron, 0.0, "nothing for a radiator panel or a pump");
+        let note = row(&world);
+        assert_eq!(note.value, "needs an overhaul");
+        assert!(note.detail.contains("2 other repairs are short of parts"), "{note:?}");
+
+        // With no electronics left, an overhaul can't mend bus A either.
+        while world.campaign.ledger().spares.electronics > 0 {
+            world.campaign.use_spare(Spare::Electronics).unwrap();
+        }
+        assert_eq!(row(&world).value, "repairs on hold");
     }
 
     #[test]
