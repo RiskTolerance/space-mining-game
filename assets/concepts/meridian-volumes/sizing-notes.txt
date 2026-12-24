@@ -1,0 +1,103 @@
+EEV MERIDIAN / SYSTEM VOLUMES
+All dimensions are in metres. Scene 01 is the movable volume catalogue. The
+other scenes share its collections and offer closer views. Move a complete
+system with its “Move · …” parent or reposition an individual volume. In the
+habitat scene, re-enable the cutaway collections for the full jacket.
+Solid forms are space reserved for equipment, stores or occupied rooms.
+Wire forms reserve clearance for traffic, access, removal or deployment.
+Craft references are copied from the Sidecar and Clamshell Blender studies at
+1:1 scale. This is the basis for a subsequent arrangement and hull pass.
+
+DESIGN BASIS
+Use The Meridian in docs/research/mothership.md for 800 colonists, about
+100 crew, paired shielded drums, radiator temperatures and 100 kt tankage.
+Use docs/design/core-loop.md for the later 6.6-year Titan itinerary and
+40–46 kt final-leg water target. The older 400 × 64 m hull sketch is a
+reference only. The shielded section by itself takes 67 m in diameter and
+140 m along the axis, before hull structure. No overall dimension is set.
+
+HABITATION
+Each 60 m drum holds 450 people. Four radial decks between 14 and 26 m
+radius give a total of pi × (26² − 14²) × 120 = 180,956 m³ gross and
+2 pi × (17 + 20 + 23 + 26) × 120 = 64,842 m² of gross deck surface.
+Floor gravity at 5 rpm is roughly 0.48–0.73 g. Long-term partial gravity
+and tolerance at 5 rpm are game assumptions.
+
+Cabins and hygiene             36%    65,144 m³
+Commons, dining and exercise    15%    27,143 m³
+School and childcare             8%    14,476 m³
+Medical and isolation            5%     9,048 m³
+Garden and nursery              14%    25,334 m³
+Environmental plant             8%    14,476 m³
+Cross galleries                 14%    25,334 m³
+
+Garden floors provide about 9,078 m² gross. A 2-tier mix using half the
+floor area for beds gives approximately 9,100 m² of crop surface. This
+supplements stored food. A planning allowance of 495 sleeping places in
+each 450-person drum gives about 10% capacity for births and berth changes.
+At that loading the housing districts allow about 24 m² of gross deck per
+person, including hygiene, built-ins and local access. The district envelopes
+include room partitions, local corridors and deck services. Cross galleries
+and transfer hubs reserve connected access. Pressure zoning and individual
+routes remain open.
+The main hospital is spun, with a smaller static triage suite at the tugs.
+A central shielded vault contains seeds and genetic material.
+
+SHIELD WATER AND REACTION WATER
+A 128 m static barrel holds 6 m of water thickness between radii 27.5 and
+33.5 m, with two 6 m endcaps around Ø6 m axial lock reservations. Gross
+water-cell geometry is about 189,146 m³. About 95% effective fill gives
+180 kt of water at 1 t/m³. A separate radial reserve fits the +10 kt
+campaign upgrade. The 150 kt loan floor and 10 kt per-event cap are
+operations rules. Compartment the water so loans leave distributed coverage.
+Lock streaming and overall dosimetry require a later pass.
+
+Four Ø19 × 100 m capsule tanks give about 106,229 m³ gross and 100.9 kt
+at 95% fill. This keeps the original research's capacity allowance.
+The Titan leg's 40–46 kt target is an operating load in those tanks.
+Model them symmetrically in the eventual assembly and check drain trim.
+The reaction water is a separate inventory from the radiation jacket.
+
+MISSIONS, MAINTENANCE AND INTAKE
+Each active Sidecar has a 30 × 18 × 12 m clear berth. A pair shares access
+aisles, an under-berth unload deck, an overhead crane clearance, fuel and
+workshop services. Final approach is a separate keep-clear volume.
+Tug mounting, working clearances, approach aids and a rescue/tow interface
+still need detailed design.
+
+Eight stock 8 × 10 × 7 m Clamshell parking cells plus four growth spaces
+cover the campaign drone upgrade. Reserve overhead extraction. Two handover
+cells include clearance for aft bag removal. A 150 t bunker occupies
+300 m³ of working fill at 0.5 t/m³. A 5 MW stock melt train handles roughly
+0.7 kt/day, with two matching growth bays. Filtration, pumps, separate
+electrolysis, nitrogen/volatile recovery, metal processing and maintenance
+each have their own provisional reservations. Equipment sizes are planning
+allowances. See docs/design/systems/harvesters.md, docs/design/systems/
+campaign.md and docs/research/asteroid-resources.md.
+
+FOOD AND COLONY CARGO
+900 × 1.8 kg/person-day × 6.63 years is about 3.92 kt packaged food.
+Two 30 × 14 × 14 m stores at 70% stow and 0.55 t/m³ packaged density
+hold about 4.53 kt, roughly 15% above nominal. Densities and packing are
+assumptions. Births and off-nominal voyage time need a population budget.
+Four 30 × 20 × 18 m colony freight allotments provide 43,200 m³. At
+0.55 t/m³ and 76% stow that's about 18 kt, or 20 t per person. The six
+40 × 16 × 15 m lander handling cells are placeholders. Seat count, cargo per
+flight, sortie count and mass are open. Two spare tug reservations
+are also included. The Titan deployment and 70 kt dry mass budgets need
+to be reconciled before locking placement.
+
+HEAT, POWER AND STAND-OFF
+Transfer and waste heat set the area. Use two-sided radiation 2 ε σ T⁴
+times planform area, emissivity 0.9 and an assumed 0.8 effectiveness.
+  350 K: 4 × 160 × 26 m = 16,640 m² for about 20.4 MW stock.
+         Growth reserve of 8,400 m² covers about 10 MW more.
+ 1500 K: 4 × 60 × 28 m = 6,720 m² for about 2.8 GW.
+         The fictional 50 GW jet case assumes 5% needs panel rejection.
+This uses the hot end of the research temperature range. At 1,200 K the
+same 2.5 GW would require roughly 14,800 m² at the same derating.
+The coolant plant and belt-mode heat storage, three auxiliary power
+packages, shadow shield, fusion drive, thrust frame and comms allowances
+are provisional. The 120 m separation and near-plume keep-clear guides
+reserve room for later layout and radiation checks. Final radiator sightlines,
+shadow geometry, plume exclusion and temperature budgets depend on assembly.
