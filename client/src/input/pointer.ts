@@ -1,11 +1,13 @@
 /**
  * Mouse look under pointer lock. A click on the 3D view takes the pointer
  * (`canTake` can refuse, say while a menu is open); Esc gives it back,
- * which the browser handles. Movement adds up between frames until `take`.
+ * which the browser handles. Movement adds up between frames until `take`,
+ * and the wheel until `takeNotches`.
  */
 export class Pointer {
   private dx = 0;
   private dy = 0;
+  private notches = 0;
   private readonly element: HTMLElement;
 
   constructor(element: HTMLElement, canTake: () => boolean) {
@@ -13,6 +15,14 @@ export class Pointer {
     element.addEventListener("click", () => {
       if (!this.locked && canTake()) void this.lock();
     });
+    element.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        this.notches -= Math.sign(e.deltaY);
+      },
+      { passive: false },
+    );
     document.addEventListener("mousemove", (e) => {
       if (!this.locked) return;
       this.dx += e.movementX;
@@ -33,6 +43,13 @@ export class Pointer {
     const moved = { dx: this.dx, dy: this.dy };
     this.dx = this.dy = 0;
     return moved;
+  }
+
+  /** Wheel notches since the last call (positive: rolled away from you). */
+  takeNotches(): number {
+    const notches = this.notches;
+    this.notches = 0;
+    return notches;
   }
 
   release(): void {

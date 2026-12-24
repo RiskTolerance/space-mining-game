@@ -3,6 +3,8 @@ import { Vector3 } from "three";
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { AsteroidField } from "./field";
+import type { Look } from "./look";
+import type { Situation } from "./session";
 
 /** How far off the line of sight (radians) a distant rock can be and still get picked out. */
 const SCAN_CONE = 0.2;
@@ -25,6 +27,44 @@ export interface LaserReach {
   arc: number;
   /** Unit vector along the tug's nose. */
   nose: Vector3;
+}
+
+/** Finds where a drawn rock's surface is nearest `from` (world), if the rock is drawn. */
+export type RockSurface = (rock: EntityId, from: Vector3) => Vector3 | undefined;
+
+/**
+ * The rock the laser is on or could be put on: for the cutter, whatever the
+ * line of sight picks out; for a pilot with a cutter aboard, only the rock
+ * being cut.
+ */
+export function findTarget(
+  { flying, ownShip, myShip, rules, canCut }: Situation,
+  field: AsteroidField,
+  look: Look,
+  surface: RockSurface,
+): Target | null {
+  if (!flying || !ownShip || !myShip || !rules) return null;
+  // Range and arc are measured from the tug's cutting head.
+  const head = new Vector3()
+    .fromArray(rules.cuttingHead)
+    .applyQuaternion(ownShip.orientation)
+    .add(ownShip.position);
+  const laser = {
+    range: rules.beamRange,
+    arc: rules.laserArc,
+    nose: new Vector3(0, 0, -1).applyQuaternion(ownShip.orientation),
+  };
+  // Hold on to the rock being cut; otherwise follow the line of sight.
+  const job = myShip.cutting.mode === "kerf" ? myShip.cutting.target : null;
+  if (!canCut && job === null) return null;
+  const target = pickTarget(field, head, look.forward(), laser, job);
+  if (!target || (!canCut && target.asteroid.id !== job)) return null;
+  // Measured to the rock as drawn, as the server measures it, not to its
+  // bounding sphere: a long rock's side can be well inside that.
+  const drawn = surface(target.asteroid.id, head);
+  if (!drawn) return target;
+  const distance = drawn.distanceTo(head);
+  return { ...target, distance, inRange: distance <= laser.range };
 }
 
 /**
