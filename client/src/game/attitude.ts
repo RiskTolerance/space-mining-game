@@ -12,7 +12,7 @@ const SETTLE_RATE = 1.5; // 1/s
  * The local tug's attitude, predicted.
  *
  * The server turns a tug onto its pilot's line of sight while they thrust
- * along it (`fly_ships` in world.rs). Waiting for that to come back in a
+ * along it (`fly_ships` in world/flight.rs). Waiting for that to come back in a
  * snapshot would make the view lag the mouse by a round trip plus the
  * interpolation delay, which is sickening in first person. Nothing on the
  * server depends on the attitude except the laser's arc, so the client runs
@@ -72,7 +72,7 @@ const _basis = new Matrix4();
 const WORLD_UP = new Vector3(0, 1, 0);
 
 /**
- * `look_rotation` in world.rs: the rotation whose -Z points along
+ * `look_rotation` in world/flight.rs: the rotation whose -Z points along
  * `forward`, keeping roll close to `current` with a gentle pull toward
  * world up. Writes it to `out`; false if `forward` is zero.
  */

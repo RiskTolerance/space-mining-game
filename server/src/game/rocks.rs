@@ -18,9 +18,9 @@
 //! reports what it did: the cut that freed a block ([`BlockFreed`]: where, the
 //! beam's direction and push, how sloppy, how stressed the face), and each
 //! [`Push`] and [`DespinPulse`]. The release velocity and tumble are worked out
-//! here, and so is the despin aim ([`Block::despin_aim`]), which world.rs hands
+//! here, and so is the despin aim ([`Block::despin_aim`]), which the world hands
 //! the cutter in its `BlockView`. [`Rocks::step`] reports [`RockEvent`]s back.
-//! Tug flight stays in world.rs, which hands each tug in as a [`TugView`].
+//! Tug flight stays in the world, which hands each tug in as a [`TugView`].
 //!
 //! Ice rocks have a finite number of faces to crack for the harvesters, by
 //! surface area ([`ParentRock::faces_total`]). Worked-out rocks stay in the
@@ -64,7 +64,7 @@ pub const MAX_BLOCK_MASS: f64 = 60.0; // t
 /// Block shape: a box with these relative half-extents, longest first. Freed
 /// fragments run 1.2–2.5:1 (asteroid-belts note); this is 1.8:1. Tuning.
 const BLOCK_PROPORTIONS: DVec3 = DVec3::new(1.0, 0.75, 0.55);
-/// Share of impact speed a block keeps when it hits a rock or a tug (world.rs
+/// Share of impact speed a block keeps when it hits a rock or a tug (the world
 /// uses the same for tugs).
 const BLOCK_BOUNCE: f64 = 0.3;
 
@@ -112,7 +112,7 @@ const DESPIN_MIN_SINE: f64 = 0.2;
 /// off the spot (decided 2026-11-19). A real tug's station-keeping (RCS) gives
 /// 0.18 m/s² empty and 0.08 laden (flight note). Main thrust is bent for play,
 /// and flying is unaffected; the lathe rule only holds because this stays
-/// real. world.rs caps station-keeping at this while the cutter fires, and
+/// real. The world caps station-keeping at this while the cutter fires, and
 /// passes it to [`ParentRock::cut_style`].
 pub const FINE_POINTING_ACCEL: f64 = 0.15; // m/s²
 /// Gravitational constant, m³/(kg·s²).
@@ -515,7 +515,7 @@ impl Block {
     /// against the spin across the beam. Any point along the beam line through
     /// it gives the same torque. The lever is cut short so that one pulse
     /// removes at most the spin there is, and never overshoots into a spin the
-    /// other way; a zero or unknown impulse aims at the full lever. world.rs
+    /// other way; a zero or unknown impulse aims at the full lever. The world
     /// passes this to the cutter in its `BlockView`, with the impulse from the
     /// cutter's `pulse_impulse`.
     ///
@@ -587,7 +587,7 @@ impl Block {
     }
 }
 
-/// What the rocks need to know about a tug each tick. world.rs fills it in;
+/// What the rocks need to know about a tug each tick. The world fills it in;
 /// tug flight stays there.
 #[derive(Debug, Clone, Copy)]
 pub struct TugView {
@@ -698,7 +698,7 @@ pub enum RockEvent {
     Recovered(BlockRecovered),
 }
 
-/// A tug netted a block. world.rs stows it in the hold at once with
+/// A tug netted a block. The world stows it in the hold at once with
 /// [`Rocks::take`] (decided 2026-11-19: the catch cone feeds the hold).
 ///
 /// The board counts standard tonnes, `mass × grade ÷` the material's typical
@@ -725,7 +725,7 @@ pub struct BlockLost {
     pub mass: f64,
 }
 
-/// A free block the Meridian's drones fetched during a wait. world.rs
+/// A free block the Meridian's drones fetched during a wait. The world
 /// delivers it to the Meridian, counted like a caught block.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockRecovered {
@@ -773,7 +773,7 @@ impl Rocks {
         self.blocks.iter().map(|(&id, block)| (id, block))
     }
 
-    /// Frees a block from its parent under the id world.rs allocated for it,
+    /// Frees a block from its parent under the id the world allocated for it,
     /// and works out how it leaves (see `Block::freed`). Its mass comes out of
     /// the parent's workable tonnage (and, negligibly, its dynamic mass); the
     /// last block of a rock may be lighter than asked. The parent stays, even
@@ -846,7 +846,7 @@ impl Rocks {
     ///
     /// Free blocks left in the field are fetched by the Meridian's drones
     /// during the wait. They're removed and reported as
-    /// [`RockEvent::Recovered`] for world.rs to deliver. A towed block stays
+    /// [`RockEvent::Recovered`] for the world to deliver. A towed block stays
     /// with its tug.
     ///
     /// Changes nothing and reports nothing for a spread that isn't finite and
@@ -1009,7 +1009,7 @@ impl Rocks {
     }
 
     /// Tonnes of blocks `tug` is carrying in its catch cone, for its mass.
-    /// Zero once world.rs has stowed each catch.
+    /// Zero once the world has stowed each catch.
     pub fn towed_mass(&self, tug: EntityId) -> f64 {
         self.blocks.values().filter(|b| b.towed_by == Some(tug)).map(|b| b.mass).sum()
     }
@@ -1022,7 +1022,7 @@ impl Rocks {
         true
     }
 
-    /// Removes a caught block. world.rs calls this on each `Caught` to stow
+    /// Removes a caught block. The world calls this on each `Caught` to stow
     /// the block in the hold at once (decided 2026-11-19). A caught block left
     /// in the cone rides with its tug, so a brief tow still works.
     pub fn take(&mut self, block: EntityId) -> Option<Block> {
@@ -1768,7 +1768,7 @@ mod tests {
 
     #[test]
     fn the_field_follows_the_research_recipe() {
-        // world.rs's BASE_QUOTA, which the field has to cover with room to spare.
+        // The world's BASE_QUOTA, which the field has to cover with room to spare.
         let quota = |r: Resource| match r {
             Resource::Ice => 1200.0,
             Resource::Iron => 900.0,
@@ -1826,7 +1826,7 @@ mod tests {
 
 /// The seam with the cutter (systems README, seam 3), built only when both
 /// drafts are. Each keeps its own copy of the events they exchange, so these
-/// check that the copies agree end to end, the way world.rs will route them.
+/// check that the copies agree end to end, the way the world will route them.
 #[cfg(test)]
 mod seam_with_cutter {
     use super::super::cutter::{BlockView, Conditions, Controls, Cutter, Event, Face, Head, Job, Material, Segment};
@@ -1857,7 +1857,7 @@ mod seam_with_cutter {
         }
     }
 
-    /// What world.rs hands the cutter about a block while it despins it.
+    /// What the world hands the cutter about a block while it despins it.
     fn view(id: EntityId, block: &Block, cutter: &Cutter, at: &Conditions) -> BlockView {
         let material = Material::from(block.resource);
         BlockView {

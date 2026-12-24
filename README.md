@@ -80,7 +80,10 @@ server/src/
   net.rs           one reader + writer task per WebSocket
   protocol.rs      every wire message; the source of truth for both sides
   game/mod.rs      fixed-tick game loop; owns all state; crew cap, field resync
-  game/world.rs    tugs and seats, the cutter on each tug, cargo, the mothership and the mission phases
+  game/world/      the simulation. mod.rs: state, step order and messages; then a module per system:
+                   ship.rs, crew.rs (players and seats), flight.rs (thrust, collisions), docking.rs
+                   (berths, unloading, refuelling), mining.rs (each tug's cutter, blocks and catches),
+                   mission.rs (levels, quotas and phases)
   game/rocks.rs    spinning rocks, scars, freed blocks: their flight, despin aim and catch
   game/cutter.rs   the beam: scan, Kerf Line, Despin, the charge window and the auto-cutter
   game/field.rs    seeded asteroid belt generation

@@ -1,0 +1,160 @@
+//! A tug: its state, its mass and its two seats.
+//!
+//! The pilot flies; the cutter runs the mining laser. A player alone in a tug
+//! works both, until an autopilot can cover the empty seat. Tugs belong to
+//! the crew, not to a player: they exist from the start, wait stowed in the
+//! mothership's cargo bay while nobody is aboard, and keep their hold and
+//! tally through crew changes.
+
+use glam::{DQuat, DVec3};
+
+use super::mining::{JobSite, ScanSite};
+use crate::game::cutter::{self, Cutter, Head};
+use crate::protocol::{Blocked, EntityId, PlayerId, Seat, ShipState, Tonnes};
+
+// Mass and propellant. Tugs burn hydrogen and oxygen made from mined water.
+pub(super) const DRY_MASS: f64 = 27.0; // t
+pub(super) const PROPELLANT_CAPACITY: f64 = 18.0; // t
+pub(super) const CARGO_CAPACITY: f64 = 60.0; // t
+
+pub(super) struct Ship {
+    pub(super) tug: u32,
+    pub(super) pilot: Option<PlayerId>,
+    pub(super) cutter: Option<PlayerId>,
+    pub(super) position: DVec3,
+    pub(super) velocity: DVec3,
+    pub(super) orientation: DQuat,
+    /// World-space, length ≤ 1. Set by whoever flies: a velocity to hold
+    /// with the assist on, raw thrust with it off.
+    pub(super) thrust: DVec3,
+    /// Unit vector along the pilot's line of sight, or zero.
+    pub(super) aim: DVec3,
+    pub(super) boost: bool,
+    /// Flight computer on.
+    pub(super) assist: bool,
+    pub(super) throttle: f64,
+    pub(super) cargo: Tonnes,
+    /// Tonnes left in the tanks.
+    pub(super) propellant: f64,
+    /// Standard tonnes the hold counts for on the board (see `ShipState::haul`);
+    /// `cargo` is the blocks' mass.
+    pub(super) haul: Tonnes,
+    pub(super) delivered: Tonnes,
+    pub(super) laser: Cutter,
+    /// The face the cutter last scanned.
+    pub(super) scan: Option<ScanSite>,
+    /// Where the kerf under way is cutting.
+    pub(super) job_site: Option<JobSite>,
+    /// Kerf segments glazed on the cut under way.
+    pub(super) glazed: Vec<u32>,
+    /// The beam was on its spot last tick: station-keeping is held to
+    /// fine-pointing this tick.
+    pub(super) beam_on: bool,
+    /// Why the beam couldn't reach its spot last tick.
+    pub(super) blocked: Option<Blocked>,
+    /// Where the spot sat last tick.
+    pub(super) spot: Option<DVec3>,
+    /// Stowed in the cargo bay: carried by the mothership, not flown.
+    pub(super) docked: bool,
+}
+
+impl Ship {
+    pub(super) fn new(tug: u32) -> Self {
+        Self {
+            tug,
+            pilot: None,
+            cutter: None,
+            position: DVec3::ZERO,
+            velocity: DVec3::ZERO,
+            orientation: DQuat::IDENTITY,
+            thrust: DVec3::ZERO,
+            aim: DVec3::ZERO,
+            boost: false,
+            assist: true,
+            throttle: 0.0,
+            cargo: Tonnes::default(),
+            propellant: PROPELLANT_CAPACITY,
+            haul: Tonnes::default(),
+            delivered: Tonnes::default(),
+            laser: Cutter::new(Head::STOCK),
+            scan: None,
+            job_site: None,
+            glazed: Vec::new(),
+            beam_on: false,
+            blocked: None,
+            spot: None,
+            docked: true,
+        }
+    }
+
+    /// One player works both seats: the auto-cutter takes the beam by default.
+    pub(super) fn solo(&self) -> bool {
+        self.pilot.is_none() != self.cutter.is_none()
+    }
+
+    /// Hull, propellant and cargo, in tonnes.
+    pub(super) fn mass(&self) -> f64 {
+        DRY_MASS + self.propellant + self.cargo.total()
+    }
+
+    pub(super) fn seat(&self, seat: Seat) -> Option<PlayerId> {
+        match seat {
+            Seat::Pilot => self.pilot,
+            Seat::Cutter => self.cutter,
+        }
+    }
+
+    pub(super) fn seat_mut(&mut self, seat: Seat) -> &mut Option<PlayerId> {
+        match seat {
+            Seat::Pilot => &mut self.pilot,
+            Seat::Cutter => &mut self.cutter,
+        }
+    }
+
+    pub(super) fn is_crewed(&self) -> bool {
+        self.pilot.is_some() || self.cutter.is_some()
+    }
+
+    /// Whether `player` works the controls of `seat`: their own seat, or an
+    /// empty one in their tug (nothing else covers it yet).
+    pub(super) fn controls(&self, player: PlayerId, seat: Seat) -> bool {
+        match self.seat(seat) {
+            Some(holder) => holder == player,
+            None => self.seat(seat.other()) == Some(player),
+        }
+    }
+
+    /// Drops what `seat` was commanding, so a new occupant starts from rest.
+    pub(super) fn clear_controls(&mut self, seat: Seat) {
+        match seat {
+            Seat::Pilot => {
+                self.thrust = DVec3::ZERO;
+                self.aim = DVec3::ZERO;
+                self.boost = false;
+                self.assist = true;
+            }
+            // The job carries on; the beam starts from rest under its new hands.
+            Seat::Cutter => self.laser.set_controls(cutter::Controls { firing: false, ..*self.laser.controls() }),
+        }
+    }
+
+    pub(super) fn state(&self, id: EntityId, dock: DVec3) -> ShipState {
+        ShipState {
+            id,
+            tug: self.tug,
+            pilot: self.pilot,
+            cutter: self.cutter,
+            cargo: self.cargo,
+            propellant: self.propellant,
+            delta_v: self.delta_v(),
+            propellant_home: self.propellant_home(dock),
+            assist: self.assist,
+            speed_limit: self.speed_limit(),
+            haul: self.haul,
+            delivered: self.delivered,
+            cutting: self.cutter_state(),
+            catch: None,
+            docked: self.docked,
+        }
+    }
+}

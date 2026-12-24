@@ -9,7 +9,7 @@ First drafts, 2026-11-19, of the systems still to come in the build order (§9 o
 
 Those four don't change the world, the protocol or the client yet. Each note below says how its system plugs in.
 
-| System                                                                        | Module           | Note                             | Replaces in `world.rs`                             |
+| System                                                                        | Module           | Note                             | Replaces in `world/`                               |
 | ----------------------------------------------------------------------------- | ---------------- | -------------------------------- | -------------------------------------------------- |
 | Burn window: waits, floors and targets, board, crew votes                     | `burn_window.rs` | [burn-window.md](burn-window.md) | `MissionPhase` Mining → Recall                     |
 | Rocks and blocks: spin, dynamic mass, freed blocks, catching, field generator | `rocks.rs`       | [rocks.md](rocks.md)             | `Asteroid` (wired; `field.rs` stays for now)       |
@@ -83,7 +83,7 @@ The user went through every open question. Each note's last section lists its an
 
 ## Wiring order
 
-Follows the build order. Each step is one change to `world.rs` and the protocol, so it also needs the matching client work (bump `PROTOCOL_VERSION`).
+Follows the build order. Each step is one change to the `world/` modules and the protocol, so it also needs the matching client work (bump `PROTOCOL_VERSION`).
 
 1. **Burn window with the campaign's stage plan.** It replaces the mission phases, with the board, the wait screen, floors and targets, and votes to wait and to leave. It replaces the quota panel.
 2. **Rocks.** Spin and blocks as entities, and positions re-laid after each wait.

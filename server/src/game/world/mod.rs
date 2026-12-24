@@ -1,0 +1,316 @@
+//! World state and the per-tick simulation for level 1: the crew flies two
+//! mining tugs out of the mothership, cuts ice and ore out of the belt, and
+//! hauls it back until the mothership's quotas are met. Then everyone boards
+//! and the mothership burns out of the belt.
+//!
+//! This file holds what every system shares: the [`World`], its step order
+//! and the messages built from it. Each system has its own module, with its
+//! constants, its part of the tick and its tests:
+//!
+//! - `ship.rs`: a tug's state, mass and seats;
+//! - `crew.rs`: players joining, leaving and changing seats;
+//! - `flight.rs`: thrust, turning and collisions with the hull;
+//! - `docking.rs`: the delivery zone, the berths, unloading and refuelling;
+//! - `mining.rs`: the cutter's jobs, freed blocks and catches;
+//! - `mission.rs`: starting a level, the quotas and the mission phases.
+//!
+//! A system adds its state as a field of `World` (or of `Ship`, one per tug),
+//! its tick as a method called from [`World::step`], and what clients see of
+//! it in [`World::snapshot`].
+
+mod crew;
+mod docking;
+mod flight;
+mod mining;
+mod mission;
+mod ship;
+#[cfg(test)]
+mod test_support;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use glam::{DQuat, DVec3};
+
+use super::cutter::{self, Head};
+use super::field;
+use super::meridian::LAYOUT;
+use super::rocks::{self, Rocks};
+use crate::protocol::{
+    BlockState, CutterLimits, EntityId, EntityKind, EntityState, LandmarkCrater, LandmarkCut, LandmarkLobe,
+    LandmarkShape, LandmarkState, MiningEvent, PlayerId, PlayerState, Rules, ServerMsg, ShipScan, Tonnes,
+};
+use crew::Player;
+pub use flight::Controls;
+use flight::{MIN_THRUST_TO_TURN, TURN_RATE};
+use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
+use mission::Mission;
+use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
+
+/// Two seats in each tug.
+pub const TUG_COUNT: u32 = 2;
+pub const MAX_PLAYERS: u32 = TUG_COUNT * 2;
+
+pub struct WorldConfig {
+    pub seed: u64,
+    /// Multiplies the quotas; below 1 makes a level quicker (testing, small crews).
+    pub quota_scale: f64,
+}
+
+pub struct World {
+    tick: u32,
+    next_entity_id: u32,
+    seed: u64,
+    quota_scale: f64,
+    mothership: Mothership,
+    // BTreeMaps so snapshots list things in a stable order.
+    players: BTreeMap<PlayerId, Player>,
+    /// The tugs, in tug-number order. They live as long as the world.
+    ships: BTreeMap<EntityId, Ship>,
+    /// Parent rocks and freed blocks.
+    rocks: Rocks,
+    /// Rubble piles: solid, never mined, fixed for the level.
+    landmarks: Vec<field::Landmark>,
+    /// Rocks a block came off this tick, reported in the snapshot.
+    changed: BTreeSet<EntityId>,
+    /// This tick's mining events, reported in the snapshot.
+    events: Vec<MiningEvent>,
+    /// Tugs whose scan changed, to send.
+    scans_changed: BTreeSet<EntityId>,
+    mission: Mission,
+    /// Seconds since the last player left; `None` while anyone is connected.
+    empty_for: Option<f64>,
+    /// The field was regenerated; every client needs the new one.
+    field_reset: bool,
+}
+
+struct Mothership {
+    id: EntityId,
+    position: DVec3,
+    velocity: DVec3,
+    orientation: DQuat,
+    throttle: f64,
+}
+
+impl Mothership {
+    fn to_world(&self, local: DVec3) -> DVec3 {
+        self.position + self.orientation * local
+    }
+}
+
+impl World {
+    pub fn new(config: WorldConfig) -> Self {
+        let mut world = Self {
+            tick: 0,
+            next_entity_id: 0,
+            seed: config.seed,
+            quota_scale: config.quota_scale,
+            mothership: Mothership {
+                id: EntityId(0),
+                position: DVec3::ZERO,
+                velocity: DVec3::ZERO,
+                orientation: DQuat::IDENTITY,
+                throttle: 0.0,
+            },
+            players: BTreeMap::new(),
+            ships: BTreeMap::new(),
+            rocks: Rocks::new(rocks::swarm_around(&[])),
+            landmarks: Vec::new(),
+            changed: BTreeSet::new(),
+            events: Vec::new(),
+            scans_changed: BTreeSet::new(),
+            mission: Mission::new(Tonnes::default()),
+            empty_for: Some(0.0),
+            field_reset: false,
+        };
+        world.mothership.id = world.allocate_id();
+        for tug in 0..TUG_COUNT {
+            let id = world.allocate_id();
+            world.ships.insert(id, Ship::new(tug));
+        }
+        world.start_level();
+        world
+    }
+
+    pub fn rules() -> Rules {
+        Rules {
+            max_players: MAX_PLAYERS,
+            cargo_capacity: CARGO_CAPACITY,
+            propellant_capacity: PROPELLANT_CAPACITY,
+            beam_range: cutter::BEAM_RANGE,
+            laser_arc: LASER_ARC,
+            cutting_head: CUTTING_HEAD.into(),
+            cutter: CutterLimits {
+                power: Head::STOCK.power,
+                sweep: [cutter::MIN_SWEEP, cutter::MAX_SWEEP],
+                spot: [cutter::MIN_SPOT, cutter::MAX_SPOT],
+                focus: [cutter::MIN_STANDOFF, cutter::BEAM_RANGE],
+            },
+            catch_point: CATCH_POINT.into(),
+            catch_reach: rocks::CATCH_REACH,
+            catch_speed: rocks::CATCH_SPEED,
+            catch_tip_speed: rocks::CATCH_TIP_SPEED,
+            fine_pointing_accel: rocks::FINE_POINTING_ACCEL,
+            dock_offset: LAYOUT.dock_centre.into(),
+            dock_range: LAYOUT.dock_range,
+            turn_rate: TURN_RATE,
+            min_thrust_to_turn: MIN_THRUST_TO_TURN,
+        }
+    }
+
+    /// True once after the asteroid field has been regenerated.
+    pub fn take_field_reset(&mut self) -> bool {
+        std::mem::take(&mut self.field_reset)
+    }
+
+    pub fn step(&mut self, dt: f64) {
+        self.tick = self.tick.wrapping_add(1);
+        self.changed.clear();
+        self.events.clear();
+
+        self.keep_time(dt);
+        self.fly_ships(dt);
+        self.cut(dt);
+        self.move_rocks(dt);
+        self.unload(dt);
+        self.refuel(dt);
+        self.advance_mission(dt);
+        self.carry_docked_ships();
+    }
+
+    pub fn snapshot(&self) -> ServerMsg {
+        let ms = &self.mothership;
+        let mut entities = vec![EntityState {
+            id: ms.id,
+            kind: EntityKind::Mothership,
+            position: ms.position.into(),
+            velocity: ms.velocity.into(),
+            orientation: ms.orientation.into(),
+            throttle: ms.throttle,
+            spin: None,
+        }];
+        entities.extend(self.ships.iter().map(|(&id, ship)| EntityState {
+            id,
+            kind: EntityKind::Ship,
+            position: ship.position.into(),
+            velocity: ship.velocity.into(),
+            orientation: ship.orientation.into(),
+            throttle: ship.throttle,
+            spin: None,
+        }));
+        entities.extend(self.rocks.blocks().map(|(id, block)| EntityState {
+            id,
+            kind: EntityKind::Block,
+            position: block.position.into(),
+            velocity: block.velocity.into(),
+            orientation: block.orientation.into(),
+            throttle: 0.0,
+            spin: Some(block.angular_velocity().into()),
+        }));
+        let blocks = self
+            .rocks
+            .blocks()
+            .map(|(id, b)| BlockState {
+                id,
+                resource: b.resource,
+                mass: b.mass,
+                grade: b.grade,
+                half_extents: b.half_extents.into(),
+                parent: b.parent,
+            })
+            .collect();
+
+        let players =
+            self.players.iter().map(|(&id, p)| PlayerState { id, slot: p.slot, ship: p.ship, seat: p.seat }).collect();
+        let dock = self.mothership.dock_centre();
+        let ships = self
+            .ships
+            .iter()
+            .map(|(&id, ship)| {
+                let mut state = ship.state(id, dock);
+                state.catch = self.catch_state(id, ship);
+                if let Some(parent) = ship.job_site.and_then(|site| self.rocks.parent(site.rock)) {
+                    state.cutting.station_accel = parent.station_accel(ship.laser.readout().standoff);
+                }
+                state
+            })
+            .collect();
+
+        debug_assert!(
+            entities.iter().all(|e| {
+                all_finite(e.position.0.into_iter().chain(e.velocity.0).chain(e.orientation.0).chain([e.throttle]))
+            }) && self.ships.values().all(|s| all_finite([s.propellant, s.delta_v(), s.propellant_home(dock)])),
+            "non-finite numbers would reach clients as null"
+        );
+
+        ServerMsg::Snapshot {
+            tick: self.tick,
+            entities,
+            players,
+            ships,
+            asteroids: self
+                .changed
+                .iter()
+                .filter_map(|&id| self.rocks.parent(id).map(|rock| asteroid_state(id, rock)))
+                .collect(),
+            blocks,
+            events: self.events.clone(),
+            mission: self.mission.state(),
+        }
+    }
+
+    /// Every asteroid, for a client that needs the whole field.
+    pub fn field(&self) -> ServerMsg {
+        ServerMsg::Field {
+            tick: self.tick,
+            asteroids: self
+                .rocks
+                .parents()
+                .filter(|(_, rock)| rock.resource.is_some())
+                .map(|(id, rock)| asteroid_state(id, rock))
+                .collect(),
+            landmarks: self.landmarks.iter().map(landmark_state).collect(),
+            scans: self
+                .ships
+                .iter()
+                .map(|(&id, ship)| ShipScan { ship: id, scan: ship.scan.as_ref().map(scan_state) })
+                .collect(),
+        }
+    }
+
+    fn allocate_id(&mut self) -> EntityId {
+        let id = EntityId(self.next_entity_id);
+        self.next_entity_id += 1;
+        id
+    }
+}
+
+fn landmark_state(landmark: &field::Landmark) -> LandmarkState {
+    let shape = &landmark.shape;
+    LandmarkState {
+        position: landmark.position.into(),
+        radius: landmark.radius,
+        orientation: landmark.orientation.into(),
+        shape: LandmarkShape {
+            squash: shape.squash,
+            stretch: shape.stretch,
+            profile: shape.profile,
+            lobes: shape
+                .lobes
+                .iter()
+                .map(|l| LandmarkLobe { centre: l.centre.into(), radii: l.radii.into() })
+                .collect(),
+            cuts: shape.cuts.iter().map(|c| LandmarkCut { normal: c.normal.into(), offset: c.offset }).collect(),
+            craters: shape
+                .craters
+                .iter()
+                .map(|c| LandmarkCrater { centre: c.centre.into(), size: c.size, depth: c.depth })
+                .collect(),
+        },
+        seed: landmark.seed,
+    }
+}
+
+/// serde_json writes NaN and infinity as `null`, which the client doesn't expect.
+fn all_finite(values: impl IntoIterator<Item = f64>) -> bool {
+    values.into_iter().all(f64::is_finite)
+}
