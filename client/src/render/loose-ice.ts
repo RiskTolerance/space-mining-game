@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 import { FACE_CELL, FACE_GRID } from "../game/drone-path";
-import type { FacePlace } from "./face-surface";
+import type { FacePlace, FaceSurface } from "./face-surface";
 import { mulberry32 } from "./noise";
 import { rockGeometry } from "./rock-geometry";
 
@@ -29,7 +29,7 @@ const CLEAN = new THREE.Color(0.36, 0.45, 0.53);
 const DIRTY = new THREE.Color(0.1, 0.11, 0.125);
 
 /** A lump as laid out for one face, before the face loses any ice. */
-interface Lump {
+export interface Lump {
   cell: number;
   matrix: THREE.Matrix4;
   color: THREE.Color;
@@ -50,14 +50,14 @@ export class LooseIce {
   private readonly lumps: Lump[];
   private laid = "";
 
-  /** `heights` is the surface under each cell, m out of the face's plane; `seed` picks the lumps. */
-  constructor(face: FacePlace, heights: ArrayLike<number>, seed: number) {
+  /** Lays the lumps on `surface`, the rock under the face; `seed` picks the lumps. */
+  constructor(face: FacePlace, surface: FaceSurface, seed: number) {
     shapes ??= { near: rockGeometry(4021, 2), far: rockGeometry(4021, 0) };
     this.mesh = new THREE.InstancedMesh(shapes.near, material, LUMPS);
     this.mesh.count = 0;
     this.mesh.receiveShadow = true;
     this.root.add(this.mesh);
-    this.lumps = layOut(face, heights, mulberry32(seed * 2654435761));
+    this.lumps = layOut(face, surface, mulberry32(seed * 2654435761));
   }
 
   /**
@@ -97,8 +97,11 @@ export class LooseIce {
   }
 }
 
-/** Every lump a wholly loose face would have, in the order the ice goes. */
-function layOut(face: FacePlace, heights: ArrayLike<number>, random: () => number): Lump[] {
+/**
+ * Every lump a wholly loose face would have, in the order the ice goes. A lump
+ * lies on the rock itself, so none lies where the grid reaches past its edge.
+ */
+export function layOut(face: FacePlace, surface: FaceSurface, random: () => number): Lump[] {
   const right = new THREE.Vector3().fromArray(face.right);
   const up = new THREE.Vector3().fromArray(face.up);
   const out = new THREE.Vector3().crossVectors(right, up);
@@ -115,20 +118,24 @@ function layOut(face: FacePlace, heights: ArrayLike<number>, random: () => numbe
       const across = LUMP[0] + (LUMP[1] - LUMP[0]) * random() ** 2;
       size.set(across, across * (0.6 + 0.4 * random()), across * (0.5 + 0.4 * random()));
       size.multiplyScalar(0.5);
+      const height = surface.under(x, y);
       at.fromArray(face.at)
         .addScaledVector(right, x)
         .addScaledVector(up, y)
-        .addScaledVector(out, heights[cell]! + across * (0.05 + 0.2 * random()));
+        .addScaledVector(out, (height ?? 0) + across * (0.05 + 0.1 * random()));
       turn.setFromEuler(
         new THREE.Euler(random() * Math.PI, random() * Math.PI, random() * Math.PI),
       );
       const clean = random() > 0.22;
+      const tone = 0.75 + 0.5 * random();
+      // Roughly from the edges in, so the heap draws together as it shrinks.
+      const order = random() - 0.6 * (Math.hypot(x, y) / (FACE_GRID * FACE_CELL * 0.7));
+      if (height === null) continue;
       lumps.push({
         cell,
         matrix: new THREE.Matrix4().compose(at, turn, size),
-        color: (clean ? CLEAN : DIRTY).clone().multiplyScalar(0.75 + 0.5 * random()),
-        // Roughly from the edges in, so the heap draws together as it shrinks.
-        order: random() - 0.6 * (Math.hypot(x, y) / (FACE_GRID * FACE_CELL * 0.7)),
+        color: (clean ? CLEAN : DIRTY).clone().multiplyScalar(tone),
+        order,
       });
     }
   }

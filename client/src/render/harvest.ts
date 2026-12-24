@@ -108,11 +108,11 @@ export class HarvestRenderer {
       }
       if (!rock) return;
       if (!drawn) {
-        const heights = this.asteroids.heightsUnder(site.rock, site);
-        if (!heights) return;
-        const ice = new LooseIce(site, heights, site.rock);
+        const surface = this.asteroids.surfaceUnder(site.rock, site);
+        if (!surface) return;
+        const ice = new LooseIce(site, surface, site.rock);
         this.group.add(ice.root);
-        drawn = { place, face: { rock, site, heights }, ice };
+        drawn = { place, face: { rock, site, heights: surface.cells }, ice };
         this.faces.set(i, drawn);
       }
       drawn.face.rock = rock;
@@ -147,13 +147,13 @@ export class HarvestRenderer {
       const moved = job && _out.fromArray(place.at).distanceTo(_at.fromArray(job.face.at)) > 3;
       if (!job || job.rock !== target || moved) {
         this.endCrazing(id);
-        const heights = this.asteroids.heightsUnder(target, place);
-        if (!heights) continue;
-        const ice = new LooseIce(place, heights, target);
+        const surface = this.asteroids.surfaceUnder(target, place);
+        if (!surface) continue;
+        const ice = new LooseIce(place, surface, target);
         this.group.add(ice.root);
         job = { rock: target, face: place, ice, loose: craze.loose };
         this.crazing.set(id, job);
-        if (id === ownShip) this.grid.drape(place, heights, craze.cellSize);
+        if (id === ownShip) this.grid.drape(place, surface.cells, craze.cellSize);
       }
       job.ice.show(craze.loose, 1);
       this.stand(job.ice, rock, tick, tickSeconds, viewer);

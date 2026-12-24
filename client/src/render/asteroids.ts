@@ -4,7 +4,7 @@ import { type AsteroidField, rockTurn } from "../game/field";
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
-import { faceHeights, type FacePlace } from "./face-surface";
+import { type FacePlace, type FaceSurface, faceSurface } from "./face-surface";
 import { mulberry32 } from "./noise";
 import { ASTEROID_DETAILS, ASTEROID_SHAPE_SEEDS } from "./rock-geometry";
 import { rockMaterial, varyRock } from "./rock-material";
@@ -131,13 +131,10 @@ export class AsteroidRenderer {
     return best === Infinity ? undefined : out.applyMatrix4(object.matrix);
   }
 
-  /**
-   * How far the rock's surface stands out of `face`'s plane under each cell of
-   * its grid (see `faceHeights`). Null until the rock is drawn.
-   */
-  heightsUnder(id: EntityId, face: FacePlace): Float32Array | null {
+  /** How far the rock's surface stands out of `face`'s plane. Null until the rock is drawn. */
+  surfaceUnder(id: EntityId, face: FacePlace): FaceSurface | null {
     const rock = this.rocks.get(id);
-    return rock ? faceHeights(rock.near.geometry, rock.object.scale.x, face) : null;
+    return rock ? faceSurface(rock.near.geometry, rock.object.scale.x, face) : null;
   }
 
   /**
