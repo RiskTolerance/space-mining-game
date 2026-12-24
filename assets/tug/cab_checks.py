@@ -14,23 +14,28 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-SEAT_SCREENS = {"Main": (0.66, 0.341), "Left": (0.40, 0.341), "Right": (0.40, 0.341), "Camera": (0.66, 0.295), "Lights": (0.66, 0.040)}
+SEAT_SCREENS = {"Main": (0.66, 0.341), "Left": (0.372, 0.317), "Right": (0.372, 0.317), "Camera": (0.66, 0.295), "Lights": (0.66, 0.040)}
 PANEL_SCREENS = {"Pilot": ("Jets", "Pressure", "Bus"), "Cutter": ("Optics", "Coolant", "Bus")}
 SCREENS = {f"Screen · {seat} · {name}" for seat, panels in PANEL_SCREENS.items() for name in (*SEAT_SCREENS, *panels)}
 CONTROLS = {
     *(f"Control · {seat} · Softkey {i}" for seat in PANEL_SCREENS for i in range(1, 5)),
     *(f"Control · Bus · Breaker {bus}{i}" for bus in "AB" for i in range(1, 6)),
-    *(f"Control · Pressure · Valve {i}" for i in range(1, 4)),
+    *(f"Control · Pressure · Valve {i}" for i in range(1, 3)),
     *(f"Control · Coolant · Pump {i}" for i in range(1, 3)),
 }
 # Which seat works each repair panel's controls.
 OPERATOR = {"Bus · Breaker A": "Pilot", "Bus · Breaker B": "Cutter", "Pressure": "Pilot", "Coolant": "Cutter"}
+KEYS = {f"{seat} · Softkey": seat for seat in PANEL_SCREENS}  # who presses each main screen's keys
 
 FOV, ASPECT = radians(100), 16 / 9  # the game's camera
 CLEAR_SHARE = {"Pilot": 0.58, "Cutter": 0.55}  # of the frame looking ahead
-GLASS_ANGLE, GLASS_SLACK = 18.9, 0.5  # degrees of glass above and below straight ahead
-AISLE, FRONT = 1.05, 1.0  # metres between the seats, and from a seat to the lower band
+GLASS_ANGLE, GLASS_SLACK = 18.9, {"above": 0.5, "below": 1.2}  # degrees of glass from straight ahead; Main's hood takes some below
+AISLE = 1.05  # metres between the seats
+LEGS, MIDDLE = 1.0, 0.86  # metres clear in front of a seat's cushion: any way a leg swings, and straight ahead of the aisle
+HEADROOM = 1.75  # metres above the deck, under whatever hangs from the roof
 PANEL_RANGE = (1.0, 1.15)  # metres from a repair panel to its own seat's eye
+FARTHEST = 1.60  # metres from an eye to any of its controls: the client lets a player click no farther (`REACH`)
+SHOULDER = (0.188, -0.112, -0.265)  # the right one from the eye, as the crew figure sits
 SEAT_PIECES = ("Seat", "Strap slot", "Head rest", "Shoulder strap", "Lap belt", "Crotch strap", "Harness", "Armrest", "Controller", "Stick",
                "Translation", "Beam trigger")
 COPLANAR = 0.0004  # surfaces closer than this flicker or tear
@@ -40,15 +45,24 @@ HOLDERS = {
     "Shoulder strap": ("Strap slot", "Shoulder strap slider"), "Shoulder strap slider": ("Shoulder strap",),
     "Lap belt": ("Lap belt anchor", "Harness buckle", "Lap belt"), "Lap belt anchor": ("Lap belt", "Seat pan"), "Crotch strap": ("Strap slot", "Harness buckle", "Lap belt"),
     "Tablet": ("Tablet", "Sill cap"), "Lens case": ("Lens case", "Sill cap"),
-    "Torch": ("Torch", "Spring clip"), "Driver": ("Driver", "Spring clip"),
+    "Torch": ("Torch", "Spring clip"), "Driver": ("Driver", "Spring clip"), "Drink bulb": ("Drink bulb", "Cup clip"),
 }
+STOWED = ("Tablet", "Lens case", "Drink bulb", "Cup clip", "Sill")  # on the sills, outboard of where a leg goes
+# The instruments and what's near them: none may touch another of a different name.
+APART = ("Main case", "Main hood", "Main chin", "Wing case", "Wing brow", "Wing chin", "Lectern", "Checklist card", "Camera case", "Mask locker case",
+         "Mask locker lid", "Reading lamp case", "Reading lamp", "Overhead plate", "Grab handle", "Drink bulb", "Tablet", "Lens case")
+OF_ONE = ({"Main case", "Main hood", "Main chin"}, {"Wing case", "Wing brow", "Wing chin", "Grab handle"}, {"Lectern", "Checklist card"}, {"Mask locker case", "Mask locker lid"},
+          {"Reading lamp case", "Reading lamp"})  # but these are one unit's own parts
+STRUTS = r"(Main bracket|Main mount|Wing arm link|Wing arm bracket|Wing stay|Lectern stay|Overhead hanger|Camera yoke arm)(\.\d+)?$"
 # Details fixed to a face, which must stand on it with most of themselves in sight.
 APPLIED = ("Fastener", "Panel guard rail foot", "Lens case handle foot", "Strap slot", "Lap belt anchor", "Roof junction box lid",
-           "Softkey", "Spring clip", "Mask locker latch")
+           "Softkey", "Spring clip", "Mask locker latch", "Mask locker hinge", "Thumb screw", "Knob", "Latch", "Pull tab stitch", "Grab handle foot",
+           "Cup clip post", "Frame socket", "Overhead foot", "Roof socket", "Tie-down", "Camera yoke knob", "Reading lamp", "Checklist", "Name plate")
+HIDDEN_AT_REST = "Label OFF"  # the only lettering that a healthy control covers
 FOCUS_FILL = (0.90, 0.86)  # the share of the view's width and height a panel fills up close (`squareOn` in the client)
 LETTERING = 0.030  # metres round each switch that a close view takes in too (`planeRound` in the client)
 SWEEP = 8  # steps through each control's travel
-KEY_WELLS = ("Softkey bed", "Lower band ledge")  # what a pressed key sinks into
+KEY_WELLS = ("Softkey bed", "Main chin")  # what a pressed key sinks into
 
 
 class Piece:
@@ -114,6 +128,45 @@ def gap(a, b, most):
             far = tree.find_nearest(Vector(v), most)[3]
             least = least if far is None else min(least, far)
     return least
+
+
+def base_name(name):
+    """A piece's name without the number Blender gives a repeated one."""
+    return re.sub(r"\.\d+$", "", name)
+
+
+def sown(piece, step):
+    """Points spread over a piece's triangles, at most `step` apart: where they are, which way they face, and the area each stands for."""
+    corners = piece.v[piece.t]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    areas = np.linalg.norm(normals, axis=1) / 2
+    longest = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(1)
+    spots, ways, shares = [], [], []
+    for (a, b, c), n, area, long in zip(corners, normals, areas, longest):
+        if area < 1e-12:
+            continue
+        k = max(1, int(np.ceil(long / step)))
+        grid = [((i + 1 / 3) / k, (j + 1 / 3) / k) for i in range(k) for j in range(k - i)]
+        grid += [((i + 2 / 3) / k, (j + 2 / 3) / k) for i in range(k - 1) for j in range(k - 1 - i)]
+        spots += [a + (b - a) * x + (c - a) * y for x, y in grid]
+        ways += [n / area / 2] * len(grid)
+        shares += [area / len(grid)] * len(grid)
+    return np.array(spots), np.array(ways), np.array(shares)
+
+
+def uncovered(tree, eye, piece, step, view=None, ignore=None):
+    """The share of a piece's surface facing `eye` that nothing covers, and how much of it faces the eye at all.
+
+    `tree` holds everything else. With a `close_view`, only what's in its picture counts.
+    """
+    clear = whole = 0.0
+    for spot, way, area in zip(*sown(piece, step)):
+        spot, ray = Vector(spot), eye - Vector(spot)
+        if Vector(way).dot(ray) <= 0 or view and not in_frame(view, spot):
+            continue
+        whole += area
+        clear += area * (tree.ray_cast(spot + ray.normalized() * 1e-4, ray.normalized(), ray.length)[0] is None)
+    return clear / whole if whole else 1.0, whole
 
 
 def closed(piece):
@@ -207,7 +260,7 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
         if share < CLEAR_SHARE[seat]:
             faults.append(f"only {share:.1%} of the {seat}'s frame is clear")
         for side, angle in (("above", above), ("below", below)):
-            if abs(angle - GLASS_ANGLE) > GLASS_SLACK:
+            if abs(angle - GLASS_ANGLE) > GLASS_SLACK[side]:
                 faults.append(f"the {seat}'s glass runs {angle:.1f}° {side} the crosshair")
 
     # The screens: size, place, facing, and nothing in front of them.
@@ -232,35 +285,38 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
             sizes[f"{name} from the eye"] = round((centre - eye).length, 3)
             if not PANEL_RANGE[0] <= (centre - eye).length <= PANEL_RANGE[1]:
                 faults.append(f"{name!r} is {(centre - eye).length:.2f} m from its seat's eye")
-        for i in range(9):
-            for j in range(5):
-                spot = corners[0] + right * (0.03 + 0.94 * i / 8) + up * (0.04 + 0.92 * j / 4)
+        sizes["Farthest screen from its eye"] = round(max(sizes.get("Farthest screen from its eye", 0), *((c - eye).length for c in corners)), 3)
+        for i in range(17):
+            for j in range(11):
+                spot = corners[0] + right * (0.01 + 0.98 * i / 16) + up * (0.01 + 0.98 * j / 10)
                 hit = view.ray_cast(eye, (spot - eye).normalized())
                 if hit[0] is None or solid[owner[hit[2]]] is not piece:
                     what = "nothing" if hit[0] is None else solid[owner[hit[2]]].name
-                    faults.append(f"the {seat} sees {what!r} in front of {name!r} at {i / 8:.2f}, {j / 4:.2f}")
+                    faults.append(f"the {seat} sees {what!r} in front of {name!r}")
 
-    # The repair panels' controls: in reach and in sight of whoever works them.
+    # The controls: in reach of whoever works them, and hidden neither from their eye nor from their hand.
     for key, (title, pivot, *_, trim) in controls.items():
-        seat = next((who for start, who in OPERATOR.items() if title.startswith(start)), None)
+        seat = next((who for start, who in (OPERATOR | KEYS).items() if title.startswith(start)), None)
         if not seat:
+            faults.append(f"nobody works {title!r}")
             continue
-        eye, own = eyes[seat], {key, trim}
-        reach = (pivot - eye).length
-        sizes[f"Control · {title} from the eye"] = round(reach, 3)
-        if not PANEL_RANGE[0] - 0.05 <= reach <= PANEL_RANGE[1]:
-            faults.append(f"{title!r} is {reach:.2f} m from its seat's eye")
-        seen = faced = 0
-        for name in filter(None, own):
-            p = by_name[name]
-            for a, b, c in p.v[p.t]:
-                middle, n = Vector((a + b + c) / 3), Vector(np.cross(b - a, c - a))
-                if n.dot(eye - middle) > 0:
-                    hit = view.ray_cast(eye, (middle - eye).normalized())
-                    faced += n.length
-                    seen += n.length * (hit[0] is not None and solid[owner[hit[2]]].name in own)
-        if seen < 0.7 * faced:
-            faults.append(f"the {seat} sees only {seen / faced:.0%} of {title!r}")
+        eye, own = eyes[seat], [by_name[name] for name in (key, trim) if name]
+        reach, farthest = (pivot - eye).length, max((Vector(v) - eye).length for p in own for v in p.v)
+        sizes[f"{seat}'s farthest control"] = round(max(sizes.get(f"{seat}'s farthest control", 0), farthest), 3)
+        if farthest > FARTHEST:
+            faults.append(f"{title!r} is {farthest:.2f} m from its seat's eye")
+        if "Softkey" not in title:
+            sizes[f"Control · {title} from the eye"] = round(reach, 3)
+            if not PANEL_RANGE[0] - 0.05 <= reach <= PANEL_RANGE[1]:
+                faults.append(f"{title!r} is {reach:.2f} m from its seat's eye")
+        others, _ = joined([p for p in solid if p not in own and p.near(own[0], 1.7)])
+        hands = [eye + Vector((side * SHOULDER[0], *SHOULDER[1:])) for side in (-1, 1)]
+        for whom, spots in (("eye", [eye]), ("hand", [min(hands, key=lambda at: (at - pivot).length)])):
+            for spot in spots:
+                rows = [uncovered(others, spot, p, 0.01) for p in own]
+                share = sum(a * b for a, b in rows) / sum(b for _, b in rows)
+                if share < 0.7:
+                    faults.append(f"only {share:.0%} of {title!r} is open to the {seat}'s {whom}")
 
     # The way in: between the seats, in front of them, and the floor round them.
     cab_pieces = [p for p in pieces if p.name in cab_names]
@@ -270,19 +326,27 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
     sizes["Aisle"] = round(2 * inboard, 3)
     if 2 * inboard < AISLE:
         faults.append(f"the aisle between the seats is {2 * inboard:.2f} m")
+    ahead = [(p.name, sown(p, 0.05)[0]) for p in rest if p.hi[1] > base[1] + 0.9 and p.collection != "Glass" and not p.name.startswith(STOWED)]
+    ahead = [(name, at[(at[:, 1] > base[1] + 0.9) & (at[:, 2] > base[2] + 0.06) & (at[:, 2] < base[2] + 1.3)]) for name, at in ahead]
     for seat, s0 in seats.items():
         x = base[0] + s0
         pads = [p for p in seat_pieces if p.name.startswith(("Seat pan", "Seat cushion", "Seat bolster")) and abs(p.v[:, 0] - x).max() < 0.4]
-        near = [p.v[np.abs(p.v[:, 0] - x) < 0.4] for p in rest if p.name.startswith(("Lower band", "Softkey", "Footwell"))]
-        # Knees and boots pass below 0.75 m; a long part's own vertices are at its ends, so its nearest d counts everywhere.
-        near += [p.v for p in rest if p.name.startswith("Lower band")]
-        front = min(v[:, 1].min() for v in near if len(v)) - max(p.hi[1] for p in pads)
-        sizes[f"{seat} seat to lower band"] = round(front, 3)
-        if front < FRONT:
-            faults.append(f"the lower band is {front:.2f} m from the {seat}'s seat")
+        front, half = max(p.hi[1] for p in pads), max(abs(p.v[:, 0] - x).max() for p in pads)
+        room, what = min((np.hypot(np.maximum(0, np.abs(at[:, 0] - x) - half), at[:, 1] - front).min(), name) for name, at in ahead if len(at))
+        sizes[f"{seat}'s legs to the instruments"] = round(float(room), 3)
+        if room < LEGS:
+            faults.append(f"{what!r} is {room:.2f} m from the front of the {seat}'s seat")
+    room, what = min((at[:, 1].min() - front, name) for name, at in ahead if len(at))
+    sizes["Aisle's end to the lectern"] = round(float(room), 3)
+    if room < MIDDLE:
+        faults.append(f"{what!r} is {room:.2f} m ahead of the seats' cushions")
+    low, what = min((p.lo[2] - base[2], p.name) for p in rest if p.hi[2] > base[2] + 1.6 and p.lo[2] > base[2] + 1.0)
+    sizes["Headroom"] = round(float(low), 4)
+    if low < HEADROOM:
+        faults.append(f"{what!r} hangs {low:.3f} m above the deck")
     standing = [p for p in pieces if p.collection not in ("Exterior", "Glass") and p.hi[2] > base[2] + 0.05]
     floor, floor_owner = joined(standing)
-    strips = {"between the seats": (-AISLE / 2, AISLE / 2, -0.95, 1.20), "behind the seats": (-1.80, 1.80, -0.95, -0.46),
+    strips = {"between the seats": (-AISLE / 2, AISLE / 2, -0.95, 0.24 + MIDDLE), "behind the seats": (-1.80, 1.80, -0.95, -0.46),
               "beside the pilot's seat": (-1.60, -1.42, -0.46, 1.10), "beside the cutter's seat": (1.42, 1.60, -0.46, 1.10)}
     for where, (u0, u1, d0, d1) in strips.items():
         for i in range(round((u1 - u0) / 0.03) + 1):
@@ -349,13 +413,13 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
             switches = [by_name[key] for key, (title, *_) in controls.items()
                         if title.startswith(name) and any(title.startswith(start) and who == seat for start, who in OPERATOR.items())]
             close_views[f"Screen · {seat} · {name}"] = close_view(bpy.data.objects[f"Screen · {seat} · {name}"], switches)
-    flags = [p for p in pieces if p.name.startswith(("Breaker off flag", "Valve flag")) and not p.name.startswith("Valve flag mount")]
+    flags = [p for p in pieces if p.name.startswith(("Breaker off flag", "Hatch flag")) and not p.name.startswith("Hatch flag mount")]
     for key, (title, pivot, motion, axis, travel, _) in controls.items():
-        kind = next((k for part, k in ((" · Breaker ", "Breaker off flag"), (" · Valve ", "Valve flag")) if part in title), None)
+        kind = next((k for part, k in ((" · Breaker ", "Breaker off flag"), (" · Valve ", "Hatch flag")) if part in title), None)
         if not kind:
             continue
         seat = next(who for start, who in OPERATOR.items() if title.startswith(start))
-        own = [p for p in flags if p.name.startswith(kind) and (Vector(p.v.mean(0)) - pivot).length < 0.035]
+        own = [p for p in flags if p.name.startswith(kind) and (Vector(p.v.mean(0)) - pivot).length < 0.040]
         if len(own) != (1 if kind.startswith("Breaker") else 2):
             faults.append(f"{title!r} has {len(own)} flags")
         views = {f"the {who}'s seat": (eye, None) for who, eye in eyes.items()}
@@ -388,6 +452,22 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
                 elif state != "at rest" and share < 0.9:
                     faults.append(f"{title!r} shows only {share:.0%} of its flag, {state}, from {where}")
 
+    # At rest, nothing covers any lettering from the seat it's nearest to, nor from the close view of a panel that has it.
+    faced = {seat: base[0] + s0 for seat, s0 in seats.items()}
+    for p in pieces:
+        if p.name not in cab_names or not p.name.startswith("Label") or p.name.startswith(HIDDEN_AT_REST):
+            continue
+        middle = p.v.mean(0)
+        near = sorted(seats, key=lambda seat: abs(middle[0] - faced[seat]))
+        views = {f"the {seat}'s seat": (eyes[seat], None) for seat in (near if abs(middle[0] - base[0]) < 0.3 else near[:1])}
+        views |= {f"the close view of {name!r}": (view[0], view) for name, view in close_views.items()
+                  if (Vector(middle) - sum((bpy.data.objects[name].matrix_world @ v.co for v in bpy.data.objects[name].data.vertices), Vector()) / 4).length < 0.20}
+        others, _ = joined([q for q in solid if q is not p])
+        for where, (eye, view) in views.items():
+            share, _ = uncovered(others, eye, p, 0.004, view)
+            if share < 0.98:
+                faults.append(f"{1 - share:.0%} of {p.name!r} is covered from {where}")
+
     # Every part of the cab is joined to something that's joined to the tug.
     own = [p for p in pieces if p.name in cab_names or p.name.startswith("Cam")]
     lo, hi = np.array([p.lo for p in pieces]), np.array([p.hi for p in pieces])
@@ -410,12 +490,31 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
 
     # A cable's ends are out of sight in whatever it runs to.
     for p in own:
-        if not re.search(r" cable(\.\d+)?$", p.name):
+        if not re.search(r"cable(\.\d+)?$", p.name):
             continue
-        along = p.v @ np.linalg.svd(p.v - p.v.mean(0), full_matrices=False)[2][0]
-        for end in (p.v[along < along.min() + 0.002].mean(0), p.v[along > along.max() - 0.002].mean(0)):
+        for end in np.array(bpy.data.objects[p.name]["ends"]).reshape(2, 3):
             if not any(within(q, end) for q in pieces if q is not p and (q.lo <= end).all() and (end <= q.hi).all()):
                 faults.append(f"{p.name!r} ends in the open at {np.round(end - np.array(cab(0, 0, 0)), 2)}")
+
+    # Each strut meets something at both its ends.
+    for p in own:
+        if not re.match(STRUTS, p.name):
+            continue
+        spots = sown(p, 0.006)[0]
+        along = spots @ np.linalg.svd(p.v - p.v.mean(0), full_matrices=False)[2][0]
+        around = [q for q in pieces if q is not p and p.near(q, 0.004) and base_name(q.name) != base_name(p.name)]
+        tree, _ = joined(around or [p])
+        for end in (spots[along < along.min() + 0.035], spots[along > along.max() - 0.035]):
+            if not around or not any(tree.find_nearest(Vector(spot), 0.004)[0] for spot in end):
+                faults.append(f"{p.name!r} ends in the open at {np.round(end.mean(0) - base, 2)}")
+
+    # The instruments stand clear of one another.
+    units = [p for p in own if base_name(p.name) in APART]
+    for i, p in enumerate(units):
+        for q in units[i + 1:]:
+            a, b = base_name(p.name), base_name(q.name)
+            if not any({a, b} <= one for one in OF_ONE) and p.near(q, WORKING_GAP) and gap(p, q, WORKING_GAP) <= WORKING_GAP:
+                faults.append(f"{p.name!r} touches {q.name!r}")
 
     # Straps and stowed things touch only what holds them, and small details stand clear of their surroundings.
     for p in own:
@@ -428,13 +527,11 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
                 faults.append(f"{p.name!r} is under {q.name!r}")
         if p.name.startswith(APPLIED):
             around, _ = joined([pieces[k] for k in np.flatnonzero((p.lo <= hi).all(1) & (lo <= p.hi).all(1)) if pieces[k] is not p] or [p])
-            tris = p.v[p.t]
-            normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
-            size = np.linalg.norm(normal, axis=1)
-            shut = sum(a for middle, n, a in zip(tris.mean(1), normal, size) if a > 0
-                       and around.ray_cast(Vector(middle + n / a * 1e-5), Vector(n / a), 0.004)[0] is not None)
-            if shut > 0.65 * size.sum():
-                faults.append(f"{p.name!r} is {shut / size.sum():.0%} buried")
+            spots, ways, shares = sown(p, 0.006)
+            shut = sum(area for spot, way, area in zip(spots, ways, shares)
+                       if around.ray_cast(Vector(spot + way * 1e-5), Vector(way), 0.004)[0] is not None)
+            if shut > 0.65 * shares.sum():
+                faults.append(f"{p.name!r} is {shut / shares.sum():.0%} buried")
 
     # From either seat, every surface shows its front.
     view, owner = joined(pieces)

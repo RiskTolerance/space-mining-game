@@ -2,10 +2,10 @@ import * as THREE from "three";
 
 /**
  * How far from the seat's eye a hand reaches, m: the bands of screens over and
- * under the glass (their outer corners are 1.7 m off) and the seat's own repair
- * panels, but not the other seat's (2.8 m).
+ * under the glass (the side screens' corners are 1.67 m off) and the seat's own
+ * repair panels, but not the other seat's nearest screen (1.76 m).
  */
-export const REACH = 1.8;
+export const REACH = 1.7;
 
 const READY_TINT = 0xe3edf1; // --color-ink
 const BLOCKED_TINT = 0xffd34d; // --color-caution
