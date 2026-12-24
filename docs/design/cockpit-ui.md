@@ -1,6 +1,6 @@
 # Working the cockpit: actions, controls, screens and focus panels
 
-How the player's clicks and keys reach the game, and how to add to them. The design behind the cockpit is in [core-loop.md](core-loop.md) §3 (Cockpit) and [threejs-cockpit-fpv.md](../research/threejs-cockpit-fpv.md) §4.
+What the tug's cab shows its crew, how the player's clicks and keys reach the game, and how to add to both. The design behind the cockpit is in [core-loop.md](core-loop.md) §3 (Cockpit) and [threejs-cockpit-fpv.md](../research/threejs-cockpit-fpv.md) §4.
 
 ```
 key ───────────► KEY_ACTIONS ────────┐
@@ -23,9 +23,46 @@ Everything a player can ask for is a `UiAction` (`client/src/ui/actions.ts`). A 
 | A screen the player can look at  | the same, with `registerScreen`                                      |
 | A Svelte panel over a cab screen | `SCREEN_PANELS` in `ui/screen-panels.ts`                             |
 | A menu over the whole view       | `MenuName` in `ui/actions.ts`, then an `{#if}` in `ui/App.svelte`    |
-| A number the panels show         | `HudState` in `ui/state.svelte.ts`, then `hudState` in `game/hud.ts` |
+| A number a Svelte panel shows    | `HudState` in `ui/state.svelte.ts`, then `hudState` in `game/hud.ts` |
+| A number by the crosshair        | `readoutsOf` in `cab/readouts.ts`                                    |
+| A number on a cab screen         | the screen's page in `cab/pages/`                                    |
+| A warning, or a lamp             | `WARNING_SOURCES` or `LAMP_SOURCES` in `cab/warnings.ts`             |
+| A camera                         | `FEEDS` and `usefulFeed` in `cab/feeds.ts`                           |
 
 All of those paths are under `client/src/`.
+
+## What the cab shows
+
+The cab is the interface: a crew flies, cuts and docks by looking at the ship, and the page's corners are empty but for a list of keys. `CabDisplay` (`cab/display.ts`) works out a `CabData` ten times a second and draws everything below from it. A frame draws one canvas or one camera's picture, never two.
+
+`CabData.tasks` holds what each seat is doing (`Task` in `cab/cab-data.ts`: in the berth, docking, flying, cutting and so on). The task picks the seat's numbers by the crosshair, its Main screen's page and its camera, so all three change together.
+
+**Readouts round the crosshair** (`cab/readouts.ts`, drawn by `cab/visor.ts`). At most two numbers, a docking scale or the cut line, and the two worst warnings. The readouts keep within 12° of the line of sight and out of the middle at every window size (`cab/visor-layout.ts`). A number with part of the cab behind it gets a dark plate. When the gaze drops onto a screen, the numbers make way and the warnings stay, 12° up, clear of the screen.
+
+**Screens.** Every seat has Main under its crosshair, a screen to either side and a strip of lamps over its camera. The repair panels outboard of the seats show their own system.
+
+| Screen        | Pilot                                                           | Cutter                                                |
+| ------------- | --------------------------------------------------------------- | ----------------------------------------------------- |
+| Main          | what to do next, a page for the task, the softkeys' labels      | the same, for the cutter's task                       |
+| Left          | the tanks: propellant, what home takes, what's to spare         | the beam's four settings                              |
+| Right         | the hold; in the berth with an empty hold, who sits where       | the hold; while choosing or cutting a block, its face |
+| Lights        | the five systems and MASTER                                     | the same                                              |
+| Camera        | the camera that helps with the task, or the next one with **V** | the same                                              |
+| Repair panels | Jets, Pressure, Bus A                                           | Optics, Coolant, Bus B                                |
+
+**Type on the screens** (`LEAST` in `cab/ink.ts`). On the bands' screens a number stands at least 11 pixels tall, and a word 7, to an eye in the seat that looks at the screen in a 1280×720 window. A side screen has room for four numbers at that size. A fifth number needs a page of its own, for the task that wants the number; never set a page in smaller type. `cab/pages/pages.test.ts` draws every page in every scene and fails on small type, a line that's squeezed past reading, or a line that runs off the screen.
+
+**Warnings and lamps** come from two lists in `cab/warnings.ts`. A feature adds a source to `WARNING_SOURCES`, and the windscreen, the lamps and both Main screens show its warnings. `LAMP_SOURCES` lights a lamp for something that needs nobody's hand.
+
+**Softkeys** (`cab/softkeys.ts`). The four keys under each Main screen do what their labels over the keys say, with the keyboard key that does the same. A key moves and clicks when anybody aboard works it, by hand or from the keyboard.
+
+**Cameras** (`cab/feeds.ts`). A camera takes 10 pictures a second while the crew works by it, and 2 otherwise. `View.film` draws the picture after the frame. The tug's cameras are the model's anchors `CamDock`, `CamDeck` and `CamHead`, and the Meridian's are `CamBay` and `CamMouth`.
+
+**The crew** (`render/crew.ts`). Each player aboard sits in their seat, and their head turns with where they look. A client reports its player's gaze with `Look` (`game/look-report.ts`), and `PlayerState.head` carries the gaze to the others.
+
+**The screens' light** (`render/screen-spill.ts`). The screens light the cab's own materials softly, in six groups measured from the model's faces.
+
+**The list of keys** (`ui/keys-list.ts`) is up for a newcomer's first four minutes of play, and on **H** after that. The list makes way for the repair panels, the systems page and the departure board.
 
 ## Adding an action
 
@@ -39,7 +76,7 @@ Held keys (thrust, burn, the beam's trigger and knobs) are not actions: `Control
 
 ## Adding a cab control
 
-The tug model names each switch, button and lever `Control · <Panel> · <Name>`, such as `Control · Flight · Assist`. The code uses that full name everywhere. While the mouse is captured, the control under the reticle and within 1.5 m of the seat's eye is lit, and its label shows by the reticle. A click sends `{ kind: "control", name }`, and the registry turns that into the action the control was registered with.
+The tug model names each switch, button and lever `Control · <Panel> · <Name>`, such as `Control · Flight · Assist`. The code uses that full name everywhere. While the mouse is captured, the control under the reticle and within reach of the seat's eye (`REACH` in `render/cab-parts.ts`, 1.7 m: the seat's own screens and controls, and none of the other seat's) is lit, and its label shows by the reticle. A click sends `{ kind: "control", name }`, and the registry turns that into the action the control was registered with.
 
 Register a feature's controls in a function of its own, and call the function from `registerCabControls` in `game/cab-features.ts`:
 
@@ -77,7 +114,7 @@ Registering a screen makes a click on the screen put the view on it:
 controls.registerScreen("Screen · Pilot · Nav", { label: "Navigation", seats: ["pilot"] });
 ```
 
-A picture on the screen (a canvas texture or a camera feed) belongs in `client/src/render/`. The own tug's meshes for a screen come from `Cockpit.parts.get(name)` once the model has loaded. `Cockpit` replaces them when `setModel` runs again, so fetch them again then. Three things to know:
+What the screen shows is a page: a function in `cab/pages/` that draws a `CabData` in millimetres with the strokes of `cab/ink.ts`. Add the page to `pagesOf` in `cab/screens.ts` under the screen's name. `CabScreens` first runs the page on a `Sketch`, which only remembers the strokes, and draws the canvas when the strokes differ from the last ones. A page therefore draws from `CabData` alone, and rounds what it shows. Things to know:
 
 - Each screen's face has UVs from 0 to 1, with u running left to right and v running from the top edge down, as the seated viewer sees the screen. A `CanvasTexture` on a screen therefore needs `flipY = false`.
 - `screenPlane` in `render/screen-plane.ts` measures a screen's centre, axes and size in the tug's frame.
@@ -86,12 +123,12 @@ A picture on the screen (a canvas texture or a camera feed) belongs in `client/s
 
 ## Adding a focus panel
 
-Focus mode eases the camera square onto a screen until the screen fills 86% of the view's height (or 90% of its width, if that's the tighter fit). The mouse is freed, the head stops turning, the HUD clears, and a Svelte panel can sit exactly over the screen.
+Focus mode eases the camera square onto a screen until the screen fills 76% of the view's height (or 90% of its width, if that's the tighter fit). A repair panel's view takes in the panel's switches too, and a click works them. The mouse is freed, the head stops turning, the HUD clears, and a Svelte panel can sit exactly over the screen.
 
 1. Write a component in `client/src/ui/` that takes `ScreenPanelProps`: the `Ui` object, and `focus` with the screen's name and rectangle.
 2. Add the component to `SCREEN_PANELS` in `ui/screen-panels.ts` under the screen's name.
 
-`ScreenPanel.svelte` places the component over the screen and shows it once the view has settled. The component's root should fill its box (`h-full`). The box is a size container, so `cqw` and `cqh` units scale with the screen. A screen with no panel can still be focused, for a closer look.
+`ScreenPanel.svelte` places the component over the screen and shows it once the view has settled. The component's root should fill its box (`h-full`). The box is a size container, so `cqw` and `cqh` units scale with the screen. A screen with no panel can still be focused, for a closer look. From a repair screen, **R** opens everything on that system.
 
 Any code can move the view: `ui.act({ kind: "focusScreen", name })` goes to a screen, or from one screen to another, and `ui.act({ kind: "leaveScreen" })` goes back to the seat. Esc, a change of seat and a lost connection also go back. `ui.focus` holds the screen's rectangle in CSS pixels, refreshed every frame, and is null in the seat.
 
@@ -123,8 +160,12 @@ Add `?demo` to the development server's address (http://localhost:5173/?demo). `
 
 `bun run --filter client test` runs the tests of the pure parts: input focus, the action queue, the registry, finding and aiming at parts, and the screen's rectangle. They run in Node, with no DOM or WebGL.
 
+## Where W goes
+
+Thrust, the nose and the line of sight that picks targets follow the pilot's **course** (`game/course.ts`). The course is the gaze, except while the player looks at part of the cab: then the course stays where the player last looked out of the window, so W held while reading a screen flies straight on. `cab/zones.ts` measures which directions meet the cab from the model's screens and controls.
+
 ## Known gaps
 
-- W burns toward the line of sight, so a pilot who thrusts while looking down at a switch turns the tug's nose down too, and the switch moves out from under the reticle.
+- The main breaker, the bus selector, the cabin vent, the radiators, the jets' switches and the work on the optics have no control in the cab, only their keys on the systems page (**R**).
 - Controls only click. A knob that turns while held, or with the wheel, needs its own kind of action.
 - A screen rolled in its own plane gets an upright rectangle round it, because the baked vertices don't say which way is up.

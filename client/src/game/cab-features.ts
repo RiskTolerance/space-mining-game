@@ -30,6 +30,6 @@ function registerBands(controls: ControlRegistry): void {
 }
 
 const BAND_SCREENS: Record<Seat, Record<string, string>> = {
-  pilot: { Main: "flight", Left: "tanks", Right: "hold and crew", Camera: "camera" },
-  cutter: { Main: "cutting", Left: "beam", Right: "hold and scan", Camera: "camera" },
+  pilot: { Main: "flight", Left: "tanks", Right: "hold", Camera: "camera" },
+  cutter: { Main: "cutting", Left: "beam", Right: "hold", Camera: "camera" },
 };
