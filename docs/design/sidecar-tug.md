@@ -14,7 +14,7 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
 - **Cargo deck.** An open deck to starboard, on the thrust axis, with two fixed stow positions (01 aft, 02 forward). Blocks come in from starboard, and the cutter watches them come through the starboard glass.
 - **Aft.** A power and tank housing carries the radiator bank above twin drives, 4.2 m apart.
 - **Forward.** A load frame with a replaceable bumper ties the crew module to the deck's forward end. The cutting head sits under the cab's chin, on the crew module's axis.
-- **Size.** 20.3 m from nose to nozzles, 13.0 m wide and 5.3 m high.
+- **Size.** 20.5 m from nose to nozzles, 13.0 m wide and 5.3 m high.
 
 ## The game model
 
@@ -29,7 +29,7 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - `Harness · Pilot` and `Harness · Cutter`, each empty seat's laid-out harness (the client hides a seat's while somebody sits in it, wearing their own);
   - the displays and the controls, each a mesh of its own (see [Screens and controls](#screens-and-controls)).
 - Labels become meshes, double-sided, their outlines simplified to within a 25th of a capital's height. Every other material is single-sided.
-- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 41 joined meshes, 16 displays, 22 controls and 2 control trims, 81 meshes in all, and about 56k triangles. The two harnesses have two materials each; every other mesh has one. The interior is 68% of the triangles, most of it the cab, which has about 32k with its displays and controls.
+- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 41 joined meshes, 16 displays, 22 controls and 2 control trims, 81 meshes in all, and about 55k triangles. The build drops every triangle that has no area or repeats another, and stops if one is left; only the two numerals share triangles, those of their 0, and the client never shows both. The two harnesses have two materials each; every other mesh has one. The interior is 69% of the triangles, most of it the cab, which has about 32k with its displays and controls.
 - Only the displays have texture coordinates, and only the controls have extras.
 - Empties mark what the client needs:
   - each nozzle exit, which gets a plume;
@@ -61,6 +61,8 @@ These changed from the study:
 - The room names over the hatches are 5.5 cm tall and sit within their 9.5 cm lights. The study's letters were 7.6 cm tall and ran off the lights' top edge, where they vanished against the lintel.
 - The hull chine's starboard side sits 4 cm inside the cargo deck spine's face, the load frame's nose sits 7–10 cm inside the bumper, and the aft ceramic fairing's sides sit 5–9 cm from where the study had them. In the study these ceramic and graphite skins were almost flush, so the colours met in ragged edges and stray strips.
 - The hull lettering, the station and wall conduits, the berth plate, the locker releases and the caution plaques sit on their surfaces, and the station handrails have brackets. They floated 1–7 cm off them.
+- The wall liners reach back into the pressure skin. They stood 6 cm off it, with nothing between.
+- The windscreen's frame is one member, mitred at its corners. The study's eight square bars poked through each other there.
 
 ## The cab
 
@@ -76,7 +78,7 @@ What the cab holds:
 - **Main** stands proud in the middle of each seat's three lower screens, tilted back 10°, with a hood over its glass and its four keys on a chin below. Two brackets hold the case to bars between the rails, two latches a side let it go, and two pairs of cables drop from it to the frame.
 - **Left and Right** are the wings. Each swings in 30° on an arm from an upright, tilted back 14°, with an orange lever that locks the arm. The outboard wing is the higher and has a grab handle; the inboard one has a pull tab.
 - **The checklist** is on a narrow lectern between the seats, lower than the screens round it, with an air outlet at its foot.
-- **Above the glass**, each seat's camera screen and caution lights share one case, hung from the roof in a yoke with a friction knob either side. Outboard of the case is a reading lamp and inboard of it an oxygen mask locker. The cabin's air outlet and the tug's name plate fill the middle.
+- **Above the glass**, each seat's camera screen and caution lights share one case, hung from the roof in a yoke with a friction knob either side. Outboard of the case is a reading lamp and inboard of it an oxygen mask locker, whose lid drops open on its bottom edge. The cabin's air outlet and the tug's name plate fill the middle.
 - **The repair panels** stand on the sill outboard of each seat, three to a seat, with a rail along their near edge. Each display is above the controls it reports on.
 - **The seats** have a five-point harness laid ready, an armrest each side that hinges up, and a hand controller where each hand falls: the left hand's moves the tug or the beam's spot, and the right hand's turns the tug or fires the beam. The cutter's trigger has a guard. Two foot treads, 5 cm at their highest, are the only things on the floor ahead of a seat.
 - **Stowed on the sills:** a tablet and a torch on the pilot's side, a lens case and a driver on the cutter's, and a drink bulb in a sprung ring on both.
@@ -90,11 +92,12 @@ Breaker levers, position ticks and panel lettering are luminous (`Text`), becaus
 
 | Measurement                                                        | Limit        | Pilot       | Cutter      |
 | ------------------------------------------------------------------ | ------------ | ----------- | ----------- |
-| Clear share of the frame looking ahead (100° across)               | ≥ 58%, ≥ 55% | 58.6%       | 55.2%       |
+| Clear share of the frame looking ahead (100° across)               | ≥ 58%, ≥ 55% | 58.8%       | 55.4%       |
 | Glass above straight ahead                                         | 18.5° ± 0.4° | 18.5°       | 18.5°       |
 | Glass below straight ahead                                         | 18.0° ± 0.4° | 18.0°       | 18.0°       |
 | Repair panels' displays from the seat's eye                        | 1.00–1.15 m  | 1.02–1.13 m | 1.02–1.13 m |
-| The farthest corner of any control from the seat's eye             | ≤ 1.60 m     | 1.55 m      | 1.55 m      |
+| The farthest corner of any screen or control from the seat's eye   | ≤ 1.70 m     | 1.67 m      | 1.67 m      |
+| The smallest lettering's capitals, in a view 1080 pixels high      | ≥ 8 px       | 8.1 px      | 8.1 px      |
 | The seat's cushion to the nearest instrument, any way a leg swings | ≥ 1.0 m      | 1.01 m      | 1.01 m      |
 | Aisle between the seats' armrests                                  | ≥ 1.05 m     | 1.09 m      | 1.09 m      |
 | The seats' front edges to the lectern, along the aisle             | ≥ 0.86 m     | 0.88 m      | 0.88 m      |
@@ -106,16 +109,18 @@ The checks also fail the build when:
 - a part stands on the clear floor, cuts the glass, reaches outside the pressure shell or runs into a seat;
 - a control touches anything in its travel, or less than 70% of the control is open to its own seat's eye or to that seat's nearer hand;
 - a closed breaker or an open hatch's lever shows any of its yellow flags, from either seat or in the close view of any of that seat's repair panels, or a tripped or shut one hides more than a tenth of them from its seat;
-- a part of the cab or of a camera floats: nothing joins it to the tug, within 1.5 mm (3 mm round a control);
-- a panel's lettering is covered while everything is healthy, from the nearest seat or in that panel's close view (the OFF behind each breaker is meant to be);
+- a part of the tug, inside or out, floats: nothing joins it to the rest within 1.5 mm (3 mm round a control, and 5.5 mm for paint outside the cab);
+- lettering is covered from the nearest seat or in its panel's close view, with the controls at rest or all of them switched over (each end of a breaker's travel is meant to cover the other end's word, ON or OFF);
+- lettering is too small to read from the nearest seat, or in the close view if it's on a repair panel;
 - a cable ends in the open, or a bracket, stay or hanger meets nothing at one of its ends;
 - one instrument touches another;
 - a harness strap cuts into anything but its slot, anchor or buckle, or a stowed thing, a cable or a hanger into anything but what holds it;
 - a screw sits under a bezel, or a small fitting is mostly buried;
 - a surface shows its back to either seat;
-- two surfaces lie in one plane, within 0.4 mm.
+- two surfaces lie in one plane, within 0.4 mm;
+- a finished mesh has a triangle with no area, or two with the same corners.
 
-The close views repeat the client's own rule (`planeRound` and `squareOn` in `client/src/render/screen-plane.ts`), so a change to that rule belongs in `close_view` in the checks too.
+The close views repeat the client's own rule (`planeRound` and `squareOn` in `client/src/render/screen-plane.ts`), so a change to that rule belongs in `close_view` in the checks too. The farthest screen or control repeats the client's `REACH` (`client/src/render/cab-parts.ts`), past which a player can't click.
 
 ## The crew figure
 
@@ -262,7 +267,7 @@ The hull has four flush vernier banks, fore and aft on each side, of three outle
 
 ## Collisions and the cutting head
 
-- **Hull box.** The server treats a tug as a box round its hull, 13.0 × 5.3 × 20.3 m, centred off the tug's origin (`HULL_BOX_CENTRE`, `HULL_BOX_HALF` in `server/src/game/world/flight.rs`). Rocks meet it as they're drawn: the server tests their surface at the box's point nearest the rock's centre and at its corners, edge midpoints and face centres, and pushes the tug out along the face's normal, so it slides along a slanted face. The Meridian is a sphere at the closest point of its spine, and a landmark is a sphere as tall as its surface towards the tug. Before this it was a 6 m sphere, so rocks could reach 5 m into the crew module and the drives.
+- **Hull box.** The server treats a tug as a box round its hull, 13.0 × 5.3 × 20.5 m, centred off the tug's origin (`HULL_BOX_CENTRE`, `HULL_BOX_HALF` in `server/src/game/world/flight.rs`). Rocks meet it as they're drawn: the server tests their surface at the box's point nearest the rock's centre and at its corners, edge midpoints and face centres, and pushes the tug out along the face's normal, so it slides along a slanted face. The Meridian is a sphere at the closest point of its spine, and a landmark is a sphere as tall as its surface towards the tug. Before this it was a 6 m sphere, so rocks could reach 5 m into the crew module and the drives.
 - **Cutting head.** The laser's range and arc are measured from the cutting head under the cab's chin (`CUTTING_HEAD`, the `Laser` anchor). It's sent to the client in `Rules`, so the HUD's distances agree with the server's.
 - **Freed blocks** collide with four boxes instead (`HULL_PARTS`): the crew module, the forward frame, the aft housing and the deck slab. They leave the space over the deck open, so a block can settle onto the capture point (`CATCH_POINT`, the `Capture` anchor), which is sent to the client in `Rules` for the deck marker.
 - **Interiors at range.** Other tugs draw their interior only within 300 m (`INTERIOR_RANGE` in `client/src/render/ships.ts`).

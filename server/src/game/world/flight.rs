@@ -43,8 +43,8 @@ pub(super) const MIN_THRUST_TO_TURN: f64 = 0.05;
 /// The tug's hull for collisions: a box round the Sidecar (tug.glb), ship-local
 /// (nose -Z, up +Y). The tug's origin is on the thrust axis mid-deck, so the
 /// box sits off it: the crew module is to port and the drives aft.
-const HULL_BOX_CENTRE: DVec3 = DVec3::new(-0.61, 0.68, 1.22);
-const HULL_BOX_HALF: DVec3 = DVec3::new(6.48, 2.64, 10.14);
+const HULL_BOX_CENTRE: DVec3 = DVec3::new(-0.61, 0.68, 1.105);
+const HULL_BOX_HALF: DVec3 = DVec3::new(6.48, 2.64, 10.255);
 /// The box's furthest corner from the tug's origin.
 const HULL_REACH: f64 = 13.8;
 const BOUNCE: f64 = 0.3; // share of impact speed kept when hitting something
@@ -450,7 +450,10 @@ fn push_out_of_landmark(ship: &mut Ship, landmark: &field::Landmark) {
     if ship.position.distance(landmark.position) >= landmark.reach + HULL_REACH {
         return;
     }
-    push_out(ship, landmark.position, landmark_radius_towards(landmark, ship.hull_centre()));
+    // A push moves the middle of the hull, which can bring it over ground a little higher, so measure again after one.
+    for _ in 0..3 {
+        push_out(ship, landmark.position, landmark_radius_towards(landmark, ship.hull_centre()));
+    }
 }
 
 /// The landmark's surface height in the direction of `point`.

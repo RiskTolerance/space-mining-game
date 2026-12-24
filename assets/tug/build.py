@@ -231,6 +231,24 @@ def bar(name, a, b, w, mat, up=(0, 0, 1)):
     return _object(name, bm, mat, 0.0)
 
 
+def frame_round(name, outline, w, mat):
+    """A square member along every side of a flat `outline`, mitred at its corners."""
+    points = [Vector(p) for p in outline]
+    normal = sum((a.cross(b) for a, b in zip(points, points[1:] + points[:1])), Vector()).normalized()
+    bm, rings = bmesh.new(), []
+    for a, b, c in zip(points[-1:] + points[:-1], points, points[1:] + points[:1]):
+        # Across the side before the corner and across the side after it: the mitre's edge is `w` / 2 along both.
+        one, two = normal.cross((b - a).normalized()), normal.cross((c - b).normalized())
+        into = (one + two) / (1 + one.dot(two))
+        rings.append([bm.verts.new(b + (into * i + normal * j) * w / 2) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    for a, b in zip(rings, rings[1:] + rings[:1]):
+        for i in range(4):
+            j = (i + 1) % 4
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _object(name, bm, mat)
+
+
 def prism(name, outline, axis, lo, hi, mat, bevel=0.06):
     """Extrude a 2D outline between lo and hi along `axis`: x → (y, z), y → (x, z), z → (x, y)."""
     bm = bmesh.new()
@@ -289,9 +307,10 @@ def ring(name, R, r, loc, axis, mat, seg=24, minor=10):
 # --- Layout-study helpers (from assets/concepts/tug-layouts/build.py) ---------------
 
 
-def panel_mesh(name, points, mat, thickness=0.08, bevel=0.025):
+def panel_mesh(name, points, mat, thickness=0.08, bevel=0.025, faces=None):
+    """A plate over `points`: one face round all of them, unless `faces` lists several by their points' numbers."""
     mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(points, [], [tuple(range(len(points)))])
+    mesh.from_pydata(points, [], faces or [tuple(range(len(points)))])
     mesh.update()
     obj = bpy.data.objects.new(name, mesh)
     _link(obj)
@@ -426,6 +445,7 @@ def lettering(name, body, at, turn, cap, mat="Text", align="CENTER", font="narro
     ob = bpy.data.objects.new(name, data)
     _link(ob)
     ob.matrix_world = Matrix.Translation(Vector(at) - Vector(turn.col[1]) * cap / 2) @ turn.to_4x4()
+    ob["cap"] = cap  # for the cab's checks
     return ob
 
 
@@ -749,17 +769,17 @@ def pressure_shell():
         if j == last:
             with part("Exterior"):
                 for i in (2, 3, 4, 5, 6, 7):
-                    bar("Canopy sill" if i in (2, 7) else "Glazing spar", a[i], b[i], 0.092,
+                    # Each starts 2 cm back in the skin, so its end isn't in one plane with the edge of a pane.
+                    start = Vector(a[i]) + (Vector(a[i]) - Vector(b[i])).normalized() * 0.02
+                    bar("Canopy sill" if i in (2, 7) else "Glazing spar", start, b[i], 0.092,
                         "Cream" if i in (2, 7) else "Gasket")
     with part("Exterior"):
         panel_mesh("Aft pressure bulkhead", rings[0], "Ceramic", 0.17)
         # The cockpit has a split forward windscreen, and no opaque cap behind it.
-        for i in (0, 1, 7):
-            k = (i + 1) % 8
-            panel_mesh("Lower windscreen", [front[i], front[k], (front[k][0], front[k][1] - 0.012, front[k][2] + 0.11),
-                                            (front[i][0], front[i][1] - 0.012, front[i][2] + 0.11)], "Gasket", 0.05)
-        for i in range(8):
-            bar("Windscreen frame", front[i], front[(i + 1) % 8], 0.13, "Gasket")
+        sill = [front[i] for i in (7, 0, 1, 2)]
+        panel_mesh("Lower windscreen", sill + [(x, y - 0.012, z + 0.11) for x, y, z in sill], "Gasket", 0.05,
+                   faces=[(i, i + 1, i + 5, i + 4) for i in range(3)])
+        frame_round("Windscreen frame", front, 0.13, "Gasket")
         bottom = Vector(front[0]).lerp(Vector(front[1]), 0.5)
         top = Vector(front[4]).lerp(Vector(front[5]), 0.5)
         bar("Windscreen centre mullion", bottom, top, 0.10, "Gasket")
@@ -819,7 +839,7 @@ def station(x, y, floor, side, title, modules):
     box(title + " exchange panel", (0.051, 1.42, 1.20), (face, y, floor + 0.924), "Plinth enamel", bevel=0.046)
     box(title + " ID plate", (0.049, 1.15, 0.19), (face - side * 0.029, y, floor + 1.55), "Hull ceramic", bevel=0.016)
     label(title + " face label", title, (face - side * 0.057, y, floor + 1.512), 0.115, rot, "Hull graphite")
-    label(title + " top label", title, (x, y, floor + 1.744), 0.20, (0, 0, -side * pi / 2))
+    label(title + " top label", title, (x, y, floor + 1.734), 0.20, (0, 0, -side * pi / 2))
     panel_x = face - side * 0.042
 
     if title == "BUS":
@@ -829,7 +849,7 @@ def station(x, y, floor, side, title, modules):
             for i in range(modules):
                 yy = y - side * (i - 2) * 0.197
                 box("Circuit breaker toggle", (0.07, 0.12, 0.094), (panel_x - side * 0.064, yy, z), "Hull ceramic", bevel=0.016)
-            label("Bus circuit ID", suffix, (panel_x - side * 0.062, y - 0.49, z - 0.034), 0.065, rot)
+            label("Bus circuit ID", suffix, (panel_x - side * 0.054, y - 0.49, z - 0.034), 0.065, rot)
     elif title == "COOLANT":
         for yy in (y + side * 0.35, y - side * 0.35):
             centre = (panel_x, yy, floor + 0.95)
@@ -980,7 +1000,8 @@ def knob(face, x, y, r, name="", turn=0.0, z=0.0):
     ticks = [radians(k) for k in (-120, -60, 0, 60, 120)]
     face.mark("Knob ticks", [oblong(x + sin(a) * r * 1.62, y + cos(a) * r * 1.62, 0.0016, r * 0.36, -a) for a in ticks], "Text", z + 0.0008)
     if name:
-        face.text(name, x, y - r * 2.15, 0.0072, z=z)
+        cap = 0.0166
+        face.text(name, x, y - r * 1.25 - 0.004 - cap / 2, cap, z=z)
 
 
 def thumb_screw(face, x, y, z=0.0, r=0.0078):
@@ -1126,9 +1147,9 @@ def wing(seat, side):
     chin = face.moved(0, y0 - 0.013, 0.004)
     chin.box("Wing chin", 0, 0, w - 0.020, 0.030, 0.014, "Hull graphite", z=-0.014, bevel=0.003)
     knob(chin, side * 0.135, 0, 0.0095, turn=40)
-    chin.text("DIM", side * 0.098, 0, 0.0085)
+    chin.text("DIM", side * 0.096, 0, 0.0172)
     if outboard:
-        chin.text(seat.upper(), -side * 0.060, 0, 0.015)
+        chin.text(seat.upper(), -side * 0.060, 0, 0.0175)
     # Between Main and the wing: two cables down the body, behind the rails.
     for k, mat in ((-0.010, "Gasket"), (0.010, "Slate")):
         x = s0 + side * 0.440 + k
@@ -1150,12 +1171,12 @@ def lectern():
     card = top.moved(0, 0.024)
     card.box("Checklist card", 0, 0, 0.200, 0.262, 0.002, "Cream", bevel=0)
     card.box("Checklist clip", 0, 0.130, 0.090, 0.020, 0.009, "Hull graphite", z=0.002, bevel=0.003)
-    for y, title, lines in ((0.092, "DOCKING", ("LINE UP ON THE BERTH", "CLOSE SLOWLY", "LET THE CLAMPS HOLD")),
-                            (-0.030, "CUTTING", ("SCAN THE FACE", "KEEP IN THE WINDOW", "CATCH THE BLOCK"))):
-        card.text(title, -0.086, y, 0.017, "Marking dark", "LEFT", 0.002)
+    for y, title, lines in ((0.1000, "DOCKING", ("LINE UP ON BERTH", "CLOSE SLOWLY", "LET CLAMPS HOLD")),
+                            (-0.0210, "CUTTING", ("SCAN THE FACE", "KEEP IN WINDOW", "CATCH THE BLOCK"))):
+        card.text(title, -0.090, y, 0.0185, "Marking dark", "LEFT", 0.002)
         for i, line in enumerate(lines):
-            card.text(f"{i + 1}  {line}", -0.086, y - 0.032 - i * 0.0235, 0.0108, "Marking dark", "LEFT", 0.002)
-    card.mark("Checklist rule", [oblong(0, -0.008, 0.172, 0.0015)], "Marking dark", 0.0028)
+            card.text(f"{i + 1}  {line}", -0.090, y - 0.0290 - i * 0.0258, 0.0172, "Marking dark", "LEFT", 0.002)
+    card.mark("Checklist rule", [oblong(0, -0.0020, 0.180, 0.0015)], "Marking dark", 0.0028)
     top.louvre("Windscreen air outlet", 0, -0.137, 0.150, 0.034, 3)
     top.screws(*((i * 0.099, j * 0.160) for i in (-1, 1) for j in (-1, 1)), r=0.004)
     for i in (-1, 1):
@@ -1252,7 +1273,7 @@ def hung_case(name, face, w, h):
 
 
 def mask_locker(seat):
-    """Inboard of the camera: the seat's oxygen mask behind a drop-down lid."""
+    """Inboard of the camera: the seat's oxygen mask behind a lid that drops open on the hinges along its bottom edge."""
     s0 = SEATS[seat]
     side = -1 if s0 > 0 else 1
     face = facing(s0 + side * (0.442 + 0.175 * cos(radians(32))), 1.425 - 0.175 * sin(radians(32)), 1.932, -side * 32, -12)
@@ -1261,13 +1282,13 @@ def mask_locker(seat):
     face.box("Mask locker seal", 0, 0, w, h, 0.003, "Gasket", bevel=0)
     face.box("Mask locker lid", 0, 0, w - 0.010, h - 0.010, 0.016, "Cabin liner", z=0.003, bevel=0.006)
     for i in (-1, 1):
-        rod("Mask locker hinge", face.at(i * 0.095 - 0.030, h / 2 - 0.003, 0.018), face.at(i * 0.095 + 0.030, h / 2 - 0.003, 0.018), 0.006, "Titanium", verts=8)
-        x, y = i * (w / 2 - 0.036), 0.036 - h / 2
+        rod("Mask locker hinge", face.at(i * 0.095 - 0.030, 0.003 - h / 2, 0.018), face.at(i * 0.095 + 0.030, 0.003 - h / 2, 0.018), 0.006, "Titanium", verts=8)
+        x, y = i * (w / 2 - 0.036), h / 2 - 0.036
         lathe("Mask locker latch", [(0.014, 0), (0.014, 0.006), (0, 0.006)], face.at(x, y, 0.019), face.n, "Hull graphite", seg=10)
         face.mark("Mask locker latch slot", [oblong(x, y, 0.020, 0.004)], "Titanium", 0.0256)
-    face.text("OXYGEN MASK", 0, h * 0.20, 0.025, "Marking dark", z=0.019)
-    face.text("PULL DOWN", 0, -h * 0.20, 0.013, "Marking dark", z=0.019)
-    pull_tab(face, (-0.050, 0.036 - h / 2), (0.050, 0.036 - h / 2), 0.024, 0.022, 0.019)
+    face.text("PULL DOWN", 0, h * 0.20, 0.018, "Marking dark", z=0.019)
+    face.text("OXYGEN MASK", 0, -h * 0.10, 0.025, "Marking dark", z=0.019)
+    pull_tab(face, (-0.050, h / 2 - 0.036), (0.050, h / 2 - 0.036), 0.024, 0.022, 0.019)
 
 
 def reading_lamp(seat):
@@ -1295,8 +1316,8 @@ def overhead_middle():
                z=-0.036, bevel=0.004)
     face.louvre("Cabin air outlet", 0, 0.050, 0.290, 0.150, 9)
     face.box("Name plate", 0, -0.078, 0.240, 0.056, 0.003, "Cream", bevel=0.001)
-    face.text("EEV MERIDIAN", 0, -0.068, 0.019, "Marking dark", z=0.003)
-    face.text("MINING TUG", 0, -0.094, 0.010, "Marking dark", z=0.003)
+    face.text("EEV MERIDIAN", 0, -0.0665, 0.019, "Marking dark", z=0.003)
+    face.text("MINING TUG", 0, -0.0910, 0.0180, "Marking dark", z=0.003)
 
 
 def overhead_instruments():
@@ -1417,10 +1438,10 @@ def pressure_panel(face, seat, name):
         face.disc("Hatch lever seat", x, row, 0.024, 0.017, "Hull graphite", seg=14, bevel=0.002)
         hub = face.moved(x, row, 0.0175)
         lever = loft("Hatch lever", [(hub.at(k, 0, 0.0075), hub.y * a, hub.n * b) for k, a, b in (
-            (-0.040, 0.0045, 0.0035), (-0.038, 0.0080, 0.0060), (-0.013, 0.0080, 0.0065), (0.0, 0.0135, 0.0070), (0.013, 0.0080, 0.0065),
-            (0.038, 0.0080, 0.0060), (0.040, 0.0045, 0.0035))], "Livery", seg=8, power=5)
+            (-0.036, 0.0045, 0.0035), (-0.034, 0.0080, 0.0060), (-0.013, 0.0080, 0.0065), (0.0, 0.0135, 0.0070), (0.013, 0.0080, 0.0065),
+            (0.034, 0.0080, 0.0060), (0.036, 0.0045, 0.0035))], "Livery", seg=8, power=5)
         control(lever, "Pressure", f"Valve {i + 1}", hub.o, "turn", face.n, radians(90))
-        for k in (-0.0305, 0.0305):
+        for k in (-0.0258, 0.0258):
             face.box("Hatch flag mount", x + k, row, 0.0120, 0.0125, 0.0070, "Hull graphite", z=0.0105, bevel=0)
             face.box("Hatch flag", x + k, row, 0.0105, 0.0096, 0.0006, "Flag", z=0.0175, bevel=0)
         # Each word is at the end of its own tick: OPEN over the duct, SHUT above the lever's seat.
@@ -1428,7 +1449,7 @@ def pressure_panel(face, seat, name):
         face.box("Hatch position tick", x, row + 0.0400, 0.004, 0.006, 0.0012, "Text", bevel=0)
         face.text("OPEN", x + 0.0445, row + 0.0190, 0.0080)
         face.text("SHUT", x, row + 0.0495, 0.0075)
-        face.text(rooms, x, -0.1213, 0.0110)
+        face.text(rooms, x, -0.1265, 0.0110)
     face.text("IN LINE: OPEN", 0.128, 0.1215, 0.0105, align="RIGHT")
 
 
@@ -1452,7 +1473,7 @@ def coolant_panel(face, seat, name):
         # Each word is at the end of its own tick: RUN over the pipe, STOP above the housing.
         face.text("RUN", x + 0.0512, row + 0.0185, 0.0080)
         face.text("STOP", x, row + 0.0500, 0.0070)
-        face.text(f"PUMP {i + 1}", x, -0.1213, 0.0110)
+        face.text(f"PUMP {i + 1}", x, -0.1265, 0.0110)
     face.text("IN LINE: RUNNING", 0.128, 0.1215, 0.0105, align="RIGHT")
 
 
@@ -1709,7 +1730,8 @@ def cabin_details():
         with part("Interior"):
             inner = x + side * 2.06
             for a, b in [(-6.86, -3.10), (-2.79, 2.20), (2.55, 5.13)]:
-                box("Replaceable cabin side liner", (0.12, b - a, 1.63), (inner, (a + b) / 2, floor + 1.17),
+                # Its back is a centimetre inside the skin.
+                box("Replaceable cabin side liner", (0.19, b - a, 1.63), (inner + side * 0.035, (a + b) / 2, floor + 1.17),
                     "Cabin liner", bevel=0.075)
                 rod("Liner service conduit", (inner, a + 0.11, floor + 2.02),
                     (inner, b - 0.11, floor + 2.02), 0.042, "Hull graphite")
@@ -1736,8 +1758,8 @@ def cabin_details():
             top = ceiling_at(yy) if sloped else ceiling
             for side in (-1, 1):
                 xx = x + side * 1.46
-                box("Ceiling light channel", (0.15, 1.18, 0.08), (xx, yy, top - 0.045), "Hull graphite", rot=tilt, bevel=0.037)
-                box("Ceiling light diffuser", (0.064, 1.06, 0.022), (xx, yy, top - 0.096), "Hot", rot=tilt, bevel=0.013)
+                box("Ceiling light channel", (0.15, 1.18, 0.08), (xx, yy, top - 0.034), "Hull graphite", rot=tilt, bevel=0.037)
+                box("Ceiling light diffuser", (0.064, 1.06, 0.022), (xx, yy, top - 0.085), "Hot", rot=tilt, bevel=0.0105)
         for a, b, room in [(-6.87, -3.12, "AIRLOCK"), (-2.77, 2.19, "SYSTEMS"), (2.58, 5.23, "FLIGHT")]:
             box(room + " replaceable aisle panel", (1.48, b - a, 0.020), (x, (a + b) / 2, floor + 0.011),
                 "Woven footplate", bevel=0.026)
@@ -1745,13 +1767,13 @@ def cabin_details():
         for y, room in [(2.39, "SYSTEMS"), (-2.94, "AIRLOCK")]:
             box("Hatch label light", (0.77, 0.080, 0.095), (x, y + 0.16, floor + 2.34), "Hot", bevel=0.024)
             # The letters are 5.5 cm tall on the 9.5 cm light, and 4 mm below its middle: they're read from below.
-            label(room + " doorway ID", room, (x, y + 0.207, floor + 2.3085), 0.08, (pi / 2, 0, pi), "Hull graphite")
+            label(room + " doorway ID", room, (x, y + 0.204, floor + 2.3085), 0.08, (pi / 2, 0, pi), "Hull graphite")
             for side in (-1, 1):
                 xx = x + side * 1.35
                 box("Hatch service cover", (0.87, 0.046, 1.42), (xx, y + 0.12, floor + 1.17), "Plinth enamel", bevel=0.09)
                 rod("Door pull", (xx, y + 0.175, floor + 1.07), (xx, y + 0.175, floor + 1.40), 0.036, "Hull graphite")
-        box("Aft berth instruction plate", (0.96, 0.041, 0.37), (x, -7.2025, 1.59), "Hull graphite", bevel=0.054)
-        label("Docking hatch direction", "DOCK  ↑", (x, -7.178, 1.54), 0.18, (pi / 2, 0, pi))
+        box("Aft berth instruction plate", (0.96, 0.041, 0.37), (x, -7.2055, 1.59), "Hull graphite", bevel=0.054)
+        label("Docking hatch direction", "DOCK  ↑", (x, -7.181, 1.54), 0.18, (pi / 2, 0, pi))
         for yy in (-6.54, -6.09):
             box("Suit service locker", (0.53, 0.39, 1.54), (x + 1.61, yy, floor + 0.77), "Plinth enamel", bevel=0.070)
             rod("Suit locker release", (x + 1.33, yy - 0.12, floor + 1.22), (x + 1.33, yy + 0.12, floor + 1.22),
@@ -1767,7 +1789,8 @@ def flush_control_bank(a, b, z, side):
     along = (right - left).normalized()
     normal = along.cross(Vector((0, 0, 1))) * side
     pos = (left + right) * 0.5
-    panel("Skin-mounted vernier bank", pos, normal, (0, 0, 1), (right - left).length, 0.31, 0.032, "Gasket")
+    # Its back is 3 cm inside the points it's placed by, which are up to 7 mm off the hull.
+    panel("Skin-mounted vernier bank", pos - normal * 0.007, normal, (0, 0, 1), (right - left).length, 0.31, 0.046, "Gasket")
     for dx in (-0.30, 0, 0.30):
         panel("Vernier outlet lip", pos + dx * along + normal * 0.021, normal, (0, 0, 1), 0.20, 0.087, 0.022, "Titanium")
 
@@ -1856,7 +1879,7 @@ def hull():
                 panel("Cargo floodlight frame", (x, y, z), normal, (0, 0, 1), 0.66, 0.245, 0.10, "Hull graphite")
                 front = Vector((x, y, z)) + Vector(normal).normalized() * 0.061
                 panel("Cargo floodlight window", front, normal, (0, 0, 1), 0.55, 0.12, 0.032, "Hot")
-        label("Open cargo deck stencil", "CARGO DECK", (0, 3.61, -1.232), 0.19)
+        label("Open cargo deck stencil", "CARGO DECK", (0, 3.61, -1.236), 0.19)
         flush_control_bank((5.797, -7.8), (5.797, -6.4), -1.03, 1)
         flush_control_bank((3.917, 4.915), (3.560, 5.975), -0.69, 1)
         flush_control_bank((-7.065, -7.28), (-7.049, -5.92), -0.93, -1)
@@ -1866,7 +1889,7 @@ def hull():
         box("Radiator mounting saddle", (3.56, 3.48, 0.18), (2.35, -7.19, 2.49), "Hull graphite", bevel=0.11)
         for x in (1.30, 2.35, 3.40):
             radiator(x, -7.19, 2.62, 3.22, 0.96)
-        label("Drive service legend", "HOT EXHAUST", (0, -11.022, 0.33), 0.207, (pi / 2, 0, 0), "Hull ceramic")
+        label("Drive service legend", "HOT EXHAUST", (0, -11.014, 0.33), 0.207, (pi / 2, 0, 0), "Hull ceramic")
         for sign in (-1, 1):
             box("Thrust frame caution plaque", (0.28, 0.047, 0.092), (sign * 0.88, -11.033, 0.68), "Safety yellow", bevel=0.021)
         optic(*LASER)
@@ -1989,6 +2012,34 @@ def separate(name, mesh, group, origin, parent=None):
     return ob
 
 
+def tidy(mesh):
+    """Drops a mesh's zero-area triangles, and all but one of any with the same corners. The rest keep their shading.
+
+    Bevelling a plate that's thinner than two bevels folds its edges flat, and
+    the fill of a letter can have three points in a line.
+    """
+    mesh.calc_loop_triangles()
+    co, normals = [v.co.copy() for v in mesh.vertices], [n.vector.copy() for n in mesh.corner_normals]
+    seen, kept = set(), []
+    for tri in mesh.loop_triangles:
+        corners = [co[i] for i in tri.vertices]
+        key = frozenset(tuple(round(c, 5) for c in v) for v in corners)
+        if tri.area > cab_checks.NO_AREA and key not in seen:
+            seen.add(key)
+            kept.append(tri)
+    if len(kept) == len(mesh.loop_triangles):
+        return mesh
+    clean = bpy.data.meshes.new(mesh.name)
+    used = {v: k for k, v in enumerate(dict.fromkeys(i for tri in kept for i in tri.vertices))}
+    clean.from_pydata([co[v] for v in used], [], [[used[i] for i in tri.vertices] for tri in kept])
+    for mat in mesh.materials:
+        clean.materials.append(mat)
+    clean.polygons.foreach_set("material_index", [tri.material_index for tri in kept])
+    clean.polygons.foreach_set("use_smooth", [True] * len(kept))
+    clean.normals_split_custom_set([normals[i] for tri in kept for i in tri.loops])
+    return clean
+
+
 def bake():
     """Applies every modifier and transform, then joins each part's meshes per material.
 
@@ -2040,10 +2091,16 @@ def bake():
                     bpy.ops.object.join()
             # Numerals and harnesses are one mesh each, named for the client; the rest by part and material.
             target.name = name if name.startswith(("Numeral", "Harness")) else f"{name} · {mat}"
+            target.data = tidy(target.data)
             target.data.name = target.name
     for block in list(bpy.data.meshes) + list(bpy.data.curves):
         if block.users == 0:
             (bpy.data.meshes if isinstance(block, bpy.types.Mesh) else bpy.data.curves).remove(block)
+
+
+def finished():
+    """Every mesh that `bake` leaves."""
+    return [ob for name in (*PARTS, *HARNESSES.values(), *SEPARATE) for ob in bpy.data.collections[name].objects]
 
 
 def stats():
@@ -2056,7 +2113,7 @@ def stats():
 
 def export():
     GLB.parent.mkdir(parents=True, exist_ok=True)
-    keep = [ob for name in (*PARTS, *HARNESSES.values(), *SEPARATE, "Anchors") for ob in bpy.data.collections[name].objects]
+    keep = [*finished(), *bpy.data.collections["Anchors"].objects]
     for ob in bpy.context.scene.objects:
         ob.select_set(ob in keep)
     bpy.ops.export_scene.gltf(
@@ -2077,6 +2134,8 @@ def main(save=True):
     build()
     sizes = cab_checks.check(cab, SEATS, EYE_HEIGHT, _controls, _cab, HARNESSES, DOUBLE_SIDED)
     bake()
+    for hidden in ("Numeral01", "Numeral02"):  # the client shows only one of the two, and both have the same 0
+        cab_checks.check_triangles([ob for ob in finished() if ob.name != hidden])
     if save:
         bpy.ops.wm.save_as_mainfile(filepath=str(BLEND), compress=True)
         export()
