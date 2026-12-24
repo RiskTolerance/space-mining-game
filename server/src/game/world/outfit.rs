@@ -129,7 +129,7 @@ fn facts(loadout: &Loadout) -> Vec<Fact> {
     let outfit = Outfit::of(loadout);
     // The optics' shutters hold the beam to a share of the head's rating, and
     // the cutting goes by the beam.
-    let beam = Loadout { cutter_power_kw: loadout.cutter_power_kw * loadout.beam_duty, ..loadout.clone() };
+    let beam = Loadout { cutter_power_kw: loadout.cutter_power_kw * loadout.beam_duty, ..*loadout };
     let mut laser = cutter::Cutter::new(Head::STOCK);
     laser.fit_out(stock_head(&beam), rack(&beam));
     let (metal, ice) = (laser.head_for(Material::NickelIron), laser.head_for(Material::Ice));

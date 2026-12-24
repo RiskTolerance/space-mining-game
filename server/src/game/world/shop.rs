@@ -15,7 +15,7 @@ use super::mission::Mission;
 use super::outfit::{effects, tug_fit};
 use super::window::{next_stop, tonnes};
 use crate::game::burn_window::BurnWindow;
-use crate::game::campaign::{CampaignError, CrewSlot, Line, Lines, Phase, ResearchId, Spare, UpgradeId};
+use crate::game::campaign::{Campaign, CampaignError, CrewSlot, Line, Lines, Phase, ResearchId, Spare, UpgradeId};
 use crate::game::mid_belt;
 use crate::game::saves::Save;
 use crate::protocol::{
@@ -282,6 +282,7 @@ impl World {
                         spare,
                         price: amounts(price),
                         owed: amounts(campaign.salvage_debt(price)),
+                        panels_lost: self.panels_lost(spare),
                         left: if self.open_for_requests() { campaign.salvage_left(spare) } else { 0 },
                     }
                 })
@@ -291,6 +292,18 @@ impl World {
             fit: tug_fit(&campaign.loadout()),
             briefing: in_shop.then(|| self.briefing()),
         }))
+    }
+
+    /// The radiator panels each tug would lose at once if the workshop
+    /// stripped out a `spare` now: nickel-iron the stock can't cover is a gap,
+    /// and an open gap leaves a panel unrepaired.
+    fn panels_lost(&self, spare: Spare) -> u32 {
+        let mut after = self.campaign.clone();
+        if after.salvage(spare, mid_belt::spare_price(spare, self.quota_scale)).is_err() {
+            return 0;
+        }
+        let down = |campaign: &Campaign| campaign.loadout().radiator_panels_down;
+        down(&after).saturating_sub(down(&self.campaign))
     }
 
     fn upgrade_state(&self, id: UpgradeId) -> UpgradeState {
@@ -628,12 +641,17 @@ mod tests {
         to_the_shop(&mut world, 0.0);
         world.step(DT); // the bay lists what it couldn't do
         let notes = world.mission_state().board.notes;
-        assert!(notes.iter().any(|n| n.value == "repairs on hold" && n.detail.contains("electronics")), "{notes:?}");
+        let held = notes.iter().find(|n| n.value == "repairs on hold").expect("a row for the damaged tug");
+        assert!(held.caution && held.detail.contains("laser won't fire") && held.detail.contains("electronics"));
         let offer = state(&world).spare_offers[1].clone();
         assert_eq!(offer.spare, Spare::Electronics);
         assert!(offer.left > 0 && offer.owed[0].amount > 0.0, "{offer:?}");
+        let panels = |w: &World| w.campaign.loadout().radiator_panels_down;
+        assert_eq!((offer.panels_lost, panels(&world)), (1, 0), "a debt of nickel-iron costs a panel");
 
         world.buy_spare(P1, Spare::Electronics).unwrap();
+        assert_eq!(panels(&world), 1, "as the offer said");
+        assert_eq!(state(&world).spare_offers[1].panels_lost, 0, "the next debt takes no other");
         assert_eq!(state(&world).spares.electronics, 0, "the bay fitted it at once");
         assert!(ship(&world, P1).effects.cutter_power > 0.0);
         let owed = state(&world).briefing.unwrap().lines[1].owed;

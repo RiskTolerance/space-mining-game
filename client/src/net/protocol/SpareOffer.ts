@@ -12,6 +12,11 @@ export type SpareOffer = { spare: Spare, price: Array<LineAmount>,
  */
 owed: Array<LineAmount>, 
 /**
+ * Radiator panels each tug loses as the spare is stripped out, until a
+ * stop makes up the nickel-iron owed for it.
+ */
+panelsLost: number, 
+/**
  * How many the Meridian can give up now. With none in the stores there is
  * always one; at a stop that is the only time there is any.
  */

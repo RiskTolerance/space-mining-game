@@ -252,7 +252,9 @@ impl World {
                 } else {
                     "the stores are short of nickel-iron"
                 };
-                notes.push(BoardNote { label, value: "repairs on hold".into(), detail: detail.into(), caution: true });
+                let dead = if ship.effects.cutter_power > 0.0 { "" } else { "the laser won't fire, and " };
+                let detail = format!("{dead}{detail}");
+                notes.push(BoardNote { label, value: "repairs on hold".into(), detail, caution: true });
             } else if ship.overhauled {
                 notes.push(BoardNote {
                     label,

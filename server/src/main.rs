@@ -104,7 +104,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     // Before the save is touched: a second server on the same port stops here.
     let listener = TcpListener::bind(config.addr).await.with_context(|| format!("binding {}", config.addr))?;
-    let (saved, saving) = saves::open(config.save);
+    let (saved, saving) = saves::open(config.save)?;
     let (saver, writer) = saving.unzip();
     let world = WorldConfig { seed: config.seed, quota_scale: config.quota_scale };
     let (game, mut game_task) = game::spawn(world, config.drill, saved, saver);

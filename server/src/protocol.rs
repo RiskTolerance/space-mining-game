@@ -1362,6 +1362,9 @@ pub struct SpareOffer {
     /// How much of the price goes on a stop's targets: in the shop what the
     /// stock can't cover, on the next stop's; at a stop all of it, on that stop's.
     pub owed: Vec<LineAmount>,
+    /// Radiator panels each tug loses as the spare is stripped out, until a
+    /// stop makes up the nickel-iron owed for it.
+    pub panels_lost: u32,
     /// How many the Meridian can give up now. With none in the stores there is
     /// always one; at a stop that is the only time there is any.
     pub left: u32,

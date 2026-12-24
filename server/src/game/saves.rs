@@ -2,19 +2,29 @@
 //! [`Save`] over after each step of the campaign, and a thread of its own
 //! encodes and writes it, so no tick waits for the disk. Each write goes to a
 //! file beside the save and takes its place in one rename, so a server that
-//! stops half way leaves the last whole save.
+//! stops half way leaves the last whole save. A write that fails is tried
+//! again until it works or a newer save replaces it.
+//!
+//! One server at a time plays an expedition: from reading the save until the
+//! last write, the server holds a lock on a second file beside the save.
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
 use super::campaign::{Campaign, CampaignError};
+
+/// How long a starting server waits for the one before it to let go of the save.
+const LOCK_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the writer waits before it tries a failed save again.
+const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// An expedition as the file holds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,12 +79,22 @@ impl Writer {
     }
 }
 
-/// Reads the save at `path` and starts the writer for the ones to come.
+/// The expedition a file held, and the writer that will replace it. No writer
+/// means that this game won't be saved.
+pub type Opened = (Option<Save>, Option<(Saver, Writer)>);
+
+/// Reads the save at `path` and starts the writer for the ones to come. Fails
+/// if another server is playing the expedition saved there.
 ///
 /// A save that can't be read is set aside under another name, and the server
 /// starts a new expedition. If the save can't even be moved, nothing is
 /// written over it: the game then runs without saving.
-pub fn open(path: PathBuf) -> (Option<Save>, Option<(Saver, Writer)>) {
+pub fn open(path: PathBuf) -> anyhow::Result<Opened> {
+    open_with(path, LOCK_PATIENCE, RETRY_AFTER)
+}
+
+fn open_with(path: PathBuf, patience: Duration, retry_after: Duration) -> anyhow::Result<Opened> {
+    let lock = lock(&path, patience)?;
     let save = match read(&path) {
         Ok(Some(save)) => {
             info!(path = %path.display(), "expedition loaded");
@@ -91,17 +111,58 @@ pub fn open(path: PathBuf) -> (Option<Save>, Option<(Saver, Writer)>) {
             }
             Err(err) => {
                 error!(path = %path.display(), reason, %err, "couldn't read the saved expedition nor set it aside: this game won't be saved");
-                return (None, None);
+                return Ok((None, None));
             }
         },
     };
     let (queue, saves) = mpsc::channel();
-    let write = move || write_saves(&path, &saves);
-    match thread::Builder::new().name("saves".into()).spawn(write) {
+    let write = move || {
+        // The thread's end lets go of the save, once everything is written.
+        let _lock = lock;
+        write_saves(&path, &saves, retry_after);
+    };
+    Ok(match thread::Builder::new().name("saves".into()).spawn(write) {
         Ok(thread) => (save, Some((Saver { queue }, Writer { thread }))),
         Err(err) => {
             error!(%err, "couldn't start the save writer: this game won't be saved");
             (save, None)
+        }
+    })
+}
+
+/// Locks the file beside the save at `path`, waiting up to `patience` for a
+/// server that is stopping. The lock lasts as long as the returned file is
+/// open, so a server that crashes lets go too. The lock file itself stays.
+///
+/// Returns `None` where no lock can be had, as in a folder that can't be
+/// written or on a disk without locks: the server then plays without one.
+fn lock(path: &Path, patience: Duration) -> anyhow::Result<Option<File>> {
+    let unlocked = |err: io::Error| {
+        warn!(path = %path.display(), %err, "couldn't lock the saved expedition: make sure no other server uses it");
+        Ok(None)
+    };
+    let file = match create(&beside(path, ".lock")) {
+        Ok(file) => file,
+        Err(err) => return unlocked(err),
+    };
+    let deadline = Instant::now() + patience;
+    let mut waiting = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::Error(err)) => return unlocked(err),
+            Err(TryLockError::WouldBlock) if Instant::now() >= deadline => bail!(
+                "another server is playing the expedition saved in {}. Stop that server, or set CAMPAIGN_SAVE to \
+                 another file for this one",
+                std::path::absolute(path).unwrap_or_else(|_| path.into()).display()
+            ),
+            Err(TryLockError::WouldBlock) => {
+                if !waiting {
+                    info!(path = %path.display(), "another server holds the saved expedition; waiting for it to stop");
+                }
+                waiting = true;
+                thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 }
@@ -132,23 +193,54 @@ fn set_aside(path: &Path) -> io::Result<PathBuf> {
 }
 
 /// Writes each save as it comes, skipping any that a newer one has overtaken.
-fn write_saves(path: &Path, saves: &mpsc::Receiver<Save>) {
-    while let Ok(save) = saves.recv() {
-        let newest = saves.try_iter().last().unwrap_or(save);
-        if let Err(err) = write(path, &newest.to_json()) {
-            error!(path = %path.display(), %err, "couldn't save the expedition");
+/// A save that can't be written is kept and tried again every `retry_after`,
+/// and once more when the server stops.
+fn write_saves(path: &Path, saves: &mpsc::Receiver<Save>, retry_after: Duration) {
+    let mut unsaved: Option<Save> = None;
+    loop {
+        let next = match unsaved {
+            None => saves.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(_) => saves.recv_timeout(retry_after),
+        };
+        let stopping = next == Err(RecvTimeoutError::Disconnected);
+        let failing = unsaved.is_some();
+        let Some(newest) = saves.try_iter().last().or(next.ok()).or(unsaved.take()) else { return };
+        match write(path, &newest.to_json()) {
+            Ok(()) if failing => info!(path = %path.display(), "the expedition is saved again"),
+            Ok(()) => {}
+            Err(err) => {
+                if stopping {
+                    error!(path = %path.display(), %err, "couldn't save the expedition's last changes: they are lost");
+                } else if !failing {
+                    error!(path = %path.display(), %err, "couldn't save the expedition: trying again until it works");
+                }
+                unsaved = Some(newest);
+            }
+        }
+        if stopping {
+            return;
         }
     }
 }
 
-fn write(path: &Path, json: &str) -> io::Result<()> {
+/// The file beside `path` with `ending` added to its name.
+fn beside(path: &Path, ending: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(ending);
+    path.with_file_name(name)
+}
+
+/// Creates the file at `path`, and its folder if there is none.
+fn create(path: &Path) -> io::Result<File> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    let mut name = path.file_name().unwrap_or_default().to_owned();
-    name.push(".new");
-    let new = path.with_file_name(name);
-    let mut file = File::create(&new)?;
+    File::create(path)
+}
+
+fn write(path: &Path, json: &str) -> io::Result<()> {
+    let new = beside(path, ".new");
+    let mut file = create(&new)?;
     file.write_all(json.as_bytes())?;
     file.sync_all()?;
     fs::rename(&new, path)
@@ -174,7 +266,7 @@ mod tests {
     fn the_last_save_handed_over_is_the_one_loaded() {
         let folder = folder("round-trip");
         let path = folder.join("deeper/campaign.json");
-        let (none, saving) = open(path.clone());
+        let (none, saving) = open(path.clone()).unwrap();
         let (saver, writer) = saving.unwrap();
         assert_eq!(none, None, "there is nothing to load yet");
         for seed in 1..=20 {
@@ -182,10 +274,11 @@ mod tests {
         }
         drop(saver);
         writer.finish();
-        let (loaded, _saving) = open(path.clone());
+        let (loaded, _saving) = open(path.clone()).unwrap();
         assert_eq!(loaded, Some(sample(20)));
-        let files: Vec<_> = fs::read_dir(path.parent().unwrap()).unwrap().map(|f| f.unwrap().file_name()).collect();
-        assert_eq!(files, ["campaign.json"], "nothing half-written is left behind");
+        let mut files: Vec<_> = fs::read_dir(path.parent().unwrap()).unwrap().map(|f| f.unwrap().file_name()).collect();
+        files.sort();
+        assert_eq!(files, ["campaign.json", "campaign.json.lock"], "nothing half-written is left behind");
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -199,13 +292,13 @@ mod tests {
         assert!(older != newer);
         for (i, text) in ["{ half a sa", "", "null", &older, &newer].into_iter().enumerate() {
             fs::write(&path, text).unwrap();
-            let (loaded, saving) = open(path.clone());
+            let (loaded, saving) = open(path.clone()).unwrap();
             assert_eq!(loaded, None, "{text:?}");
             let (saver, writer) = saving.expect("the new expedition is saved");
             saver.save(sample(2));
             drop(saver);
             writer.finish();
-            assert_eq!(open(path.clone()).0, Some(sample(2)));
+            assert_eq!(open(path.clone()).unwrap().0, Some(sample(2)));
             let aside: Vec<PathBuf> = fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).collect();
             let kept = aside.iter().filter(|p| p.to_string_lossy().contains("campaign.unreadable-")).count();
             assert_eq!(kept, i + 1, "each is kept under its own name: {aside:?}");
@@ -220,8 +313,73 @@ mod tests {
         let folder = folder("stuck");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("file"), "").unwrap();
-        let (loaded, saving) = open(folder.join("file/campaign.json"));
+        let (loaded, saving) = open(folder.join("file/campaign.json")).unwrap();
         assert!(loaded.is_none() && saving.is_none());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Waits up to ten seconds for the save at `path` to be `save`.
+    fn comes_to_hold(path: &Path, save: &Save) -> bool {
+        (0..1000).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            read(path).is_ok_and(|held| held.as_ref() == Some(save))
+        })
+    }
+
+    #[test]
+    fn only_one_server_at_a_time_plays_an_expedition() {
+        let folder = folder("two-servers");
+        let path = folder.join("campaign.json");
+        let (_, saving) = open(path.clone()).unwrap();
+        let (saver, writer) = saving.unwrap();
+        saver.save(sample(1));
+
+        let refused = open_with(path.clone(), Duration::from_millis(100), RETRY_AFTER);
+        let message = refused.err().expect("the save is taken").to_string();
+        assert!(message.contains(path.to_str().unwrap()) && message.contains("CAMPAIGN_SAVE"), "{message}");
+
+        // One that restarts waits for the server before it, and has its last save.
+        let stopping = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            saver.save(sample(2));
+            drop(saver);
+            writer.finish();
+        });
+        let (loaded, saving) = open(path.clone()).unwrap();
+        assert_eq!(loaded, Some(sample(2)));
+        stopping.join().unwrap();
+        drop(saving);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_save_that_fails_is_written_once_the_disk_allows() {
+        let folder = folder("retry");
+        let path = folder.join("campaign.json");
+        // A folder where the new file should go stops every write.
+        let block = beside(&path, ".new");
+        let (_, saving) = open_with(path.clone(), LOCK_PATIENCE, Duration::from_millis(20)).unwrap();
+        let (saver, writer) = saving.unwrap();
+        fs::create_dir_all(&block).unwrap();
+        saver.save(sample(1));
+        saver.save(sample(2));
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(read(&path), Ok(None));
+        fs::remove_dir(&block).unwrap();
+        assert!(comes_to_hold(&path, &sample(2)), "nothing new was saved meanwhile");
+
+        // A server that stops tries once more, however long it would have waited.
+        drop(saver);
+        writer.finish();
+        let (_, saving) = open_with(path.clone(), LOCK_PATIENCE, Duration::from_secs(3600)).unwrap();
+        let (saver, writer) = saving.unwrap();
+        fs::create_dir_all(&block).unwrap();
+        saver.save(sample(3));
+        thread::sleep(Duration::from_millis(200));
+        fs::remove_dir(&block).unwrap();
+        drop(saver);
+        writer.finish();
+        assert_eq!(read(&path), Ok(Some(sample(3))));
         fs::remove_dir_all(folder).unwrap();
     }
 }
