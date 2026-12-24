@@ -1321,12 +1321,12 @@ def cab_cables():
             face.screws(*((x * 0.038, y * 0.024) for x in (-1, 1) for y in (-1, 1)), mat="Hull graphite", z=0.036)
         for d in (0.82, 0.24, -0.34):
             roof_face(i * 1.374, d).box("Roof cable clip", 0, 0, 0.100, 0.022, 0.026, "Slate", bevel=0.004)
-        # Along the frame body's foot, into a box at each end.
-        box("Footwell cable box", (0.070, 0.090, 0.130), cab(i * 1.640, 1.655, 0.211), "Hull graphite", bevel=0.005)
-        for u in (0.12, 0.62, 1.12):
+        # Along the frame body's foot, into a box behind each Main: any farther out, the sun on the cables shows in the pilot's view.
+        box("Footwell cable box", (0.070, 0.090, 0.130), cab(i * 1.200, 1.655, 0.211), "Hull graphite", bevel=0.005)
+        for u in (0.12, 0.62):
             box("Footwell cable clip", (0.026, 0.030, 0.110), cab(i * u, 1.639, 0.212), "Slate", rot=(-0.57, 0, 0), bevel=0)
     for k in range(3):
-        tube("Footwell cable", [cab(u, 1.620 + 0.022 * k, 0.245 - 0.034 * k) for u in (-1.640, 1.640)], 0.009, "Gasket")
+        tube("Footwell cable", [cab(u, 1.620 + 0.022 * k, 0.245 - 0.034 * k) for u in (-1.200, 1.200)], 0.009, "Gasket")
 
 
 def sill(side):
