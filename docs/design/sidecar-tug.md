@@ -14,7 +14,7 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
 - **Cargo deck.** An open deck to starboard, on the thrust axis, with two fixed stow positions (01 aft, 02 forward). Blocks come in from starboard, and the cutter watches them come through the starboard glass.
 - **Aft.** A power and tank housing carries the radiator bank above twin drives, 4.2 m apart.
 - **Forward.** A load frame with a replaceable bumper ties the crew module to the deck's forward end. The cutting head sits under the cab's chin, on the crew module's axis.
-- **Size.** 20.3 m from nose to nozzles, 13.0 m wide and 5.3 m high.
+- **Size.** 20.5 m from nose to nozzles, 13.0 m wide and 5.3 m high.
 
 ## The game model
 
@@ -159,7 +159,7 @@ The hull has four flush vernier banks, fore and aft on each side, of three outle
 
 ## Collisions and the cutting head
 
-- **Hull box.** The server treats a tug as a box round its hull, 13.0 × 5.3 × 20.3 m, centred off the tug's origin (`HULL_BOX_CENTRE`, `HULL_BOX_HALF` in `server/src/game/world/flight.rs`). Rocks meet it as they're drawn: the server tests their surface at the box's point nearest the rock's centre and at its corners, edge midpoints and face centres, and pushes the tug out along the face's normal, so it slides along a slanted face. The Meridian is a sphere at the closest point of its spine, and a landmark is a sphere as tall as its surface towards the tug. Before this it was a 6 m sphere, so rocks could reach 5 m into the crew module and the drives.
+- **Hull box.** The server treats a tug as a box round its hull, 13.0 × 5.3 × 20.5 m, centred off the tug's origin (`HULL_BOX_CENTRE`, `HULL_BOX_HALF` in `server/src/game/world/flight.rs`). Rocks meet it as they're drawn: the server tests their surface at the box's point nearest the rock's centre and at its corners, edge midpoints and face centres, and pushes the tug out along the face's normal, so it slides along a slanted face. The Meridian is a sphere at the closest point of its spine, and a landmark is a sphere as tall as its surface towards the tug. Before this it was a 6 m sphere, so rocks could reach 5 m into the crew module and the drives.
 - **Cutting head.** The laser's range and arc are measured from the cutting head under the cab's chin (`CUTTING_HEAD`, the `Laser` anchor). It's sent to the client in `Rules`, so the HUD's distances agree with the server's.
 - **Freed blocks** collide with four boxes instead (`HULL_PARTS`): the crew module, the forward frame, the aft housing and the deck slab. They leave the space over the deck open, so a block can settle onto the capture point (`CATCH_POINT`, the `Capture` anchor), which is sent to the client in `Rules` for the deck marker.
 - **Interiors at range.** Other tugs draw their interior only within 300 m (`INTERIOR_RANGE` in `client/src/render/ships.ts`).
