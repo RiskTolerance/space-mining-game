@@ -98,6 +98,39 @@ The checks also fail the build when:
 - a closed breaker shows its yellow OFF flag, or a tripped one hides it;
 - two surfaces lie in one plane, within 0.4 mm.
 
+## The crew figure
+
+`assets/crew/build.py` builds one seated crew member, saves `assets/crew/crew.blend` and exports `client/public/models/crew.glb` (0.2 MB). Everyone aboard wears the same suit and helmet, so one figure stands for any of the crew. To rebuild the figure, which takes about five seconds:
+
+```sh
+Blender -b --factory-startup --python-exit-code 1 --python assets/crew/build.py
+```
+
+The figure's origin is the seated eye, with the tug's axes, so a copy placed at `EyePilot` or `EyeCutter` sits in that seat with its hands on the controllers and its boots on the treads.
+
+| Node               | Origin             | Triangles | Draws |
+| ------------------ | ------------------ | --------- | ----- |
+| `Crew · Body`      | the eye            | 2,692     | 1     |
+| `Crew · Head`      | the neck's pivot   | 2,024     | 2     |
+| `Crew · Left arm`  | the left shoulder  | 1,088     | 1     |
+| `Crew · Right arm` | the right shoulder | 964       | 1     |
+| `Crew low`         | the eye            | 810       | 1     |
+
+- **`Crew low`** is the whole figure in one mesh, for the other tug's crew. Show either `Crew low` or the other four nodes, never both.
+- **A player's own head** must be hidden, because the camera is inside the helmet. The rest of the player's own figure can stay: the body and arms hide none of that seat's screens or repair controls.
+- **The head** can turn 90° either way, and tilt from 8° up to 10° down, before the helmet meets the headrest.
+- **Colours** are in the vertices (`COLOR_0`). The `Crew` material covers everything but the visor, which has the glossier `Crew visor`.
+- **The visor** is down. A face without eyes looked like a mannequin's from the other seat, 1.9 m away, as soon as the head turned. `VISOR_DOWN = False` in the build raises it.
+- **What the crew wear:** a five-point harness that leaves the seat at its own strap slots, with an adjuster and an orange pull tab on each shoulder; a headset with its lead plugged in at the chest; a kneeboard on the left thigh; pens on the left sleeve; and a wristwatch.
+
+The build puts the figure in both seats of the tug and stops if:
+
+- the figure cuts into anything of the seat or the controllers but the padding, the webbing and the grips it holds;
+- a finger, a boot or the body's weight is more than 4 mm off its grip, tread or cushion (the right index finger lies along the stick, off the trigger);
+- the crew take either seat's clear glass below the cab's own limit, or hide a screen or a repair control from its seat;
+- the figure is over 7,000 triangles, or `Crew low` over 850;
+- the exported file lacks a node or its colours.
+
 ## Screens and controls
 
 The client can draw on each display and work each control by name. The names, texture coordinates and pivots below are a contract: a new cab keeps the rules and fills in its own tables.
@@ -210,4 +243,5 @@ It confirmed:
 - Looking back over your shoulder (past about 110°), the seat backs fill much of the view. The eye doesn't move as the head turns.
 - The screens are dark glass until the game draws them.
 - The cab's lettering is set in macOS's DIN faces, like the client's. The visual identity's Sofia Sans Extra Condensed isn't in the repository yet.
+- The empty seat's harness is part of the tug's interior, so a little of its lap belt shows beside a seated crew member's hips.
 - In shadow the cab is lit by one dim cabin light behind the seats, so the pump grips and valve handles are dark red on black there. Their luminous ticks still show which way each is turned.
