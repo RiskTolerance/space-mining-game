@@ -3,4 +3,4 @@
 /**
  * Why the beam isn't on its spot.
  */
-export type Blocked = "faceTurnedAway" | "outOfRange" | "outOfArc" | "rockSpent" | "unsteady";
+export type Blocked = "faceTurnedAway" | "outOfRange" | "outOfArc" | "rockSpent" | "unsteady" | "cooling";

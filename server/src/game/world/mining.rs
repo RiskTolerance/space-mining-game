@@ -234,7 +234,7 @@ impl World {
             let r = ship.laser.readout();
             ship.beam_on =
                 r.mode != Mode::Idle && !matches!(r.regime, cutter::Regime::Off | cutter::Regime::OutOfRange);
-            ship.blocked = blocked;
+            ship.blocked = blocked.or(ship.laser.cooling().then_some(Blocked::Cooling));
             ship.spot = match (r.mode, site) {
                 (Mode::Idle, _) => None,
                 (Mode::Crazing, Some(site)) => {

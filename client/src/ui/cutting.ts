@@ -25,6 +25,10 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
     pilot: "Boosting · the beam is paused",
     cutter: "Your pilot is boosting · the beam is paused",
   },
+  cooling: {
+    pilot: "Heat sink hot · the auto-cutter waits until it cools",
+    cutter: "Heat sink hot · the auto-cutter waits until it cools",
+  },
 };
 
 /** Whether an ice face can be crazed for the drones, and why not. */

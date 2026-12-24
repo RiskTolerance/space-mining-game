@@ -60,18 +60,18 @@ Water is the stage table's own: a floor of 9.6 kt, and a target of 19.6 kt that 
 
 One more number is interim: the long way round is offered only while it leaves 20 days of the next window. The shield loan (10 kt), the window's length, the swarm's spread and the way water's target rises are the campaign's own.
 
-**The measured stop.** The test-only pilot in `world/pacing.rs` flies the real world alone with the auto-cutter, repairs the tug from the messages a player gets, and holds fire when the heat sink's warning lights. Over seeds 1–8, with faults on:
+**The measured stop.** The test-only pilot in `world/pacing.rs` flies the real world alone with the auto-cutter, which rests a hot heat sink, and repairs the tug from the messages a player gets. Over seeds 1–8, with faults on:
 
 | Crew                    | Goal    | Minutes until the crew can vote | Average | Faces cracked | Best wait  | Water over the goal | Repairs |
 | ----------------------- | ------- | ------------------------------- | ------- | ------------- | ---------- | ------------------- | ------- |
-| One pilot               | Targets | 47–57                           | 51      | 6             | 35–39 days | 1.3–2.3 kt          | 3.3     |
-| One pilot               | Floors  | 21–33                           | 25      | 2             | 36 days    | 1.4–1.5 kt          | 1.5     |
-| Two pilots, one per tug | Targets | 23–32                           | 27      | 6–7           | 35–47 days | 1.8–5.0 kt          | 3.3     |
-| Two pilots, one per tug | Floors  | 11–20                           | 16      | 2–3           | 36 days    | 1.4–5.5 kt          | 2.1     |
+| One pilot               | Targets | 48–52                           | 50      | 6             | 35–39 days | 1.3–2.3 kt          | 4.3     |
+| One pilot               | Floors  | 21–33                           | 26      | 2             | 36 days    | 1.4–1.5 kt          | 1.8     |
+| Two pilots, one per tug | Targets | 23–33                           | 28      | 6–7           | 35–44 days | 1.3–5.0 kt          | 3.3     |
+| Two pilots, one per tug | Floors  | 11–17                           | 15      | 2–3           | 36 days    | 1.3–5.5 kt          | 2.0     |
 
-Metal and ore come in blocks of 15–35 t, so a crew that stops at the target is usually a little over. A lone pilot ends 0–24 t of nickel-iron over (11 t on average) and 0–8 t of ore (3 t). A pair ends 1–35 t of nickel-iron over (13 t) and 1–20 t of ore (8 t). The nickel-iron is counted after the wait's overhaul is paid for.
+Metal and ore come in blocks of 15–35 t, so a crew that stops at the target is usually a little over. A lone pilot ends 1–21 t of nickel-iron over (9 t on average) and 0–15 t of ore (3 t). A pair ends 1–35 t of nickel-iron over (17 t) and 1–20 t of ore (8 t). The nickel-iron is counted after the wait's overhaul is paid for.
 
-**What slows a pilot down.** In 20 minutes one pilot cracks 8–9 faces, or brings in 2.4–4.6 t of nickel-iron a minute, or 7–11 t of ore a minute. Heat is what limits nickel-iron: the sink fills after about two blocks. Faults add 3 minutes to a lone pilot's stop and 1 minute to a pair's.
+**What slows a pilot down.** In 20 minutes one pilot cracks 8–9 faces, or brings in 2.4–4.6 t of nickel-iron a minute, or 7–11 t of ore a minute. Heat is what limits nickel-iron: the sink fills after about two blocks. Faults add 1 minute to a lone pilot's stop and 2 minutes to a pair's.
 
 **What waiting is worth.** Without a wait no crew is within 16 kt of the target, so every crew waits. How long depends on the faces cracked:
 

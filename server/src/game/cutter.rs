@@ -53,6 +53,7 @@ use std::f64::consts::PI;
 use glam::DVec3;
 
 use super::field::Rng;
+use super::maintenance::{DERATE_FROM, SINK_CAUTION};
 use crate::protocol::{EntityId, Resource};
 
 // The beam.
@@ -153,6 +154,12 @@ pub const POCKET_BURST_DT: f64 = 25.0; // K
 /// reported when the cutter calls it done ([`Cutter::finish`]), or by itself
 /// once every cell is loose. More loose ice is a richer site for the harvesters.
 pub const FACE_CRACKED_SHARE: f64 = 0.75;
+/// The auto-cutter stops a cut or a craze once the heat sink is this full, where
+/// the laser starts to derate. Firing on would hold the sink at the power its
+/// radiators can carry, which is too weak a beam to clear metal.
+const AUTO_HOLD_HEAT: f64 = DERATE_FROM;
+/// The auto-cutter fires again once the sink is down to this share, where its light goes out.
+const AUTO_RESUME_HEAT: f64 = SINK_CAUTION;
 /// The auto-crazer calls the face done here: more than the minimum, without
 /// chasing the last stubborn cells. Tuning.
 pub const AUTO_CRAZE_LOOSE: f64 = 0.85;
@@ -1086,6 +1093,8 @@ pub struct Cutter {
     pub head: Head,
     /// The auto-cutter is covering the seat (solo).
     pub auto: bool,
+    /// The auto-cutter is letting the heat sink cool (see [`AUTO_HOLD_HEAT`]).
+    cooling: bool,
     controls: Controls,
     job: Job,
     /// Ejecta and current spikes owed, as fractions. Deterministic, so hazards
@@ -1100,6 +1109,7 @@ impl Cutter {
         Self {
             head,
             auto: false,
+            cooling: false,
             controls: Controls::default(),
             job: Job::Idle,
             ejecta_due: 0.0,
@@ -1110,6 +1120,11 @@ impl Cutter {
 
     pub fn controls(&self) -> &Controls {
         &self.controls
+    }
+
+    /// Whether the auto-cutter is holding a cut or a craze until the heat sink has cooled.
+    pub fn cooling(&self) -> bool {
+        self.cooling
     }
 
     /// Ignores non-finite settings and clamps the rest to what the head can do.
@@ -1277,6 +1292,8 @@ impl Cutter {
     /// while despinning.
     pub fn step(&mut self, dt: f64, at: &Conditions, block: Option<&BlockView>) -> Vec<Event> {
         let mut events = Vec::new();
+        let resting = if self.cooling { AUTO_RESUME_HEAT } else { AUTO_HOLD_HEAT };
+        self.cooling = self.auto && matches!(self.job, Job::Kerf(_) | Job::Crazing(_)) && at.loop_heat >= resting;
         self.job = match std::mem::take(&mut self.job) {
             Job::Idle => {
                 self.readout = Readout { standoff: at.standoff(), ..Readout::default() };
@@ -1293,8 +1310,8 @@ impl Cutter {
         let segment = kerf.plan.segments[kerf.segment];
         let material = kerf.material();
         if self.auto {
-            self.controls =
-                auto_settings(&self.head, material, at.standoff(), at.delivered(&self.head, self.head.power));
+            let mid = auto_settings(&self.head, material, at.standoff(), at.delivered(&self.head, self.head.power));
+            self.controls = Controls { firing: mid.firing && !self.cooling, ..mid };
         }
         let hit = hit(&self.head, material, &self.controls, at);
 
@@ -1440,11 +1457,16 @@ impl Cutter {
     fn step_crazing(&mut self, mut craze: Crazing, dt: f64, at: &Conditions, events: &mut Vec<Event>) -> Job {
         let ice = Material::Ice.spec();
         if self.auto {
-            let (cell, firing) = auto_craze(craze.auto_time);
+            let (cell, due) = auto_craze(craze.auto_time);
+            let firing = due && !self.cooling;
             // Heat goes with power and the root of the time, so a weak beam
             // has to dwell longer for the same crack, and none waits.
             let share = at.delivered(&self.head, self.head.power) / self.head.power;
-            craze.auto_time += if firing { dt * share.powi(2) } else { dt };
+            craze.auto_time += match (due, firing) {
+                (true, true) => dt * share.powi(2),
+                (true, false) => 0.0,
+                (false, _) => dt,
+            };
             self.controls = Controls { firing, power: self.head.power, cell, ..self.controls };
         }
         craze.spot = at.target;

@@ -746,6 +746,8 @@ pub enum Blocked {
     RockSpent,
     /// The pilot is boosting: the beam can't hold its spot.
     Unsteady,
+    /// The auto-cutter has stopped until the heat sink has cooled.
+    Cooling,
 }
 
 /// The free block nearest a tug's catch point, and whether it would be caught.

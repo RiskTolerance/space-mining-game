@@ -30,8 +30,8 @@ use crate::game::maintenance::Director;
 use crate::game::meridian::LAYOUT;
 use crate::game::rocks::ParentRock;
 use crate::protocol::{
-    CrazeCheck, CutterJob, DockPhase, EntityId, Line, PlayerId, Resource, Seat, ServerMsg, SwitchStates, Symptom,
-    SystemAction, SystemAlert, SystemPage, SystemStatus, SystemsState, TugSystem, Vec3,
+    CrazeCheck, CutterJob, DockPhase, EntityId, Line, PlayerId, Resource, Seat, ServerMsg, SwitchStates, SystemAction,
+    SystemAlert, SystemPage, SystemStatus, SystemsState, TugSystem, Vec3,
 };
 
 /// s a player takes to read a scan and pick a block.
@@ -73,8 +73,6 @@ pub struct Miner {
     given_up: BTreeSet<EntityId>,
     /// s alongside the Meridian so far.
     in_bay: f64,
-    /// Holding fire until the heat sink has cooled.
-    cooling: bool,
     /// Sides of the rock tried and found cracked already.
     tries: u32,
     pub trips: u32,
@@ -94,7 +92,6 @@ impl Miner {
             side: DVec3::NEG_X,
             given_up: BTreeSet::new(),
             in_bay: 0.0,
-            cooling: false,
             tries: 0,
             trips: 0,
             blocks: 0,
@@ -322,19 +319,9 @@ impl Miner {
         }
     }
 
-    /// Holds fire once the laser derates and fires again when the heat sink's
-    /// light goes out. Left to itself the auto-cutter fires on at the power the
-    /// radiators can carry, which is too little to cut metal.
-    fn mind_heat(&mut self, world: &mut World) {
-        let hot = |s: &SystemAlert| s.symptom == Symptom::SinkHot || s.symptom == Symptom::SinkFull;
-        let light = ship(world, self.player).systems.alerts().into_iter().find(hot).map(|a| a.status);
-        let firing = matches!(self.doing, Doing::Cutting { .. } | Doing::Crazing { .. });
-        self.cooling = firing && if self.cooling { light.is_some() } else { light >= Some(SystemStatus::Warning) };
-        if ship(world, self.player).laser.auto == self.cooling {
-            world.cutter_job(self.player, CutterJob::Auto { on: !self.cooling });
-        }
-        if self.cooling {
-            // Waiting isn't getting nowhere.
+    /// Doesn't count the auto-cutter's wait for the heat sink as getting nowhere.
+    fn mind_heat(&mut self, world: &World) {
+        if ship(world, self.player).laser.cooling() {
             self.spent -= DT;
         }
     }
