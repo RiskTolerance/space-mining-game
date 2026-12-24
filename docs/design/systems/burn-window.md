@@ -44,9 +44,9 @@ The campaign's `StagePlan` holds the numbers: each line's floor and target on an
 
 ## In the game
 
-**A stop, as a crew meets it.** The crew starts docked. A tug launches with L, hauls ore and ice, and docks again in the bay. Once every crewed tug is docked, B opens the departure board on any seat. The board shows each line's floor, target and holding, and beside them where a wait of the chosen days would leave each line. Every connected player has to vote the same way, to wait or to leave, except players who are idle. An agreed wait shows the days passing for about three seconds, then the board again on its new day. An agreed departure lights the drive at once: 14 s of burn, a 25 s summary, and the next stop.
+**A stop, as a crew meets it.** The crew starts docked. A tug launches with L, hauls ore and ice, and docks again in the bay. Once every crewed tug is docked, B opens the departure board on any seat. The board shows each line's floor, target and holding, and beside them where a wait of the chosen days would leave each line. Every connected player has to vote the same way, to wait or to leave, except players who are idle. An agreed wait shows the days passing for about three seconds, then the board again on its new day. An agreed departure lights the drive at once: 14 s of burn, a 25 s summary, and [the shop](campaign.md#the-shop-between-stops), where the crew votes to start the next stop.
 
-**What a departure settles.** The campaign decides what each shortfall costs. Water short of its target is borrowed from the radiation shield if one loan covers it, and the Meridian takes the long way round if not; the crew doesn't choose between the two yet. Metal and ore short of a target are added to the next stop's target. Anything over a target is kept. Below a floor, the expedition ends and a new one starts. The next stop is always the mid belt again, until the outer belt is built.
+**What a departure settles.** The campaign decides what each shortfall costs. Water short of its target is borrowed from the radiation shield if one loan covers it, and the Meridian takes the long way round if not; the crew doesn't choose between the two yet. Metal and ore short of a target are added to the next stop's target. Anything over a target is kept, for the shop or the next stop. Below a floor, the expedition ends and a new one starts. The next stop is always the mid belt again, until the outer belt is built.
 
 ### Interim numbers for the mid belt
 
@@ -88,7 +88,7 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 
 ### Order within a tick
 
-`World::step` flies, mines, unloads and refuels first. `work_window` then steps the burn window with what the Meridian holds and acts on its event. The window stands still while nobody is connected, and after an empty minute the expedition starts over.
+`World::step` flies, mines, unloads and refuels first. `work_window` then steps the burn window with what the Meridian holds and acts on its event. The window stands still while nobody is connected, and after an empty minute the whole world does, until someone joins.
 
 `Waited` runs `skip_time`: every tug is docked and unloaded, uncrewed ones included, blocks adrift are brought in, the tanks are filled, the drones' ice is added, and the belt moves out from the Meridian. The Meridian drifts with the debris around her, so in the game's coordinates she stays where she is and every rock's distance from her grows by the ratio of the spreads. The field is then sent again. A wait takes one tick: in a debug build the longest gap between snapshots round a wait was 43 ms, against the usual 33.
 
@@ -104,7 +104,7 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 ### Protocol
 
 - The client sends `ProposeWait { days }`, `VoteWait { yes }` and `VoteLeave { yes }`. It also sends `Active` at most every five seconds while the player touches the keys or the mouse (`client/src/input/activity.ts`), and `PlayerState.idle` says who has stopped.
-- Every snapshot carries `MissionState`: the `phase` (`onStation`, `departing`, `complete`), the `board`, the `lastWait` and, once the Meridian is leaving, the `departure`. Every amount is in tonnes, water included.
+- Every snapshot carries `MissionState`: the `phase` (`onStation`, `departing`, `complete`, `shop`), the `board`, the `lastWait` and, once the Meridian is leaving, the `departure`. Every amount is in tonnes, water included.
 - The board's `waitHolds` and `leaveHolds` say why a vote is shut: a tug that's out, a line below its floor, a stop that doesn't allow waiting, or a system's own words. An empty list means the vote is open.
 - `Outlook { waits, leave }` goes out about once a second while every crewed tug is docked: each wait the crew could choose, by whole days and then to the close, and how the stop would end if the Meridian left now.
 

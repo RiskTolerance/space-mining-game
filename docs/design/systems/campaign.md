@@ -1,6 +1,103 @@
 # Campaign
 
-First draft, 2026-11-19, reworked the same day to the [decisions](#decisions-2026-11-19) below. Code: `server/src/game/campaign.rs`. The game uses the campaign's stage plan and its settling of a departure (loans, gaps, surplus and lateness) since 2026-12-24; the shop, research choices, saves, the projection and the ending aren't wired yet. Play starts at stage 2 (`Campaign::starting_at`) and stays there (`Campaign::visit`), on the [interim numbers](burn-window.md#interim-numbers-for-the-mid-belt). The campaign implements [core-loop.md](../core-loop.md) §6 (progression), §7 (failure), §8 (campaign shape) and "Destination: Titan". Numbers come from [time-gate-and-progression.md](../../research/time-gate-and-progression.md), [mothership.md](../../research/mothership.md) and [asteroid-resources.md](../../research/asteroid-resources.md). The [burn window](burn-window.md) runs each stop from the plan this module builds.
+First draft, 2026-11-19, reworked the same day to the [decisions](#decisions-2026-11-19) below. Code: `server/src/game/campaign.rs`. The stage plan, the settling of a departure, the shop, research and saves are in the game since 2026-12-24 ([In the game](#in-the-game)); the projection, the failure choice and the ending aren't yet. Play starts at stage 2 (`Campaign::starting_at`) and stays there (`Campaign::visit`), on the [interim numbers](burn-window.md#interim-numbers-for-the-mid-belt). The campaign implements [core-loop.md](../core-loop.md) §6 (progression), §7 (failure), §8 (campaign shape) and "Destination: Titan". Numbers come from [time-gate-and-progression.md](../../research/time-gate-and-progression.md), [mothership.md](../../research/mothership.md) and [asteroid-resources.md](../../research/asteroid-resources.md). The [burn window](burn-window.md) runs each stop from the plan this module builds.
+
+## In the game
+
+The campaign runs the voyage from one stop to the next since 2026-12-24. `server/src/game/world/shop.rs` takes the crew's requests, `world/outfit.rs` fits the tugs, `mid_belt.rs` holds what the shop offers and the prices, and `saves.rs` keeps the file. Where this section differs from the rules below, the game plays by this section.
+
+### The shop between stops
+
+- **From the burn to the shop.** The Meridian burns, the summary stands for 25 s, and the shop opens over the view. The tugs stay docked, no days pass and nothing breaks. The bay repairs both tugs first, so all the stock on the shop's screen is free to spend.
+- **Starting the next stop** takes a vote of everyone connected, by the departure board's rules: idle players are skipped, nothing passes while the whole crew is idle, and votes wait 10 s after a dropout. A solo player starts alone.
+- **Buying** needs no vote. Any player can buy, a second press confirms the purchase, and the shop's table names the buyer.
+- **An upgrade** goes onto both tugs at once in the shop. No upgrade changes a tug during a stop.
+- **The next stop** is always the mid belt again, until the outer belt is built.
+- **During a stop** the shop sells no upgrades. **U** still opens the screen for the research queue, the spares and the vote for a new expedition.
+
+### What the shop offers
+
+Eight upgrades and five projects do something a crew can notice today. The others are left out:
+
+| Left out                                | What the upgrade or project waits for                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------- |
+| Refinery +5 MW, +10 MW and Drone flight | the harvesters, which read `refinery_rate` and `extra_drones`                         |
+| 3 µm head, and Glass and fibre for it   | ice faces to crack for the drones: the 2 µm head already keeps all of a cut ice block |
+| Thicker jacket                          | the stage table's water: 10 kt is more than the interim mid belt ever holds           |
+| Drive thrust                            | the stage table's water too: 3 kt, for a window that today's crews never run out      |
+| Sealed volatile hold, Volatiles still   | carbon and nitrogen rocks, from stage 3                                               |
+| Cab shielding                           | radiation, which no system in the game deals out yet                                  |
+
+The lidar's floodlights are named on the upgrade but stay off in the mid belt's sunlight.
+
+### Prices at the interim mid belt
+
+The [shop table](#shop) prices upgrades for the stage table's targets, 900 t of nickel-iron and 240 t of platinum ore. `mid_belt::price` charges the same share of the targets the crew really plays on, times `PRICE_SCALE`:
+
+> price = table price × (this stop's target ÷ the stage table's target) × 1.5 × `QUOTA_SCALE`
+
+With targets of 120 and 90 t, a table tonne of nickel-iron costs 0.2 t and one of ore 0.5625 t:
+
+| For both tugs           | Nickel-iron, t | Platinum ore, t | Spares        | Research           |
+| ----------------------- | -------------- | --------------- | ------------- | ------------------ |
+| Cutter 400 kW           | 32             | 20              | 1 electronics | Machining          |
+| Cutter 1 MW             | 48             | 39              | 2 electronics | Carbonyl chemistry |
+| 2 µm head               | 10             | 25              | 1 crystal     | Machining          |
+| Optics package          | 8              | 20              | —             | —                  |
+| Heat sink and radiators | 36             | 8.4             | —             | Machining          |
+| Catch cone and net      | 18             | 0               | —             | —                  |
+| Lidar and floodlights   | 8              | 11              | 1 electronics | —                  |
+| Tug tankage and engine  | 20             | 11              | —             | Machining          |
+| _Mean_                  | _22.5_         | _16.8_          |               |                    |
+
+A crew a third over both targets banks 40 t of nickel-iron and 30 t of ore, which is 1.8 mean upgrades. One block more of each, about 25 t, buys the cheapest one or two. Twice the targets still leaves most of the shop. A test in `mid_belt.rs` holds the prices to that, so new targets that move a price out of range fail the test. `PRICE_SCALE` is the one number to turn.
+
+The arithmetic counts what a crew brings home over its targets. A crew that leaves the moment the targets are met banks nothing, and buys nothing.
+
+### Spares and the last resort
+
+Fitting a crystal or an electronics spare is the only cure for some faults, and rock holds neither. The Meridian's workshop strips more out of her own equipment:
+
+- **In the shop** the workshop gives up 2 crystals and 4 electronics over the whole voyage (`SALVAGE`), at 22 t of nickel-iron and 31 t of ore for a crystal, and 15 t and 20 t for electronics: about the price of a large upgrade.
+- **The last resort:** whenever the stores hold none of a spare, the workshop gives up one more, in the shop or at a stop from a docked tug. A cutter that needs a part can always have one, so no tug's cutting ends for good.
+- **What the crew can't pay is owed.** At a stop the price goes on that stop's targets, never on the floors, so a spare never strands the Meridian. In the shop whatever the stock can't cover becomes a gap at the next stop.
+
+### Research in the game
+
+Anyone can queue, reorder or remove a project, in the shop or at a stop. The queue shows which projects the leg ahead finishes. The departure board's wait preview and leave column name the projects each choice would finish, the summary names what the leg finished, and an empty queue shows a caution while any project is left to learn.
+
+At a repeated mid belt the lab gets 180 days between two shops, and one more for each day waited. All five projects take 1,440 days, about eight stops without waits.
+
+### Saves
+
+- **The file** is `saves/campaign.json`, or the path in `CAMPAIGN_SAVE`. Git ignores the default folder.
+- **Writing.** The game loop hands a copy over after each change to the campaign, and a thread of its own writes a temporary file and renames it over the last save. A server that stops half way leaves the last whole save.
+- **A restart in the shop** returns to the shop.
+- **A restart at a stop** starts that stop again, on the same belt and the plan the stop began with. The days waited, their research and the spares used at the stop are given back. The cargo delivered at the stop is lost.
+- **A restart during the burn or the summary** goes straight to the shop.
+- **A file that can't be read**, or one from another save version (now 4), is renamed to `campaign.unreadable-<time>.json` with a line in the log, and a new expedition starts. If the file can't be renamed either, the server runs without saving rather than write over the file.
+- **`QUOTA_SCALE`** is saved with the expedition. A new value takes effect at the next new expedition.
+- **Not saved:** the tugs' unrepaired faults and where the tugs were.
+
+An empty server never resets the campaign. The world runs on for a minute, so a tug left out can brake and a departure can reach the shop, and then stands still until someone joins.
+
+**A new expedition** replaces the saved one after a unanimous vote, in the shop or at a stop with every crewed tug docked. The screen warns that every upgrade, all research and the whole stock go. An expedition that ends below a floor also starts over.
+
+### The mission projection isn't shown
+
+`project()` assumes that the voyage goes on to stages 3, 4 and 5 on the stage table's amounts. At a repeated mid belt on interim amounts every verdict would be untrue, so the shop shows the next stop's lines and leaves the verdict out. The choice between a loan and the long way round, hurrying, the final leg, aborting and the epilogue aren't in the game either.
+
+### The shop's messages
+
+- `Catalogue`, once, as a client joins: each upgrade and project offered, with its name, summary, trade-off, prerequisites and days.
+- `Campaign`, on joining and after each change: the stop's number, `stock` (empty at a stop, when the stock is on the board), `spares`, each upgrade's `price`, `effects`, `boughtBy` and `blocked` reasons, the `spareOffers`, the research and its `queue`, the tugs' `fit`, and in the shop the `briefing` for the next stop.
+- `effects` are rows of one number before and after ("Beam power, 150 → 400 kW"), worked out from the values the tug flies on (`outfit::effects`), so no card can promise something else.
+- `MissionState.votes` carries the votes to start and for a new expedition, and `phase` gains `shop`.
+- The client sends `BuyUpgrade`, `BuySpare`, `QueueResearch`, `MoveResearch`, `UnqueueResearch`, `VoteStart` and `VoteNewExpedition`.
+
+### The shop's screen
+
+`client/src/ui/shop/ShopPanel.svelte` puts `ShopView.svelte` over the view, and the wording and arithmetic are in `client/src/game/shop.ts`. The upgrades are one table, with what the Meridian has in its first row and the prices under it; amounts the crew can't cover are yellow. The panel below says what the chosen upgrade or project makes better and worse, its price, and each reason it can't be bought. Beside the table stand the research queue, the spares, the next stop and the vote. **↑ ↓** choose, **E** buys or queues, **G** votes to start, and **U** closes and opens the screen. Everything fits 1280 × 720 without scrolling.
 
 ## What it models
 
@@ -132,10 +229,11 @@ Metal and ore are limited by the field's tonnage and the crew's time, which the 
 - Research: `lab() -> &Lab { known, queue: [ResearchOrder { research, queued_by }], progress, owed_days }`, `known(id)`, `research_queue()`, `queued_by(id)`, `research_head() -> Option<ResearchProgress { research, done_days, days_left }>`. `research_days(days)` (at `STOP_RESEARCH_RATE`), `preview_research(days)` (what a wait would finish, changing nothing), `can_queue(id)`, `queue_research(id, player)`, `move_research(id, to)` and `unqueue_research(id)`; `research_days` returns the projects finished and `unqueue_research` those removed.
 - `begin_stage()`, `depart(Departure { day, held }) -> DepartureReport`, `choose(FailureChoice)`, `preview_choice(choice)`, `abort()`.
 - `DepartureReport { standings, met_targets, surplus, gaps, repaid, water_short, long_way_round: Option<LongWayRound { late_days, loan }>, shield_loan, ended }`.
+- For prices other than the table's: `cost_at(list)`, `refusals(id, list)` (every reason at once), `buy_at(id, list, buyer)`. For the cards: `compare_upgrade(id)` and `compare_research(id)`, the loadout without and with it. Spares: `salvage_left(spare)`, `salvage_debt(price)`, `salvage(spare, price)`. `restart_stage()` puts a stop back to its start.
 - `cost(id)`, `can_buy(id)` (`NeedsResearch(id)` when research is missing), `buy(id, buyer)`, `hurry(days)`, `max_hurry_days()`, `set_final_leg(FinalLeg)`, `replace_tug()`, `use_spare(Spare)`.
 - `project() -> Option<MissionProjection { stops: [StopForecast], titan_day, verdict }>`, with `Verdict::{Comfortable, Tight, Unrecoverable}`; each `StopForecast` lists its `research`.
 - `StageRecord` keeps `waited_days` and the `researched` projects for each stop and the leg after.
-- `epilogue() -> Option<Epilogue>`: voyage, stops, `stops_below_target`, `rationed_legs`, `kit` (stock less open gaps), `shortages`, PGM in kg, jacket, spares, upgrades, research. `to_json()` and `from_json()`, which refuses other save versions (now 3).
+- `epilogue() -> Option<Epilogue>`: voyage, stops, `stops_below_target`, `rationed_legs`, `kit` (stock less open gaps), `shortages`, PGM in kg, jacket, spares, upgrades, research. `to_json()` and `from_json()`, which refuses other save versions (now 4).
 
 ## Plugging into the server
 
@@ -147,11 +245,13 @@ Metal and ore are limited by the field's tonnage and the crew's time, which the 
   - the cutter: power, heads, `pulsed`, `adaptive_focus`, duty, lamp draw;
   - maintenance's `Fit`: `sink_capacity = Fit::STOCK.sink_capacity × sink_scale`, `radiator_rejection = Fit::STOCK.radiator_rejection × radiator_scale × (3 − radiator_panels_down) ÷ 3`, `fouling_scale`; `use_spare` for repairs; `radiation_scale` for the radiation tier;
   - the world: tug mass, `propellant_scale` and `exhaust_scale` on its 18 t and 4.4 km/s, hold, catch speed, sealed hold.
-- **The world needs** a "tug lost" event that calls `replace_tug()`. An empty server should pause the campaign, not reset the stage as `EMPTY_RESET_TIME` does today.
-- **Saves.** Integration writes `to_json()` after every transition (begin, depart, choose, buy, hurry, route, abort, wait, queue change) to one slot, say `saves/campaign.json`, written off the game loop with an atomic rename, and git-ignored. On start, load it if present. A save taken mid-stage restarts that stage from its stored plan.
+- **The world needs** a "tug lost" event that calls `replace_tug()`.
+- **Saves and the empty server** are done: see [Saves](#saves).
 - **Seams with the other drafts:** the harvesters draft's 3 kt `ARRIVAL_RESERVE` and stage-1 water should come from the plan's `carried.water`, so the water isn't counted twice.
 
-## Protocol (to add)
+## Protocol for the whole campaign
+
+The game sends the part listed under [The shop's messages](#the-shops-messages). The first plan for the whole campaign, for the parts still to come:
 
 - **A catalogue in `Welcome`:** the stage, research and upgrade text, names, days, costs and prerequisites, and what each briefing points at. It never changes, so the client doesn't duplicate it.
 - **`ServerMsg::Campaign`, sent on change,** not per tick:
@@ -166,7 +266,9 @@ Metal and ore are limited by the field's tonnage and the crew's time, which the 
 - **New client messages:** `Buy { upgrade }`, `QueueResearch { research }`, `MoveResearch { research, to }`, `UnqueueResearch { research }`, `Hurry { days }`, `SetFinalLeg { leg }`, `VoteChoice { choice }`, `VoteStart { yes }`, `VoteAbort { yes }`.
 - Bump `PROTOCOL_VERSION`.
 
-## Client UI
+## Client UI for the whole campaign
+
+The game has the part described under [The shop's screen](#the-shops-screen). The first plan for all of it:
 
 - **A between-stages screen.** The summary first (each line met, between floor and target, or below floor; the gaps carried and what they degrade; the research finished at the stop and on the leg), then the briefing: the next stop's problem, its floors and targets, window, light and swarm age, with the answering research and upgrades highlighted.
 - **A research queue panel** on the same screen: every project with its days, progress, prerequisites and who queued it; the queue in order, each with the shop it finishes before (from the projection); add, drag to reorder, remove. A warning while the queue is empty, since those days are lost.
@@ -179,7 +281,7 @@ Metal and ore are limited by the field's tonnage and the crew's time, which the 
 
 ## Tuning values
 
-`FLOOR_SHARE` 0.6, `MIN_WINDOW_LEFT_DAYS` 1, `MIN_ARRIVAL_SPREAD` 0.5, `JACKET_FLOOR_KT` 150, `MAX_LOAN_KT` 10 (sets the water floor: R₀ less one loan), `STOP_RESEARCH_RATE` 2 (research days per day waited at a stop), the gap effects (one panel, refinery ×0.75, prices ×1.25), `COMFORT_MARGIN` 0.25, `STARTING_SPARES` 3 / 6 / 1, `SPARE_TUGS` 2, `TUG_REPLACEMENT_IRON` 60 t, the stock scan range (200 m), research durations (90 / 300 / 360 / 150 / 150 / 750 days), every upgrade price and trade-off size, the clean-cut, carbon and nitrogen targets (stage 2's 900 / 240 t are today's), and the rings' window and leg.
+`FLOOR_SHARE` 0.6, `MIN_WINDOW_LEFT_DAYS` 1, `MIN_ARRIVAL_SPREAD` 0.5, `JACKET_FLOOR_KT` 150, `MAX_LOAN_KT` 10 (sets the water floor: R₀ less one loan), `STOP_RESEARCH_RATE` 2 (research days per day waited at a stop), the gap effects (one panel, refinery ×0.75, prices ×1.25), `COMFORT_MARGIN` 0.25, `STARTING_SPARES` 3 / 6 / 1, `SALVAGE` 2 / 4 / 0, `SPARE_TUGS` 2, the interim `PRICE_SCALE` 1.5, `CRYSTAL_PRICE` and `ELECTRONICS_PRICE` (`mid_belt.rs`), `TUG_REPLACEMENT_IRON` 60 t, the stock scan range (200 m), research durations (90 / 300 / 360 / 150 / 150 / 750 days), every upgrade price and trade-off size, the clean-cut, carbon and nitrogen targets (stage 2's 900 / 240 t are today's), and the rings' window and leg.
 
 ## Decisions (2026-11-19)
 
