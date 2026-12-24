@@ -1,9 +1,10 @@
 import * as THREE from "three";
 
-import type { AsteroidField, FieldRock } from "../game/field";
+import { type AsteroidField, rockTurn } from "../game/field";
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
+import { type FacePlace, type FaceSurface, faceSurface } from "./face-surface";
 import { mulberry32 } from "./noise";
 import { ASTEROID_DETAILS, ASTEROID_SHAPE_SEEDS } from "./rock-geometry";
 import { rockMaterial, varyRock } from "./rock-material";
@@ -27,10 +28,9 @@ interface Shape {
 
 interface RockVisual {
   object: THREE.LOD;
+  near: THREE.Mesh;
   /** The coarse level, used for ray tests. */
   far: THREE.Mesh;
-  spinAxis: THREE.Vector3;
-  baseRotation: THREE.Quaternion;
   scars: RockScars;
 }
 
@@ -131,6 +131,12 @@ export class AsteroidRenderer {
     return best === Infinity ? undefined : out.applyMatrix4(object.matrix);
   }
 
+  /** How far the rock's surface stands out of `face`'s plane. Null until the rock is drawn. */
+  surfaceUnder(id: EntityId, face: FacePlace): FaceSurface | null {
+    const rock = this.rocks.get(id);
+    return rock ? faceSurface(rock.near.geometry, rock.object.scale.x, face) : null;
+  }
+
   /**
    * Draws the field as at server tick `tick` (fractional), `tickSeconds`
    * apart: each rock turned from the angle it was last given at by its spin.
@@ -143,7 +149,6 @@ export class AsteroidRenderer {
       this.generation = field.generation;
     }
 
-    const spin = new THREE.Quaternion();
     const now = performance.now() / 1000;
     for (const [id, entry] of field.asteroids) {
       let rock = this.rocks.get(id);
@@ -152,25 +157,10 @@ export class AsteroidRenderer {
         this.rocks.set(id, rock);
         this.group.add(rock.object);
       }
-      this.turn(rock, entry, tick, tickSeconds, spin);
-      rock.scars.update(entry.state, now);
+      rockTurn(entry, tick, tickSeconds, rock.object.quaternion);
+      rock.object.updateMatrix();
+      rock.scars.update(entry.state, field.faces.get(id), now);
     }
-  }
-
-  private turn(
-    rock: RockVisual,
-    { state, tick: given }: FieldRock,
-    tick: number,
-    tickSeconds: number,
-    spin: THREE.Quaternion,
-  ): void {
-    const angle = state.spinAngle + state.spinRate * (tick - given) * tickSeconds;
-    spin.setFromAxisAngle(rock.spinAxis.fromArray(state.spinAxis), angle);
-    rock.object.quaternion.multiplyQuaternions(
-      spin,
-      rock.baseRotation.fromArray(state.baseOrientation),
-    );
-    rock.object.updateMatrix();
   }
 
   private remove(rock: RockVisual): void {
@@ -199,9 +189,8 @@ export class AsteroidRenderer {
     object.userData.resource = asteroid.resource;
     return {
       object,
+      near,
       far,
-      spinAxis: new THREE.Vector3(),
-      baseRotation: new THREE.Quaternion(),
       scars: new RockScars(material, shape.far),
     };
   }

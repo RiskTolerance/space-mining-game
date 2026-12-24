@@ -4,11 +4,22 @@ import type { Situation } from "../../game/session";
 import type { SystemPage } from "../../net/protocol/SystemPage";
 import type { CabData } from "../cab-data";
 import { type Caps, LEAST, Sketch, type TextStyle } from "../ink";
-import { BLOCK, cab, HEALTHY, rock, SCAN, type TugLike } from "../testing";
+import {
+  BLOCK,
+  cab,
+  CRAZE,
+  HARVEST,
+  HEALTHY,
+  ICE,
+  iceRock,
+  rock,
+  SCAN,
+  type TugLike,
+} from "../testing";
 import { drawLights } from "./lights";
 import { drawMain } from "./main";
 import { drawRepair, REPAIR_PAGES } from "./repair";
-import { drawBeam, drawHoldOrCrew, drawHoldOrFace, drawTanks } from "./sides";
+import { drawBeam, drawHoldOrCrew, drawCuttersRight, drawTanks } from "./sides";
 
 type Draw = (d: Sketch, data: CabData) => void;
 
@@ -40,7 +51,7 @@ const SCREENS: Record<string, [number, number, Caps, Draw]> = {
   "pilot's Left": [400, 341, LEAST.side, drawTanks],
   "pilot's Right": [400, 341, LEAST.side, drawHoldOrCrew],
   "cutter's Left": [400, 341, LEAST.side, drawBeam],
-  "cutter's Right": [400, 341, LEAST.side, drawHoldOrFace],
+  "cutter's Right": [400, 341, LEAST.side, drawCuttersRight],
   Lights: [660, 40, LEAST.main, drawLights],
   ...Object.fromEntries(
     Object.entries(REPAIR_PAGES).map(([name, page]) => {
@@ -66,6 +77,13 @@ const PAGES: SystemPage[] = [
     deposits: [0.31, 0.22, 0.14],
   },
 ] as unknown as SystemPage[];
+
+const IDLE_DRONES = {
+  ...HARVEST,
+  limit: "faces" as const,
+  faces: [],
+  drones: HARVEST.drones.map((drone) => ({ ...drone, phase: "idle" as const })),
+};
 
 /** One of everything a tug does, and a bad day. */
 const SCENES: Record<string, TugLike> = {
@@ -102,6 +120,63 @@ const SCENES: Record<string, TugLike> = {
     },
   },
   "paused by a turned face": { cutting: { mode: "kerf", blocked: "faceTurnedAway" } },
+  "docked with the drones out": {
+    ship: { dock: "docked" },
+    s: { mission: BOARD },
+    harvest: HARVEST,
+  },
+  "docked with the drones idle": {
+    ship: { dock: "docked" },
+    s: { mission: BOARD },
+    harvest: IDLE_DRONES,
+  },
+  "flying with ice in the hold and more loose": {
+    s: { mission: BOARD, load: 33.7 },
+    ship: { cargo: { ice: 29.7, iron: 0, platinum: 4 } },
+    harvest: HARVEST,
+  },
+  "flying with the drones idle": { s: { mission: BOARD }, harvest: IDLE_DRONES },
+  "over an ice face to cut or craze": {
+    s: { scan: ICE },
+    target: iceRock(48),
+    cutting: { crazeCheck: "ready" },
+    harvest: HARVEST,
+  },
+  ...Object.fromEntries(
+    (["ready", "noDrones", "noFacesLeft", "alreadyCracked", "taken"] as const).map((crazeCheck) => [
+      `over an ice face without blocks, ${crazeCheck}`,
+      {
+        s: { scan: { ...ICE, blocks: [] } },
+        target: iceRock(48),
+        cutting: { crazeCheck },
+        harvest: HARVEST,
+      },
+    ]),
+  ),
+  "crazing by hand": {
+    s: { scan: ICE },
+    target: iceRock(48),
+    cutting: { mode: "crazing", auto: false, progress: 0.43, standoff: 48, craze: CRAZE },
+    harvest: HARVEST,
+  },
+  "crazing with enough loose": {
+    s: { scan: ICE },
+    target: iceRock(48),
+    cutting: {
+      mode: "crazing",
+      firing: true,
+      progress: 0.97,
+      standoff: 28,
+      craze: { ...CRAZE, water: 4234, bursts: 12 },
+    },
+    harvest: HARVEST,
+  },
+  "crazing with a hot heat sink": {
+    s: { scan: ICE },
+    target: iceRock(48),
+    cutting: { mode: "crazing", blocked: "cooling", progress: 0.43, standoff: 48, craze: CRAZE },
+  },
+  "cutting with a hot heat sink": { cutting: { mode: "kerf", blocked: "cooling" } },
   despinning: { ship: { catch: BLOCK }, cutting: { mode: "despin", spin: 0.42 } },
   catching: { ship: { catch: BLOCK } },
   "home with a full hold and dry tanks": {

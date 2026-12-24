@@ -8,7 +8,7 @@ import { type Drawing, INK, Ink, Sketch } from "./ink";
 import { drawLights } from "./pages/lights";
 import { drawMain } from "./pages/main";
 import { drawRepair, REPAIR_PAGES } from "./pages/repair";
-import { drawBeam, drawHoldOrCrew, drawHoldOrFace, drawTanks } from "./pages/sides";
+import { drawBeam, drawHoldOrCrew, drawCuttersRight, drawTanks } from "./pages/sides";
 import { softkeyName } from "./softkeys";
 
 /** A screen is looked over for changes this often, ms; the other seat's, less often. */
@@ -170,7 +170,7 @@ function pagesOf(seat: Seat, planeOf: (name: string) => ScreenPlane | null): [st
     [`Screen · ${side} · Left`, page(WIDTH.side, seat === "pilot" ? drawTanks : drawBeam)],
     [
       `Screen · ${side} · Right`,
-      page(WIDTH.side, seat === "pilot" ? drawHoldOrCrew : drawHoldOrFace),
+      page(WIDTH.side, seat === "pilot" ? drawHoldOrCrew : drawCuttersRight),
     ],
     [`Screen · ${side} · Lights`, page(WIDTH.main, drawLights)],
     ...repair,

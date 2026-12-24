@@ -343,7 +343,7 @@ impl World {
 
     /// What the Meridian may spend on repairs: the board's nickel-iron and the
     /// campaign's spares, or nothing once she is departing.
-    fn stock(&self) -> RepairStock {
+    pub(super) fn stock(&self) -> RepairStock {
         if self.mission.on_station() {
             let spares = self.campaign.ledger().spares;
             RepairStock {
@@ -518,7 +518,7 @@ mod tests {
     use crate::game::maintenance::FaultKind;
     use crate::game::world::test_support::*;
     use crate::protocol::{
-        Circuit, CutterJob, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage,
+        Blocked, Circuit, CutterJob, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage,
         SystemStatus,
     };
 
@@ -594,6 +594,24 @@ mod tests {
         assert!(film > 0.01 && frost == 0.0 && grit == 0.0, "{:?}", optics.deposits);
         let SystemPage::Jets(jets) = tug.systems.page(TugSystem::Jets) else { panic!() };
         assert!(jets.duty > 0.5 && jets.temps[0] > 320.0, "holding the beam on its spot works the jets");
+    }
+
+    #[test]
+    fn the_auto_cutter_rests_a_hot_heat_sink_and_finishes_the_block() {
+        let mut world = world();
+        join(&mut world, P1);
+        // A small sink, so one nickel-iron block fills it.
+        ship_mut(&mut world, P1).systems.set_fit(Fit::STOCK.scaled(0.3, 1.0));
+        let rock = nearest_rock(&world, Resource::Iron);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 30.0);
+        start_cut(&mut world, P1, rock);
+        let resting = |w: &World| ship(w, P1).blocked == Some(Blocked::Cooling);
+        assert!(step_until(&mut world, 120.0, resting), "the sink never filled");
+        assert!(ship(&world, P1).effects.cutter_power > 0.9, "the beam stops before the derate weakens it");
+        assert!(step_until(&mut world, 60.0, |w| ship(w, P1).beam_on), "the sink cooled and the beam stayed off");
+        // Firing on at the power the radiators can carry would never clear the kerf.
+        assert!(step_until(&mut world, 600.0, |w| w.rocks.blocks().count() > 0), "no block came free");
     }
 
     #[test]

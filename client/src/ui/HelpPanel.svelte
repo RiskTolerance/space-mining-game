@@ -40,6 +40,7 @@
   const CUT: Control[] = [
     { keys: ["F"], action: "scan the rock you look at" },
     { keys: ["1 2 3"], action: "cut a block" },
+    { keys: ["4"], action: "craze an ice face · call it done" },
     { keys: ["Space"], action: "fire the beam · despin pulses" },
     { keys: ["C"], action: "auto-cutter on or off" },
     { keys: ["G"], action: "despin the nearest block" },

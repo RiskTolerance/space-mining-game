@@ -1,6 +1,8 @@
 import * as THREE from "three";
 
 import type { AsteroidState } from "../net/protocol/AsteroidState";
+import type { CutMarkState } from "../net/protocol/CutMarkState";
+import type { HarvestSite } from "../net/protocol/HarvestSite";
 import { MAX_CUTS, type ScarUniforms } from "./rock-material";
 
 /** A fresh kerf's glow falls by e in this long, s. */
@@ -10,6 +12,8 @@ const COLD = 0.01;
 /** Scars narrower or wider than this (radians) are clamped: a sliver, or half the rock. */
 const MIN_REACH = 0.03;
 const MAX_REACH = 1.2;
+/** The bare patch a cracked ice face leaves is this far across from its middle, m. */
+const FACE_REACH = 12;
 
 const _ray = new THREE.Ray();
 const _a = new THREE.Vector3();
@@ -21,13 +25,16 @@ const _dir = new THREE.Vector3();
 /**
  * One rock's scars, from the server's cut marks: where each block came off,
  * how far the scar reaches, and how hot its kerf still is. Scars already
- * there when the rock is first seen start cold; new ones glow and cool.
+ * there when the rock is first seen start cold; new ones glow and cool. An
+ * ice face the crew has cracked is a scar too: the fresh ice under the rubble.
  */
 export class RockScars {
   private readonly uniforms: ScarUniforms | undefined;
   /** The rock's shape (object space, about a unit across), to size scars on. */
   private readonly shape: THREE.BufferGeometry;
   private state: AsteroidState | null = null;
+  private faces: readonly HarvestSite[] | undefined;
+  private marks: readonly CutMarkState[] = [];
   /** When each scar appeared (s, `now`'s clock), by its position. */
   private readonly born = new Map<string, number>();
   /** How far out the drawn surface is along each scar, in rock radii, by its position. */
@@ -39,14 +46,16 @@ export class RockScars {
     this.shape = shape;
   }
 
-  /** Takes the rock's latest state, and cools its scars to `now` (s). */
-  update(state: AsteroidState, now: number): void {
+  /** Takes the rock's latest state and its cracked faces, and cools its scars to `now` (s). */
+  update(state: AsteroidState, faces: readonly HarvestSite[] | undefined, now: number): void {
     const u = this.uniforms;
     if (!u) return;
-    if (state !== this.state) {
+    if (state !== this.state || faces !== this.faces) {
       const first = this.state === null;
       this.state = state;
-      const cuts = state.cuts.slice(-MAX_CUTS);
+      this.faces = faces;
+      const cracked = (faces ?? []).map((face) => ({ at: face.at, radius: FACE_REACH }));
+      const cuts = (this.marks = [...state.cuts, ...cracked].slice(-MAX_CUTS));
       const keep = new Set<string>();
       cuts.forEach((cut, i) => {
         const key = cut.at.join(",");
@@ -74,7 +83,7 @@ export class RockScars {
     if (!this.hot) return;
 
     let hot = false;
-    state.cuts.slice(-MAX_CUTS).forEach((cut, i) => {
+    this.marks.forEach((cut, i) => {
       const age = now - (this.born.get(cut.at.join(",")) ?? -Infinity);
       const heat = Math.exp(-age / COOLING);
       u.uCutHeat.value[i] = heat > COLD ? heat : 0;

@@ -134,6 +134,7 @@ const BEAM_BLOCKED: Record<Blocked, string> = {
   outOfArc: "BEAM PAUSED · TURN NOSE",
   rockSpent: "ROCK SPENT · STOP CUT",
   unsteady: "BEAM PAUSED · BOOSTING",
+  cooling: "HEAT SINK HOT · BEAM WAITS",
 };
 
 function beam({ myShip }: Situation): Warning[] {

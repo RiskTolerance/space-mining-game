@@ -5,6 +5,7 @@ import {
   type Box,
   CLEAR_RADIUS,
   clearOfReadouts,
+  CRAZE_TEXT,
   KERF_HALF,
   KERF_TEXT,
   NUMBERS,
@@ -23,6 +24,7 @@ const BOXES: Box[] = [
   ...WARNINGS,
   SCALE,
   SCALE_TEXT,
+  CRAZE_TEXT,
   KERF_TEXT,
   { x: -KERF_HALF, y: -KERF_HALF, width: 2 * KERF_HALF, height: 2 * KERF_HALF },
 ];
@@ -75,12 +77,21 @@ describe("the windscreen's layout", () => {
       b.x + b.width <= a.x ||
       a.y + a.height <= b.y ||
       b.y + b.height <= a.y;
-    // The docking scale and the kerf never show together.
+    // The docking scale, the kerf and the line about an ice face never show together.
     for (const set of [
       [NUMBERS.left, NUMBERS.right, ...WARNINGS, SCALE, SCALE_TEXT],
       [NUMBERS.left, NUMBERS.right, ...WARNINGS, KERF_TEXT, BOXES.at(-1)!],
+      [NUMBERS.left, NUMBERS.right, ...WARNINGS, CRAZE_TEXT],
     ]) {
       set.forEach((a, i) => set.slice(i + 1).forEach((b) => expect(apart(a, b)).toBe(true)));
+    }
+  });
+
+  it("keeps the numbers, and what an ice face gives, at eleven pixels or more", () => {
+    for (const [w, h] of WINDOWS) {
+      const scale = visorScale(h, fov(w, h));
+      expect(20 * scale).toBeGreaterThan(11);
+      expect(CRAZE_TEXT.height * scale).toBeGreaterThan(11);
     }
   });
 

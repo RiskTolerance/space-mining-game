@@ -7,9 +7,9 @@
 //! at three places:
 //!
 //! - [`World::skip_time`] runs once when the crew waits. A system that lives
-//!   through the skipped days (the tugs' overhaul, the harvesters' refinery)
-//!   adds its step there, and whatever its step brings in to [`World::wait_brings`], which
-//!   the crew's preview reads.
+//!   through the skipped days (the drones and the refinery, the tugs'
+//!   overhaul) has its step there, and whatever its step brings in or uses is
+//!   in [`World::wait_brings`], which the crew's preview reads.
 //! - [`World::board_notes`] lists the rows under the board's lines. A system
 //!   adds a [`BoardNote`] of its own.
 //! - [`World::departure_blocks`] lists reasons the Meridian can't leave. While
@@ -17,10 +17,12 @@
 
 use super::World;
 use super::docking::Dock;
+use super::harvest::forecast;
 use super::ship::PROPELLANT_CAPACITY;
 use crate::game::burn_window::{BurnWindow, Event, Inputs, LineResult, Outcome, TONNES_PER_KILOTONNE};
 use crate::game::campaign::{Campaign, FailureChoice, Lines, Phase, StageId};
 use crate::game::cutter::Material;
+use crate::game::harvesters::{HarvestProjection, Limit, ProjectedDay};
 use crate::game::mid_belt;
 use crate::game::rocks::RockEvent;
 use crate::protocol::{
@@ -45,6 +47,11 @@ struct TimeSkip {
 /// An amount on a line as the board shows it: every line in tonnes.
 fn tonnes(line: Line, amount: f64) -> f64 {
     if line == Line::Water { amount * TONNES_PER_KILOTONNE } else { amount }
+}
+
+/// `t` as a note on the board shows it: to a tenth when there's little of it.
+fn round_tonnes(t: f64) -> String {
+    if t < 100.0 { format!("{t:.1}") } else { format!("{t:.0}") }
 }
 
 /// Standard tonnes in a block, on its line.
@@ -141,9 +148,10 @@ impl World {
         }
         self.outlook_in = OUTLOOK_INTERVAL;
         // Settled on a copy of the campaign, exactly as a real departure is.
-        let outcome = self.mission.window.outcome(LeaveReason::Voted, self.held() + self.in_holds());
+        let outcome = self.mission.window.outcome(LeaveReason::Voted, self.held() + self.on_the_way());
         let leave = settle(&mut self.campaign.clone(), &outcome);
-        Some(ServerMsg::Outlook { waits: self.wait_previews(), leave })
+        let harvest = self.project_harvest();
+        Some(ServerMsg::Outlook { waits: self.wait_previews(&harvest), leave, harvest: forecast(&harvest) })
     }
 
     /// Steps the burn window and acts on what the crew or the calendar decided.
@@ -158,7 +166,7 @@ impl World {
         let input = Inputs {
             dt,
             held: self.held(),
-            in_holds: self.in_holds(),
+            in_holds: self.on_the_way(),
             crew: &crew,
             idle: &idle,
             docked: self.tugs_away().is_empty(),
@@ -193,10 +201,15 @@ impl World {
             notes.push(BoardNote { label: label.into(), value, detail: detail.into(), caution });
         };
         let plan = self.mission.window.plan();
-        if plan.waits {
-            let today = mid_belt::loose_ice_per_day(self.quota_scale) * plan.density(self.mission.window.day());
-            let rate = format!("{:.1} t a day", today * TONNES_PER_KILOTONNE);
-            note("Ice drones", rate, "gather loose ice while you wait, less as the belt spreads", false);
+        let harvest = self.harvest.board();
+        let faces = format!("{} cracked {}", harvest.faces, if harvest.faces == 1 { "face" } else { "faces" });
+        let rate = format!("{} t a day", round_tonnes(harvest.supply * TONNES_PER_KILOTONNE));
+        let work = format!("{faces}, about {:.0} days of ice", harvest.backlog_days.ceil());
+        match harvest.limit {
+            Limit::Off => {}
+            Limit::Faces => note("Ice drones", "idle".into(), "no loose ice left: craze the faces of ice rocks", true),
+            Limit::Refinery => note("Ice drones", rate, &work, false),
+            Limit::Drones => note("Ice drones", rate, &format!("{work}; the trips are long"), false),
         }
         let adrift = self.rocks.blocks().filter(|(_, b)| b.towed_by.is_none()).count();
         if adrift > 0 {
@@ -223,17 +236,17 @@ impl World {
         Vec::new()
     }
 
-    /// HOOK. What a wait of `days` from window day `from_day` adds to the
-    /// stores, less what it uses. The preview shows this and `skip_time`
+    /// HOOK. What a wait adds to the stores, less what it uses, given the
+    /// harvest at the end of it. The preview shows this and `skip_time`
     /// applies the same, so a system that gathers or spends during a wait
     /// changes both.
-    fn wait_brings(&self, from_day: f64, days: f64) -> Lines {
+    fn wait_brings(&self, harvest: &ProjectedDay) -> Lines {
         let mut brings = self.in_holds();
         for (_, block) in self.rocks.blocks().filter(|(_, b)| b.towed_by.is_none()) {
             brings += block_lines(block.resource, block.mass, block.grade);
         }
         let top_up: f64 = self.ships.values().map(|s| (PROPELLANT_CAPACITY - s.propellant).max(0.0)).sum();
-        brings.water += mid_belt::loose_ice(self.mission.window.plan(), self.quota_scale, from_day, days);
+        brings.water += harvest.water - self.harvest.water();
         brings.water -= self.propellant_water(top_up);
         brings.nickel_iron -= self.overhaul_bill().nickel_iron;
         brings
@@ -243,22 +256,25 @@ impl World {
     /// come in before anything reads the belt, and the belt moves last. The
     /// window has already moved its own day.
     ///
-    /// - The harvesters' `advance` replaces `loose_ice`, and their `set_intake`
-    ///   and `relay` belong after `spread_belt`.
-    fn skip_time(&mut self, from_day: f64, days: f64) {
+    /// The drones and the refinery work the belt as it was laid, spreading as
+    /// they go. The tugs are overhauled while they lie docked.
+    pub(super) fn skip_time(&mut self, from_day: f64, days: f64) {
         let window = &self.mission.window;
         let skip = TimeSkip { from_day, days, spread: [window.spread_on(from_day), window.spread_on(from_day + days)] };
         let before = self.held();
 
         self.stow_tugs();
         self.overhaul();
+        let window = &self.mission.window;
+        self.harvest.advance(days, |t| window.spread_on(from_day + t));
+        self.spread_belt(skip.spread[1]);
+        // The tugs fill up last, from everything the days brought in.
+        let mut top_up = 0.0;
         for ship in self.ships.values_mut() {
-            self.mission.propellant_issued += (PROPELLANT_CAPACITY - ship.propellant).max(0.0);
+            top_up += (PROPELLANT_CAPACITY - ship.propellant).max(0.0);
             ship.propellant = PROPELLANT_CAPACITY;
         }
-        self.mission.brought_in.water +=
-            mid_belt::loose_ice(self.mission.window.plan(), self.quota_scale, skip.from_day, skip.days);
-        self.spread_belt(skip.spread);
+        self.issue_propellant(top_up);
         self.campaign.research_days(skip.days).expect("a stop is under way");
 
         let (after, plan) = (self.held(), self.mission.window.plan());
@@ -278,16 +294,21 @@ impl World {
         self.outlook_in = 0.0;
     }
 
-    /// Lays the belt out for the swarm growing from one spread to another. The
-    /// Meridian drifts with the debris around her, so she stays put and
-    /// everything else moves out from her. Drones bring in the blocks adrift.
-    pub(super) fn spread_belt(&mut self, [from, to]: [f64; 2]) {
-        let fixed = self.mothership.position;
+    /// Lays the belt out for the swarm grown to the spread `to`. The Meridian
+    /// drifts with the debris around her, so she stays put and everything
+    /// else moves out from her, cracked faces with their rocks. Drones bring
+    /// in the blocks adrift.
+    pub(super) fn spread_belt(&mut self, to: f64) {
+        let (from, fixed) = (self.harvest.laid_spread(), self.mothership.position);
         for event in self.rocks.relay(from, to, fixed) {
             if let RockEvent::Recovered(b) = event {
-                self.mission.brought_in += block_lines(b.resource, b.mass, b.grade);
+                self.bring_in(block_lines(b.resource, b.mass, b.grade));
             }
         }
+        let rocks = &self.rocks;
+        self.harvest.relay(to, |site| {
+            rocks.parent(site.rock).map_or(site.position, |rock| rock.position + rock.orientation() * site.frame.at)
+        });
         for landmark in &mut self.landmarks {
             landmark.position = fixed + (landmark.position - fixed) * (to / from);
         }
@@ -300,6 +321,7 @@ impl World {
         for ship in self.ships.values_mut() {
             ship.dock = Dock::Docked;
             ship.stop_cutting();
+            self.harvest.deposit(Lines::from(ship.haul).water);
             for r in Resource::ALL {
                 ship.delivered[r] += ship.haul[r];
                 self.mission.delivered[r] += ship.haul[r];
@@ -310,10 +332,12 @@ impl World {
         }
     }
 
-    /// The burn: everyone is reeled in, holds and all, and the campaign settles
-    /// what the departure costs.
+    /// The burn: every tug and drone is called in with what it carries, and
+    /// the campaign settles what the departure costs. Loose ice still on the
+    /// faces is left behind.
     fn leave(&mut self, outcome: &Outcome) {
         self.stow_tugs();
+        self.harvest.recall();
         self.mission.departure = Some(settle(&mut self.campaign, outcome));
         self.start_departure();
     }
@@ -325,19 +349,35 @@ impl World {
         propellant * self.quota_scale / TONNES_PER_KILOTONNE
     }
 
-    /// The Meridian's stores, before the water line is stopped at empty.
-    fn stores(&self) -> Lines {
-        let m = &self.mission;
-        let mut stores = m.window.plan().carried + Lines::from(m.delivered) + m.brought_in;
-        stores.water -= self.propellant_water(m.propellant_issued);
-        stores.nickel_iron -= m.repair_iron;
-        stores
+    /// Pumps `propellant` tonnes into the tugs, out of the tanks. Tugs always
+    /// get propellant, so water can run out but never go below nothing.
+    pub(super) fn issue_propellant(&mut self, propellant: f64) {
+        self.mission.propellant_issued += propellant;
+        self.harvest.draw(self.propellant_water(propellant));
     }
 
-    /// What the Meridian holds on each line. Tugs always get propellant, so
-    /// water can run out but never go below nothing.
+    /// Adds `lines` to the Meridian's stores: water to the tanks, the rest to
+    /// what this stop has brought in.
+    pub(super) fn bring_in(&mut self, lines: Lines) {
+        self.harvest.deposit(lines.water);
+        self.mission.brought_in += Lines { water: 0.0, ..lines };
+    }
+
+    /// What the Meridian holds on each line. The water is what's in the
+    /// harvest's tanks, which hauled ice goes into and propellant comes out of.
     pub(super) fn held(&self) -> Lines {
-        self.stores().positive()
+        let m = &self.mission;
+        let mut stores = m.window.plan().carried + Lines::from(m.delivered) + m.brought_in;
+        stores.nickel_iron -= m.repair_iron;
+        Lines { water: self.harvest.water(), ..stores }
+    }
+
+    /// What the burn still brings in: the tugs' holds, and the ice the drones
+    /// and the refinery have in hand.
+    fn on_the_way(&self) -> Lines {
+        let mut lines = self.in_holds();
+        lines.water += self.harvest.in_hand();
+        lines
     }
 
     /// What is in the tugs' holds, crewed or not.
@@ -396,16 +436,16 @@ impl World {
 
     /// One preview for each whole number of days the window allows, then the
     /// wait that reaches the close.
-    fn wait_previews(&self) -> Vec<WaitPreview> {
+    pub(super) fn wait_previews(&self, harvest: &HarvestProjection) -> Vec<WaitPreview> {
         let longest = self.mission.window.longest_wait();
         let whole = (1..).map(f64::from).take_while(|&days| days < longest);
-        whole.chain([longest]).map(|days| self.preview_wait(days)).collect()
+        whole.chain([longest]).map(|days| self.preview_wait(days, harvest)).collect()
     }
 
-    fn preview_wait(&self, days: f64) -> WaitPreview {
-        let window = &self.mission.window;
-        let preview = window.preview_wait(days);
-        let held = (self.stores() + self.wait_brings(window.day(), preview.days)).positive();
+    fn preview_wait(&self, days: f64, harvest: &HarvestProjection) -> WaitPreview {
+        let preview = self.mission.window.preview_wait(days);
+        let harvest = harvest.after(preview.days);
+        let held = (self.held() + self.wait_brings(harvest)).positive();
         WaitPreview {
             days: preview.days,
             days_left: preview.days_left,
@@ -421,6 +461,7 @@ impl World {
                 })
                 .collect(),
             forces_burn: preview.forces_burn,
+            faces: harvest.delivered.iter().map(|&kt| (tonnes(Line::Water, kt) * 10.0).round() / 10.0).collect(),
         }
     }
 
@@ -453,7 +494,7 @@ mod tests {
         for &line in window.plan().lines() {
             brought[line] = (window.plan().target(line, window.day()) * share - held[line]).max(0.0);
         }
-        world.mission.brought_in += brought;
+        world.bring_in(brought);
     }
 
     /// P1 and P2 aboard one docked tug, a tick into the stop.
@@ -482,6 +523,7 @@ mod tests {
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 50.0);
         cut_block(&mut world, P1, rock);
+        crack_face(&mut world, P1, rock);
         load(&mut world, P1, Tonnes { ice: 40.0, iron: 0.0, platinum: 12.0 });
         ship_mut(&mut world, P1).propellant = 2.0;
         ship_mut(&mut world, P1).dock = Dock::Docked;
@@ -491,7 +533,8 @@ mod tests {
 
         let before = world.board_state();
         world.propose_wait(P1, 12.0).unwrap();
-        let preview = world.preview_wait(12.0);
+        let preview = world.preview_wait(12.0, &world.project_harvest());
+        assert!((3_500.0..4_700.0).contains(&preview.faces[0]), "the drones empty the face: {:?}", preview.faces);
         world.step(DT);
 
         let after = world.board_state();
@@ -600,7 +643,7 @@ mod tests {
         let holds = world.board_state().leave_holds;
         assert_eq!(holds.len(), 3);
         let Hold::BelowFloor { line: Line::Water, short } = holds[0] else { panic!("{holds:?}") };
-        assert!((short - 120.0).abs() < 1e-6, "60 t aboard of the 180 t floor");
+        assert!((short - 6_600.0).abs() < 1e-6, "3,000 t aboard of the 9,600 t floor");
         assert!(!world.vote_leave(P1, true));
         stock(&mut world, 0.61);
         world.step(DT);
@@ -687,8 +730,8 @@ mod tests {
         let mut world = pair();
         ship_mut(&mut world, P1).propellant = 8.0;
         steps(&mut world, 3.0);
-        assert!((held(&world, Line::Water) - 50.0).abs() < 1e-6);
-        world.mission.propellant_issued = 500.0;
+        assert!((held(&world, Line::Water) - 2_990.0).abs() < 1e-6);
+        world.harvest.draw(2.985);
         ship_mut(&mut world, P1).propellant = 8.0;
         steps(&mut world, 3.0);
         assert_eq!(held(&world, Line::Water), 0.0);
@@ -700,7 +743,7 @@ mod tests {
         let mut world = pair();
         load(&mut world, P1, Tonnes { ice: 25.0, iron: 10.0, platinum: 5.0 });
         steps(&mut world, 3.0);
-        assert!((held(&world, Line::Water) - 85.0).abs() < 1e-6);
+        assert!((held(&world, Line::Water) - 3_025.0).abs() < 1e-6);
         assert!((held(&world, Line::NickelIron) - 10.0).abs() < 1e-9);
         assert!((held(&world, Line::PgmOre) - 5.0).abs() < 1e-9);
     }
@@ -734,19 +777,19 @@ mod tests {
         world.vote_leave(P2, true);
         world.step(DT);
         let left = world.mission.departure.clone().unwrap();
-        assert!((left.shield_loan - promised.shield_loan).abs() < 1e-5, "{left:?} against {promised:?}");
-        assert!(left.lines.iter().zip(&promised.lines).all(|(a, b)| (a.owed - b.owed).abs() < 1e-5));
+        assert!((left.shield_loan - promised.shield_loan).abs() < 1e-3, "{left:?} against {promised:?}");
+        assert!(left.lines.iter().zip(&promised.lines).all(|(a, b)| (a.owed - b.owed).abs() < 1e-3));
         assert_eq!((left.reason, left.ended, left.late_days), (LeaveReason::Voted, false, 0.0));
-        assert!((left.shield_loan - 75.0).abs() < 1e-3);
+        assert!((left.shield_loan - 4_900.0).abs() < 0.1, "a quarter of the leg's 19,600 t");
         assert!(left.lines.iter().all(|l| l.standing == Standing::BetweenFloorAndTarget && l.surplus == 0.0));
-        assert!((left.lines[1].owed - 30.0).abs() < 1e-9);
+        assert!((left.lines[1].owed - 18.75).abs() < 1e-9);
 
         step_until(&mut world, 60.0, |w| w.mission.on_station());
         world.step(DT);
         let board = world.board_state();
-        assert!((board.lines[0].target - 375.0).abs() < 1e-2 && (board.lines[1].target - 150.0).abs() < 1e-9);
-        assert!((board.lines[1].floor - 72.0).abs() < 1e-9, "what's owed never raises a floor");
-        assert!(board.notes.iter().any(|n| n.label == "Shield loan" && n.value == "75 t"));
+        assert!((board.lines[0].target - 24_500.0).abs() < 0.2 && (board.lines[1].target - 93.75).abs() < 1e-9);
+        assert!((board.lines[1].floor - 45.0).abs() < 1e-9, "what's owed never raises a floor");
+        assert!(board.notes.iter().any(|n| n.label == "Shield loan" && n.value == "4900 t"));
     }
 
     #[test]
@@ -778,7 +821,7 @@ mod tests {
         assert!((left.waited - 60.0).abs() < 1e-5);
         step_until(&mut world, 60.0, |w| w.mission.on_station());
         assert_eq!(world.campaign.ledger().history.len(), 1, "a new expedition");
-        assert!((held(&world, Line::Water) - 60.0).abs() < 1e-9 && world.board_state().day == 0.0);
+        assert!((held(&world, Line::Water) - 3_000.0).abs() < 1e-9 && world.board_state().day == 0.0);
     }
 
     #[test]
@@ -788,14 +831,14 @@ mod tests {
         world.vote_wait(P2, true);
         world.step(DT);
         // Metal and ore are in; water is at its floor, further under its risen target than one loan covers.
-        world.mission.brought_in = Lines { water: 0.121, nickel_iron: 120.0, pgm_ore: 90.0, ..Lines::ZERO };
+        world.bring_in(Lines { water: 6.65, nickel_iron: 75.0, pgm_ore: 70.0, ..Lines::ZERO });
         world.step(DT);
         world.vote_leave(P1, true);
         world.vote_leave(P2, true);
         world.step(DT);
         let left = world.mission.departure.clone().unwrap();
         assert!((left.late_days - 32.5).abs() < 0.1, "{left:?}");
-        assert!((left.shield_loan - 119.0).abs() < 0.1, "the loan tops the tanks up to the day-0 water");
+        assert!((left.shield_loan - 9_950.0).abs() < 1.0, "the loan tops the tanks up to the day-0 water");
         step_until(&mut world, 60.0, |w| w.mission.on_station());
         let board = world.board_state();
         assert!((board.day - left.late_days).abs() < 1e-3 && board.spread > 1.9);
@@ -810,9 +853,15 @@ mod tests {
         let at = |quota_scale: f64| {
             let mut world = World::new(WorldConfig { seed: 1, quota_scale });
             world.add_player(P1);
+            fly_out(&mut world, P1);
+            let rock = nearest_rock(&world, Resource::Ice);
+            hold_still(&mut world, rock);
+            face_rock(&mut world, P1, rock, 50.0);
+            crack_face(&mut world, P1, rock);
+            ship_mut(&mut world, P1).dock = Dock::Docked;
             ship_mut(&mut world, P1).propellant = 8.0;
             steps(&mut world, 3.0);
-            let wait = world.preview_wait(20.0);
+            let wait = world.preview_wait(20.0, &world.project_harvest());
             wait.lines.iter().flat_map(|l| [l.floor, l.target, l.held]).collect::<Vec<_>>()
         };
         for (whole, tenth) in at(1.0).into_iter().zip(at(0.1)) {

@@ -6,7 +6,7 @@ import type { Vec3 } from "./Vec3";
 /**
  * Something that happened this tick at a rock, or to a tug's hull.
  */
-export type MiningEvent = { "kind": "segmentCut", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "glazed", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "blockFreed", ship: EntityId, rock: EntityId, block: EntityId, at: Vec3, } | { "kind": "despun", ship: EntityId, block: EntityId, } | { "kind": "outOfReach", ship: EntityId, block: EntityId, } | { "kind": "caught", ship: EntityId, block: EntityId, at: Vec3, } | { "kind": "lost", block: EntityId, } | { "kind": "impact", ship: EntityId, with: Obstacle, 
+export type MiningEvent = { "kind": "segmentCut", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "glazed", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "blockFreed", ship: EntityId, rock: EntityId, block: EntityId, at: Vec3, } | { "kind": "despun", ship: EntityId, block: EntityId, } | { "kind": "outOfReach", ship: EntityId, block: EntityId, } | { "kind": "caught", ship: EntityId, block: EntityId, at: Vec3, } | { "kind": "lost", block: EntityId, } | { "kind": "faceCracked", ship: EntityId, rock: EntityId, at: Vec3, water: number, } | { "kind": "impact", ship: EntityId, with: Obstacle, 
 /**
  * The rock or block struck.
  */

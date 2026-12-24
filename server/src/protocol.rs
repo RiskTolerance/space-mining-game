@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -80,6 +80,9 @@ pub enum ClientMsg {
         focus: f64,
         /// Despinning: where pulses land, as an offset from the block's centre, world axes.
         aim: Vec3,
+        /// Crazing: the cell the beam heats, as `[row, column]` from the
+        /// face's top left (see [`CrazeState`]).
+        cell: [u8; 2],
     },
     /// Starts or stops a cutter job. From whoever works the cutter seat.
     CutterJob { job: CutterJob },
@@ -174,7 +177,14 @@ pub enum ServerMsg {
         waits: Vec<WaitPreview>,
         /// How the stop would end if the Meridian left now.
         leave: DepartureState,
+        /// How the cracked ice faces fare if the crew waits to the close.
+        harvest: HarvestForecast,
     },
+    /// The cracked ice faces and the drones that work them. Sent after
+    /// [`ServerMsg::Field`] and whenever a face or a drone's phase changes,
+    /// which is seldom: between two of these, everything about a drone
+    /// follows from the tick.
+    Harvest(HarvestState),
     /// World state as of `tick`. Sent every tick.
     Snapshot {
         tick: u32,
@@ -182,7 +192,7 @@ pub enum ServerMsg {
         players: Vec<PlayerState>,
         /// Every tug, crewed or not.
         ships: Vec<ShipState>,
-        /// Only asteroids that changed this tick (a block came off). Rocks
+        /// Only asteroids that changed this tick (a block came off, or an ice face cracked). Rocks
         /// never go away; one with nothing left is worked out.
         asteroids: Vec<AsteroidState>,
         /// Every freed block still in the field; their motion is in `entities`.
@@ -226,7 +236,13 @@ pub enum CutterJob {
     Kerf { rock: EntityId, block: u32 },
     /// Despin a freed block. A cut moves on to despinning its block by itself.
     Despin { block: EntityId },
-    /// Stop the job. A half-cut block is given up.
+    /// Craze the face of `rock` that the last scan read, so that the drones can
+    /// harvest its ice. Refused unless [`CutterState::craze_check`] is `Ready`.
+    Craze { rock: EntityId },
+    /// Call the face being crazed done, at the share that is loose now.
+    /// Refused below `Rules.min_loose`. More loose ice is more water.
+    Finish,
+    /// Stop the job. A half-cut block or a half-crazed face is given up.
     Stop,
     /// Hand the beam to the auto-cutter (about 60% of a skilled cutter's
     /// pace), or take it back.
@@ -280,6 +296,18 @@ pub struct Rules {
     /// The nose follows the line of sight only while the thrust along it
     /// (thrust · aim, thrust at most 1) is above this.
     pub min_thrust_to_turn: f64,
+    /// Share of an ice face that has to be loose before the face counts as
+    /// cracked, 0–1.
+    pub min_loose: f64,
+    /// Where each drone lies when it has nothing to fetch, by its place in
+    /// [`HarvestState::drones`], in the mothership's local frame. A drone in
+    /// its cell points along the mothership's nose with its roof to starboard,
+    /// and lifts straight off that way.
+    pub drone_cells: Vec<Vec3>,
+    /// The saddles at the ice intake where drones hand over their bags, in
+    /// the mothership's local frame. A drone on one lies as in its cell and
+    /// comes and goes from ahead.
+    pub drone_saddles: Vec<Vec3>,
 }
 
 /// What the cutter seat's controls can be set to.
@@ -464,6 +492,10 @@ pub struct AsteroidState {
     pub base_orientation: Quat,
     /// Where blocks came off, in the rock's own (unturned) frame, oldest first.
     pub cuts: Vec<CutMarkState>,
+    /// Ice faces the rock offers the drones in all, and how many are still to
+    /// crack. Zero for anything but ice.
+    pub faces: u32,
+    pub faces_left: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -577,7 +609,7 @@ pub struct CutterState {
     pub firing: bool,
     /// Why the beam can't reach its spot, if it can't.
     pub blocked: Option<Blocked>,
-    /// The rock being cut, or the block being despun.
+    /// The rock being cut or crazed, or the block being despun.
     pub target: Option<EntityId>,
     /// Kerf Line: which of the scan's blocks is being cut.
     pub block: Option<u32>,
@@ -621,6 +653,58 @@ pub struct CutterState {
     /// standoff takes, m/s², against `Rules.fine_pointing_accel`. Above it,
     /// the face comes round once a turn (a lathe cut).
     pub station_accel: f64,
+    /// The face being crazed.
+    pub craze: Option<CrazeState>,
+    /// Whether the ice face last scanned can be crazed. `None`: no scan, or
+    /// the rock isn't ice.
+    pub craze_check: Option<CrazeCheck>,
+}
+
+/// An ice face being crazed: an 8 × 8 grid of cells. Cracks grow where a hot
+/// cell meets a cold one, so the beam works every other cell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CrazeState {
+    /// The centre of the face, and the directions its rows and columns run,
+    /// world space. Row 0 is the top row, column 0 the leftmost.
+    pub centre: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    /// How wide a cell is, m.
+    pub cell_size: f64,
+    /// The cell under the beam, `[row, column]`.
+    pub cell: [u8; 2],
+    /// How much warmer each cell is than the ice around it, K, row by row.
+    pub heat: Vec<u8>,
+    /// The cells that have come loose: a byte for each row, its lowest bit
+    /// the leftmost column.
+    pub loose: Vec<u8>,
+    /// The cells with a volatile pocket under them, as `loose`.
+    pub pockets: Vec<u8>,
+    /// A pocket bursts once its cell is this warm, K.
+    pub burst_heat: f64,
+    /// Steam bursts so far. Each one blows some of the ice away.
+    pub bursts: u32,
+    /// Water the face would give the drones if it were called done now, t.
+    /// Zero while too little is loose.
+    pub water: f64,
+}
+
+/// Whether an ice face can be crazed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum CrazeCheck {
+    Ready,
+    /// The Meridian has no drones to harvest with.
+    NoDrones,
+    /// Every face the rock offers is cracked, or being crazed.
+    NoFacesLeft,
+    /// The ice here is already loose. The rock's other sides have faces left.
+    AlreadyCracked,
+    /// Another tug is crazing this face.
+    Taken,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -630,6 +714,7 @@ pub enum CutterMode {
     Idle,
     Kerf,
     Despin,
+    Crazing,
 }
 
 /// What the beam is doing to the face.
@@ -664,10 +749,12 @@ pub enum Blocked {
     OutOfRange,
     /// Further off the nose than the turret swings.
     OutOfArc,
-    /// The rock has nothing left to cut.
+    /// The rock has nothing left to cut, or no face left to craze.
     RockSpent,
     /// The pilot is boosting: the beam can't hold its spot.
     Unsteady,
+    /// The auto-cutter has stopped until the heat sink has cooled.
+    Cooling,
 }
 
 /// The free block nearest a tug's catch point, and whether it would be caught.
@@ -716,6 +803,8 @@ pub enum MiningEvent {
     Caught { ship: EntityId, block: EntityId, at: Vec3 },
     /// A block drifted out of the swarm and is gone.
     Lost { block: EntityId },
+    /// A tug cracked an ice face open: `water` tonnes for the drones to fetch.
+    FaceCracked { ship: EntityId, rock: EntityId, at: Vec3, water: f64 },
     /// A tug's hull struck something. A tug left leaning on what it struck
     /// doesn't report it again.
     Impact {
@@ -1018,6 +1107,9 @@ pub struct WaitPreview {
     pub lines: Vec<WaitLine>,
     /// The wait reaches the close, so the Meridian leaves straight after.
     pub forces_burn: bool,
+    /// What the drones hand over from each cracked face during the wait, t,
+    /// in the order of [`HarvestState::sites`].
+    pub faces: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
@@ -1103,6 +1195,116 @@ pub struct DepartureLine {
     pub surplus: f64,
     /// Added to the next stop's target.
     pub owed: f64,
+}
+
+/// The Meridian's harvest: every ice face cracked at this stop, and the
+/// drones that carry the ice to her intake. Amounts in t.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HarvestState {
+    /// The tick the drones' clocks are given at.
+    pub tick: u32,
+    pub limit: HarvestLimit,
+    /// The most water the refinery makes in a day.
+    pub refinery_rate: f64,
+    /// In the order they were cracked. A worked-out face stays on the list.
+    pub sites: Vec<HarvestSite>,
+    /// Every drone, by number. The first one lies in the first of `Rules.drone_cells`.
+    pub drones: Vec<HarvestDrone>,
+}
+
+/// What holds the harvest back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum HarvestLimit {
+    /// The Meridian has no drones, or has called them home to leave.
+    Off,
+    /// The refinery runs flat out; the drones could bring more.
+    Refinery,
+    /// The nearest face is too far away for the drones to keep the refinery fed.
+    Drones,
+    /// No cracked face has ice left.
+    Faces,
+}
+
+/// A cracked ice face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HarvestSite {
+    pub rock: EntityId,
+    /// The centre of the face, and the directions its rows and columns run,
+    /// in the rock's own (unturned) frame. The grid is [`CrazeState`]'s.
+    pub at: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    /// The cells that came loose, as [`CrazeState::loose`], and their share of the face, 0–1.
+    pub cells: Vec<u8>,
+    pub loose: f64,
+    /// What the face held when it was cracked.
+    pub water: f64,
+    /// Not yet claimed by a drone. A drone claims its load as it sets out, so
+    /// the ice still on the face is this plus the loads of the drones on
+    /// their way to it.
+    pub unclaimed: f64,
+    /// Handed over at the intake so far.
+    pub delivered: f64,
+    /// From the intake as the belt is laid now, m.
+    pub distance: f64,
+}
+
+/// One of the Meridian's harvester drones.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HarvestDrone {
+    pub phase: DronePhase,
+    /// The face of the drone's trip, as an index into [`HarvestState::sites`].
+    pub site: Option<u32>,
+    /// The saddle the drone is on, or set out from on this trip. `None`: the
+    /// drone set out from its cell.
+    pub saddle: Option<u32>,
+    /// Ice claimed at the face, or in the bag, t.
+    pub load: f64,
+    /// Seconds the phase takes in all, and seconds of it left at
+    /// [`HarvestState::tick`]. Both are zero while the drone is idle or holding.
+    pub takes: f64,
+    pub left: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DronePhase {
+    /// In its cell, with nothing to fetch.
+    Idle,
+    /// Flying to its face, from its cell or from the saddle it left.
+    Outbound,
+    /// Scooping loose ice into its bag.
+    Loading,
+    /// Flying to the intake with a full bag.
+    Inbound,
+    /// Off the intake with a full bag, waiting for a free saddle and for room
+    /// in the bunker.
+    Holding,
+    /// On a saddle, handing over its bag.
+    Unloading,
+    /// Flying from the intake to its cell: there is no more ice to fetch.
+    Stowing,
+}
+
+/// How the cracked ice faces fare if the crew waits to the close.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct HarvestForecast {
+    /// Days from now until the drones have claimed the last loose ice, or
+    /// `None` if the ice outlasts the window. Zero with no ice loose now.
+    pub dry: Option<f64>,
+    /// The same for each face, in the order of [`HarvestState::sites`].
+    pub faces_dry: Vec<Option<f64>>,
 }
 
 // Tug systems: what a crew sees and works while it keeps a tug running. The
@@ -1747,7 +1949,7 @@ mod tests {
         );
         assert_eq!(
             decode_text(
-                r#"{"type":"cutter","firing":true,"power":0.15,"sweep":2.0,"spot":0.1,"focus":50,"aim":[0,1,0]}"#
+                r#"{"type":"cutter","firing":true,"power":0.15,"sweep":2.0,"spot":0.1,"focus":50,"aim":[0,1,0],"cell":[2,5]}"#
             )
             .unwrap(),
             ClientMsg::Cutter {
@@ -1756,12 +1958,17 @@ mod tests {
                 sweep: 2.0,
                 spot: 0.1,
                 focus: 50.0,
-                aim: Vec3([0.0, 1.0, 0.0])
+                aim: Vec3([0.0, 1.0, 0.0]),
+                cell: [2, 5],
             }
         );
         assert_eq!(
             decode_text(r#"{"type":"cutterJob","job":{"kind":"kerf","rock":9,"block":2}}"#).unwrap(),
             ClientMsg::CutterJob { job: CutterJob::Kerf { rock: EntityId(9), block: 2 } }
+        );
+        assert_eq!(
+            decode_text(r#"{"type":"cutterJob","job":{"kind":"craze","rock":9}}"#).unwrap(),
+            ClientMsg::CutterJob { job: CutterJob::Craze { rock: EntityId(9) } }
         );
         assert_eq!(
             decode_text(r#"{"type":"cutterJob","job":{"kind":"stop"}}"#).unwrap(),
@@ -1821,7 +2028,7 @@ mod tests {
         );
 
         let welcome = ServerMsg::Welcome {
-            protocol_version: 8,
+            protocol_version: PROTOCOL_VERSION,
             player_id: PlayerId(2),
             tick_rate: 30,
             rules: Rules {
@@ -1843,19 +2050,23 @@ mod tests {
                 berth_speed: 5.0,
                 turn_rate: 4.0,
                 min_thrust_to_turn: 0.05,
+                min_loose: 0.75,
+                drone_cells: vec![Vec3([3.5, -29.0, 23.0])],
+                drone_saddles: vec![],
             },
         };
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":8,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":17,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
                 r#""catchPoint":[2.5,0.0,0.0],"catchReach":3.0,"catchSpeed":0.5,"catchTipSpeed":0.25,"#,
                 r#""finePointingAccel":0.15,"#,
                 r#""dockOffset":[0.0,0.0,10.0],"#,
-                r#""dockRange":40.0,"berths":[[1.0,2.0,3.0]],"berthSpeed":5.0,"turnRate":4.0,"minThrustToTurn":0.05}}"#
+                r#""dockRange":40.0,"berths":[[1.0,2.0,3.0]],"berthSpeed":5.0,"turnRate":4.0,"minThrustToTurn":0.05,"#,
+                r#""minLoose":0.75,"droneCells":[[3.5,-29.0,23.0]],"droneSaddles":[]}}"#
             )
         );
 
@@ -1875,6 +2086,8 @@ mod tests {
                 base_orientation: Quat([0.0, 0.0, 0.0, 1.0]),
                 shape: 3,
                 cuts: vec![CutMarkState { at: Vec3([0.0, 0.0, 8.0]), radius: 1.5 }],
+                faces: 0,
+                faces_left: 0,
             }],
             landmarks: vec![LandmarkState {
                 position: Vec3([4.0, 5.0, 6.0]),
@@ -1898,7 +2111,7 @@ mod tests {
                 r#"{"type":"field","tick":5,"asteroids":[{"id":9,"resource":"platinum","position":[1.0,2.0,3.0],"#,
                 r#""radius":8.0,"shape":3,"remaining":30.0,"workable":40.0,"mass":9000.0,"spinAxis":[0.0,1.0,0.0],"#,
                 r#""spinRate":0.01,"spinAngle":0.5,"baseOrientation":[0.0,0.0,0.0,1.0],"#,
-                r#""cuts":[{"at":[0.0,0.0,8.0],"radius":1.5}]}],"landmarks":[{"position":[4.0,5.0,6.0],"radius":200.0,"#,
+                r#""cuts":[{"at":[0.0,0.0,8.0],"radius":1.5}],"faces":0,"facesLeft":0}],"landmarks":[{"position":[4.0,5.0,6.0],"radius":200.0,"#,
                 r#""orientation":[0.0,0.0,0.0,1.0],"shape":{"squash":0.9,"stretch":1.1,"profile":1.6,"#,
                 r#""lobes":[{"centre":[1.0,0.0,0.0],"radii":[0.5,0.5,0.5]}],"#,
                 r#""cuts":[{"normal":[0.0,1.0,0.0],"offset":0.8}],"#,
@@ -2015,6 +2228,7 @@ mod tests {
                 spread: 2.7,
                 lines: vec![WaitLine { line: Line::Water, floor: 1.0, target: 2.0, held: 3.0 }],
                 forces_burn: true,
+                faces: vec![3500.0],
             }],
             leave: DepartureState {
                 reason: LeaveReason::Voted,
@@ -2025,14 +2239,52 @@ mod tests {
                 late_days: 0.0,
                 ended: false,
             },
+            harvest: HarvestForecast { dry: None, faces_dry: vec![Some(12.5)] },
         };
         assert_eq!(
             encoded(&outlook),
             concat!(
                 r#"{"type":"outlook","waits":[{"days":54.0,"daysLeft":0.0,"spread":2.7,"#,
-                r#""lines":[{"line":"water","floor":1.0,"target":2.0,"held":3.0}],"forcesBurn":true}],"#,
+                r#""lines":[{"line":"water","floor":1.0,"target":2.0,"held":3.0}],"forcesBurn":true,"#,
+                r#""faces":[3500.0]}],"#,
                 r#""leave":{"reason":"voted","day":6.0,"waited":6.0,"lines":[],"shieldLoan":75.0,"lateDays":0.0,"#,
-                r#""ended":false}}"#
+                r#""ended":false},"harvest":{"dry":null,"facesDry":[12.5]}}"#
+            )
+        );
+
+        let harvest = ServerMsg::Harvest(HarvestState {
+            tick: 9,
+            limit: HarvestLimit::Refinery,
+            refinery_rate: 700.0,
+            sites: vec![HarvestSite {
+                rock: EntityId(4),
+                at: Vec3([0.0, 0.0, 20.0]),
+                right: Vec3([1.0, 0.0, 0.0]),
+                up: Vec3([0.0, 1.0, 0.0]),
+                cells: vec![255, 254],
+                loose: 0.85,
+                water: 3967.0,
+                unclaimed: 3952.0,
+                delivered: 0.0,
+                distance: 640.0,
+            }],
+            drones: vec![HarvestDrone {
+                phase: DronePhase::Outbound,
+                site: Some(0),
+                saddle: None,
+                load: 15.0,
+                takes: 2560.0,
+                left: 12.5,
+            }],
+        });
+        assert_eq!(
+            encoded(&harvest),
+            concat!(
+                r#"{"type":"harvest","tick":9,"limit":"refinery","refineryRate":700.0,"#,
+                r#""sites":[{"rock":4,"at":[0.0,0.0,20.0],"right":[1.0,0.0,0.0],"up":[0.0,1.0,0.0],"#,
+                r#""cells":[255,254],"loose":0.85,"water":3967.0,"unclaimed":3952.0,"delivered":0.0,"#,
+                r#""distance":640.0}],"drones":[{"phase":"outbound","site":0,"saddle":null,"load":15.0,"#,
+                r#""takes":2560.0,"left":12.5}]}"#
             )
         );
     }

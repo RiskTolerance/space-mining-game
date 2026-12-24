@@ -2,7 +2,7 @@ import { Vector3 } from "three";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type Readout, readoutsOf, timeToGo } from "./readouts";
-import { BLOCK, cab, rock, SCAN, situation, type TugLike } from "./testing";
+import { BLOCK, cab, CRAZE, ICE, iceRock, rock, SCAN, situation, type TugLike } from "./testing";
 
 const sides = (like: TugLike) => {
   const { left, right } = readoutsOf(cab(like));
@@ -88,6 +88,53 @@ describe("the windscreen's readouts", () => {
     expect(hold(50).tone).toBe("nominal");
   });
 
+  it("give a cutter how much of an ice face is loose, and what the face gives", () => {
+    const at = (cutting: TugLike["cutting"], like: TugLike = {}) =>
+      readoutsOf(
+        cab({
+          seat: "cutter",
+          s: { scan: ICE },
+          target: iceRock(48),
+          cutting: { mode: "crazing", auto: false, standoff: 48, focalBand: [0, 0], ...cutting },
+          ...like,
+        }),
+      );
+    const calm = { ...CRAZE, bursts: 0, pockets: [] };
+    const early = at({ progress: 0.43, craze: calm });
+    expect(words(early.left)).toEqual(["LOOSE", "43", "%", "NEEDS 75 %", "ink"]);
+    expect(early.right).toMatchObject({ label: "SPOT", foot: "HOLD 30–70", tone: "nominal" });
+    expect(early.craze).toBeNull();
+    const enough = at({ progress: 0.8, craze: { ...calm, water: 3734, bursts: 1 } });
+    expect(enough.left).toMatchObject({ foot: "4 · DONE", tone: "nominal" });
+    expect(enough.craze).toEqual({ text: "GIVES 3.7 kt · 1 BURST", tone: "nominal" });
+    const rest = at({ progress: 0.43, blocked: "cooling", craze: calm });
+    expect(rest.left).toMatchObject({ foot: "COOLING", tone: "caution" });
+    // Cell 42 is the aimed one: a pocket, and hot.
+    expect(at({ craze: CRAZE }).craze).toMatchObject({ tone: "caution" });
+    expect(at({ craze: CRAZE, auto: true }).craze!.text).toBe("1 BURST");
+    // The pilot of a crew of two holds the tug, and sees the face come loose.
+    const pilot = at({ progress: 0.43, craze: calm }, { seat: "pilot", s: { canCut: false } });
+    expect(pilot.right).toMatchObject({ label: "SPOT" });
+    expect(pilot.craze!.text).toBe("LOOSE 43 %");
+  });
+
+  it("offer a scanned ice face to craze, or say why not", () => {
+    const over = (blocks: typeof ICE.blocks, crazeCheck: "ready" | "alreadyCracked") =>
+      readoutsOf(
+        cab({
+          seat: "cutter",
+          s: { scan: { ...ICE, blocks } },
+          target: iceRock(48),
+          cutting: { crazeCheck },
+        }),
+      );
+    expect(over(ICE.blocks, "ready").left).toMatchObject({ label: "BLOCKS", value: "3" });
+    expect(over(ICE.blocks, "ready").craze!.text).toBe("4 CRAZES THE WHOLE FACE");
+    expect(words(over([], "ready").left)).toEqual(["ICE FACES", "3", "", "4 CRAZES", "nominal"]);
+    expect(over([], "alreadyCracked").left).toMatchObject({ foot: "CRACKED", tone: "ink" });
+    expect(over(ICE.blocks, "alreadyCracked").craze).toBeNull();
+  });
+
   it("show a loose block's drift against what the deck catches", () => {
     const [left] = sides({ ship: { catch: BLOCK } });
     expect(words(left)).toEqual(["DRIFT", "1.20", "m/s", "MAX 1.5", "nominal"]);
@@ -100,6 +147,7 @@ describe("the windscreen's readouts", () => {
       right: null,
       alignment: null,
       kerf: null,
+      craze: null,
       warnings: [],
     });
   });

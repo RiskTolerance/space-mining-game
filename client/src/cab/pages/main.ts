@@ -1,15 +1,44 @@
 import { Quaternion, Vector3 } from "three";
 
 import { formatDays, formatNeeded, LINE_INFO } from "../../game/board";
+import { dronesIdle, formatIce, looseIce } from "../../game/harvest";
 import { formatTonnes, RESOURCE_INFO } from "../../game/resources";
 import type { Seat } from "../../net/protocol/Seat";
-import { formatKelvin, formatLineEnergy, logShare, mustMoveRound, REGIME } from "../../ui/cutting";
+import type { CrazeCheck } from "../../net/protocol/CrazeCheck";
+import {
+  CRAZE_SHORT,
+  formatKelvin,
+  formatLineEnergy,
+  logShare,
+  mustMoveRound,
+  REGIME,
+} from "../../ui/cutting";
 import type { CabData, Task } from "../cab-data";
 import { type Drawing, INK, WEIGHT } from "../ink";
-import { distance, holdBand, kerfOf, type KerfStretch, LINED_UP, timeToGo } from "../readouts";
+import {
+  cellIn,
+  distance,
+  holdBand,
+  kerfOf,
+  type KerfStretch,
+  LINED_UP,
+  pausedWord,
+  POCKET_HOT,
+  timeToGo,
+} from "../readouts";
 import { SOFTKEYS } from "../softkeys";
 import { statusOf } from "../status";
-import { figure, type FigureText, gauge, kerfStrip, MAIN, MARGIN, rangeTape, TONES } from "./parts";
+import {
+  figure,
+  type FigureText,
+  gauge,
+  kerfStrip,
+  MAIN,
+  MARGIN,
+  rangeTape,
+  split,
+  TONES,
+} from "./parts";
 
 /**
  * A seat's Main screen: what to do next on top, a page for what the seat is
@@ -51,6 +80,7 @@ const PAGES: Record<Task, (d: Drawing, data: CabData) => void> = {
   flight,
   station,
   kerf,
+  craze,
   despin,
   blocks,
   catch: catching,
@@ -60,8 +90,8 @@ const PAGES: Record<Task, (d: Drawing, data: CabData) => void> = {
 /** Where a page starts, under the line of what to do next. */
 const TOP = 62;
 
-/** In the berth: how long the window has, and what the Meridian still needs. */
-function berth(d: Drawing, { s }: CabData): void {
+/** In the berth: how long the window has, what the Meridian still needs, and the drones' ice. */
+function berth(d: Drawing, { s, harvest }: CabData): void {
   const board = s.mission?.board;
   if (!board) return;
   const closing = board.daysLeft < 5;
@@ -77,6 +107,15 @@ function berth(d: Drawing, { s }: CabData): void {
     MARGIN,
     TOP,
   );
+  if (harvest) {
+    const [value, unit] = split(formatIce(looseIce(harvest).total));
+    const out = harvest.drones.filter(({ phase }) => phase !== "idle" && phase !== "stowing");
+    const drones = `${out.length} ${out.length === 1 ? "DRONE" : "DRONES"} OUT`;
+    const foot = dronesIdle(harvest) ? "DRONES IDLE" : drones;
+    figure(d, { label: "LOOSE ICE", value, unit, foot, tone: "dim" }, MARGIN, TOP + 126, {
+      width: 214,
+    });
+  }
   const [x, right] = [250, d.width - MARGIN];
   d.text("STILL NEEDED", right, TOP + 20, { cap: MAIN.text, color: INK.dim, align: "right" });
   const pitch = Math.min(70, 212 / Math.max(board.lines.length, 1));
@@ -230,7 +269,7 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
 function station(d: Drawing, data: CabData): void {
   const { s, ship, target } = data;
   const c = ship.cutting;
-  const cutting = c.mode === "kerf";
+  const cutting = c.mode === "kerf" || c.mode === "crazing";
   const metres = cutting ? c.standoff : (target?.distance ?? 0);
   const band = cutting ? holdBand(c) : (s.scan?.band ?? [0, 0]);
   const held = metres >= band[0] && metres <= band[1];
@@ -256,8 +295,11 @@ function station(d: Drawing, data: CabData): void {
   });
   const width = d.width - 2 * MARGIN;
   rangeTape(d, metres, band, s.rules?.beamRange ?? 100, MARGIN, TOP + 128, width);
-  const line = cutting ? kerfOf(data) : null;
-  if (line) {
+  const line = c.mode === "kerf" ? kerfOf(data) : null;
+  if (c.mode === "crazing") {
+    looseBar(d, data, MARGIN, TOP + 192, width);
+    d.text(`${Math.floor(c.progress * 100)} % LOOSE`, MARGIN, TOP + 233, { cap: MAIN.text });
+  } else if (line) {
     kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 188, width, 16);
     d.text(line.text, MARGIN, TOP + 233, { cap: MAIN.text });
   } else {
@@ -294,11 +336,16 @@ function kerf(d: Drawing, data: CabData): void {
   const regime = REGIME[c.regime];
   const caution = c.blocked !== null || regime.tone === "caution";
   if (caution) d.diamond(MARGIN + 8, 169, 8, INK.caution);
-  d.text((c.blocked ? "Paused" : regime.word).toUpperCase(), MARGIN + (caution ? 24 : 0), 179, {
-    cap: MAIN.text,
-    color: caution ? INK.caution : regime.tone === "ok" ? INK.nominal : INK.dim,
-    maxWidth: 190,
-  });
+  d.text(
+    (c.blocked ? pausedWord(c) : regime.word).toUpperCase(),
+    MARGIN + (caution ? 24 : 0),
+    179,
+    {
+      cap: MAIN.text,
+      color: caution ? INK.caution : regime.tone === "ok" ? INK.nominal : INK.dim,
+      maxWidth: 190,
+    },
+  );
   const plan = c.block !== null && s.scan?.rock === c.target ? s.scan.blocks[c.block] : null;
   const small = { cap: MAIN.text, maxWidth: 214 };
   if (plan) {
@@ -330,6 +377,81 @@ function kerf(d: Drawing, data: CabData): void {
   const held = c.standoff >= band[0] && c.standoff <= band[1];
   amount(d, "SPOT", [c.standoff.toFixed(0), "m"], MARGIN, 287, held ? INK.ink : INK.caution);
   amount(d, "HOLD", [span(band), "m"], x, 287);
+}
+
+/** How much of the face being crazed is loose, with a mark where the face counts as cracked. */
+function looseBar(d: Drawing, { ship, s }: CabData, x: number, y: number, width: number): void {
+  const least = s.rules?.minLoose ?? 1;
+  const { progress } = ship.cutting;
+  d.bar(x, y, width, 11, progress, progress >= least ? INK.nominal : INK.accent, [least]);
+}
+
+/** The side of the crazing page's square grid. */
+const GRID = 224;
+
+/**
+ * An ice face being crazed for the drones: its 8 × 8 cells as the crew sees
+ * them, warm, loose or with a pocket of gas, and what the face would give.
+ */
+function craze(d: Drawing, data: CabData): void {
+  const c = data.ship.cutting;
+  const face = c.craze;
+  if (!face) return;
+  const size = GRID / 8;
+  const top = TOP + 4;
+  for (let i = 0; i < 64; i++) {
+    const [x, y] = [MARGIN + (i % 8) * size, top + Math.floor(i / 8) * size];
+    const loose = cellIn(face.loose, i);
+    const heat = Math.min((face.heat[i] ?? 0) / face.burstHeat, 1);
+    d.fill(x + 1, y + 1, size - 2, size - 2, loose ? "#4d87a0" : INK.cell);
+    if (loose) continue;
+    // In eighths, so the screen isn't drawn again for every degree.
+    const warm = Math.ceil(heat * 8) / 8;
+    if (warm > 0) d.fill(x + 1, y + 1, size - 2, size - 2, `rgb(255 122 46 / ${warm * 0.85})`);
+    if (!cellIn(face.pockets, i)) continue;
+    const color = heat > POCKET_HOT ? "#ffffff" : INK.caution;
+    d.diamond(x + size / 2, y + size / 2, 8, color);
+  }
+  const [row, column] = face.cell;
+  const [x, y] = [MARGIN + column * size, top + row * size];
+  d.shape([x, y, x + size, y, x + size, y + size, x, y + size], INK.ink, WEIGHT.mid);
+
+  const least = data.s.rules?.minLoose ?? 1;
+  const enough = c.progress >= least;
+  const [left, right] = [MARGIN + GRID + 26, d.width - MARGIN];
+  figure(
+    d,
+    {
+      label: "LOOSE",
+      value: String(Math.floor(c.progress * 100)),
+      unit: "%",
+      foot: c.blocked ? pausedWord(c) : enough ? "ENOUGH" : `NEEDS ${Math.round(least * 100)} %`,
+      tone: c.blocked ? "caution" : enough ? "nominal" : "dim",
+    },
+    left,
+    TOP,
+    { width: 175 },
+  );
+  const [value, unit] = face.water > 0 ? split(formatIce(face.water)) : ["–", ""];
+  const bursts = `${face.bursts} ${face.bursts === 1 ? "BURST" : "BURSTS"}`;
+  figure(
+    d,
+    {
+      label: "GIVES",
+      value: value!,
+      unit,
+      foot: face.bursts > 0 ? bursts : "NO BURSTS",
+      tone: face.bursts > 0 ? "caution" : "dim",
+    },
+    right,
+    TOP,
+    { align: "right", width: 175 },
+  );
+  looseBar(d, data, left, TOP + 116, right - left);
+  const band = holdBand(c);
+  const held = c.standoff >= band[0] && c.standoff <= band[1];
+  amount(d, "SPOT", [c.standoff.toFixed(0), "m"], left, 232, held ? INK.ink : INK.caution);
+  amount(d, "HOLD", [span(band), "m"], left, 280);
 }
 
 /** Stopping a freed block's spin. */
@@ -366,11 +488,26 @@ function despin(d: Drawing, { ship, s }: CabData): void {
   }
 }
 
-/** The blocks a scan offers, to be picked with 1, 2 and 3. */
-function blocks(d: Drawing, { s }: CabData): void {
-  const { scan } = s;
+/** The blocks a scan offers, to be picked with 1, 2 and 3, and under them an ice face, with 4. */
+function blocks(d: Drawing, data: CabData): void {
+  const { scan } = data.s;
   if (!scan) return;
   const right = d.width - MARGIN;
+  const check = data.ship.cutting.crazeCheck;
+  const rock = data.target?.asteroid;
+  const left = rock?.id === scan.rock ? rock.facesLeft : null;
+  if (scan.blocks.length === 0) {
+    const words = { cap: MAIN.text, color: INK.dim };
+    d.text("THE FACE IS SHATTERED: NO CLEAN BLOCKS", MARGIN, TOP + 24, {
+      ...words,
+      maxWidth: right - MARGIN,
+    });
+    if (check) crazeRow(d, check, left, TOP + 52);
+    amount(d, "HOLD", [span(scan.band), "m"], MARGIN, TOP + 152);
+    return;
+  }
+  // Ice has a fourth row, so its rows stand closer.
+  const [pitch, tall, strip] = check ? [53, 46, 8] : [70, 54, 12];
   // Each block's tonnes, grade, band to hold and seconds, under the columns' names.
   const columns = [176, 316, 502, right] as const;
   if (scan.ready) {
@@ -384,11 +521,8 @@ function blocks(d: Drawing, { s }: CabData): void {
     d.text("TOO HARD FOR THIS HEAD TO CUT WELL", MARGIN + 26, TOP + 20, style);
   }
   scan.blocks.slice(0, 3).forEach((block, i) => {
-    const y = TOP + 30 + i * 70;
-    const box = [MARGIN, y, MARGIN + 36, y, MARGIN + 36, y + 54, MARGIN, y + 54];
-    d.shape(box, INK.dim, WEIGHT.thin);
-    const digit = { cap: MAIN.number, font: "number", align: "center" } as const;
-    d.text(String(i + 1), MARGIN + 18, y + 43, digit);
+    const y = TOP + 30 + i * pitch;
+    keyBox(d, String(i + 1), y, tall, INK.dim);
     const amounts = [
       [formatTonnes(block.tonnes), "t"],
       [`×${block.grade.toFixed(2)}`, ""],
@@ -399,9 +533,36 @@ function blocks(d: Drawing, { s }: CabData): void {
       d.number(value, unit, columns[k]!, y + 33, { cap: MAIN.number, align: "right" });
     });
     const x = MARGIN + 50;
-    kerfStrip(d, planned(block.segments), null, x, y + 42, right - x, 12);
+    kerfStrip(d, planned(block.segments), null, x, y + tall - strip, right - x, strip);
+  });
+  if (check) crazeRow(d, check, left, TOP + 30 + 3 * pitch);
+}
+
+/** The key that picks a row of the blocks' page, in a box `tall` high. */
+function keyBox(d: Drawing, key: string, y: number, tall: number, color: string): void {
+  const box = [MARGIN, y, MARGIN + 36, y, MARGIN + 36, y + tall, MARGIN, y + tall];
+  d.shape(box, color, WEIGHT.thin);
+  const digit = { cap: MAIN.number, font: "number", align: "center" } as const;
+  d.text(key, MARGIN + 18, y + (tall + MAIN.number) / 2, digit);
+}
+
+/** The whole ice face, to be crazed for the drones, or why that can't be done. */
+function crazeRow(d: Drawing, check: CrazeCheck, left: number | null, y: number): void {
+  const ready = check === "ready";
+  const right = d.width - MARGIN;
+  const { color } = RESOURCE_INFO.ice;
+  if (ready) keyBox(d, "4", y, 44, color);
+  const text = ready ? "CRAZE FOR THE DRONES" : `CRAZE: ${CRAZE_SHORT[check]}`;
+  const base = y + 33;
+  const drawn = left === null ? 0 : d.number(String(left), "left", right, base, FACES_LEFT);
+  d.text(text, ready ? MARGIN + 50 : MARGIN, base, {
+    cap: MAIN.text,
+    color: ready ? color : INK.dim,
+    maxWidth: right - MARGIN - (ready ? 50 : 0) - drawn - 20,
   });
 }
+
+const FACES_LEFT = { cap: MAIN.number, align: "right" } as const;
 
 function planned(
   segments: readonly { length: number; crack: boolean; grain: boolean; pocket: boolean }[],

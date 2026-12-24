@@ -1,7 +1,8 @@
 import { voteCall } from "../game/board";
+import { dronesIdle } from "../game/harvest";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Seat } from "../net/protocol/Seat";
-import { BLOCKED, CATCH_NEAR, mustMoveRound, REGIME } from "../ui/cutting";
+import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
 import type { CabData } from "./cab-data";
 import type { Tone } from "./readouts";
@@ -63,6 +64,20 @@ export function statusOf(data: CabData, seat: Seat): Status {
     const auto = c.auto ? "The auto-cutter holds the window" : REGIME[c.regime].cue;
     return { text: auto, tone: c.regime === "window" ? "ink" : "caution" };
   }
+  if (c.mode === "crazing") {
+    if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "caution" };
+    if (!cutter) return { text: "Your cutter crazes the face · hold the tug here", tone: "ink" };
+    if (c.progress >= (rules?.minLoose ?? 1)) {
+      return { text: "4 calls the face done · more loose, more water", tone: "nominal" };
+    }
+    if (c.auto) return { text: "The auto-cutter crazes every other cell", tone: "ink" };
+    return {
+      text: c.firing
+        ? "Heat every other cell · hot by cold cracks ice"
+        : "Hold Space to fire · heat every other cell",
+      tone: "ink",
+    };
+  }
   if (c.mode === "despin") {
     if (mustMoveRound(c)) {
       return {
@@ -97,11 +112,22 @@ export function statusOf(data: CabData, seat: Seat): Status {
   }
   if (s.hauling)
     return { text: "Hold full · take the load to the Meridian's bay", tone: "caution" };
-  if (scan && scan.blocks.length > 0 && target?.asteroid.id === scan.rock) {
+  if (scan && target?.asteroid.id === scan.rock) {
     const name = RESOURCE_INFO[scan.resource].name;
-    return cutter
-      ? { text: `${name} face scanned · 1, 2 or 3 cuts a block`, tone: "nominal" }
-      : { text: `${name} face scanned · your cutter picks a block`, tone: "ink" };
+    const ice = c.crazeCheck === "ready";
+    if (scan.blocks.length > 0 || ice) {
+      if (!cutter) {
+        const picks = ice ? "your cutter picks the job" : "your cutter picks a block";
+        return { text: `${name} face scanned · ${picks}`, tone: "ink" };
+      }
+      const keys = !ice
+        ? "face scanned · 1, 2 or 3 cuts a block"
+        : scan.blocks.length > 0
+          ? "· 1–3 cut blocks · 4 crazes the face"
+          : "· 4 crazes the face for the drones";
+      return { text: `${name} ${keys}`, tone: "nominal" };
+    }
+    if (c.crazeCheck) return { text: CRAZE_CHECK[c.crazeCheck], tone: "ink" };
   }
   if (target) {
     const name = RESOURCE_INFO[target.asteroid.resource].name;
@@ -129,6 +155,9 @@ export function statusOf(data: CabData, seat: Seat): Status {
   }
   if (ship.dock === "alongside" && flies) {
     return { text: "Alongside · look where you want to go and hold W", tone: "ink" };
+  }
+  if (data.harvest && dronesIdle(data.harvest)) {
+    return { text: "The drones are idle · craze an ice face", tone: "ink" };
   }
   return { text: "Look at a rock to pick it out", tone: "ink" };
 }

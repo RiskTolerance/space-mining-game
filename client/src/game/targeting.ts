@@ -51,8 +51,9 @@ export function findTarget(
     .fromArray(rules.cuttingHead)
     .applyQuaternion(ownShip.orientation)
     .add(ownShip.position);
-  // Hold on to the rock being cut; otherwise follow the line of sight.
-  const job = myShip.cutting.mode === "kerf" ? myShip.cutting.target : null;
+  // Hold on to the rock being cut or crazed; otherwise follow the line of sight.
+  const { mode, target: worked } = myShip.cutting;
+  const job = mode === "kerf" || mode === "crazing" ? worked : null;
   const laser = {
     range: rules.beamRange * (job === null ? (systems?.limits.sensorRange ?? 1) : 1),
     arc: rules.laserArc,

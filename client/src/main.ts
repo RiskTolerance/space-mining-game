@@ -13,7 +13,7 @@ import { ControlRegistry } from "./game/cab-controls";
 import { registerCabControls } from "./game/cab-features";
 import { Controls } from "./game/controls";
 import { Head } from "./game/head";
-import { dockEmphasis, dockPoint, hudState, markerInput } from "./game/hud";
+import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./game/hud";
 import { JetWorks } from "./game/jets";
 import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
@@ -106,6 +106,10 @@ loadModel("meridian")
   .then((model) => view.setMeridianModel(model))
   .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
 
+loadModel("clamshell")
+  .then((model) => view.setDroneModel(model))
+  .catch((err: unknown) => console.error("Couldn't load the harvester drone model", err));
+
 watchActivity(window, () => session.send({ type: "active" }));
 window.addEventListener("blur", () => controls.release());
 document.addEventListener("visibilitychange", () => {
@@ -178,6 +182,7 @@ view.start((dt, now) => {
       gaze: head.look.gaze,
       jets,
       field: session.field,
+      harvest: session.harvest,
       tickSeconds: session.tickSeconds,
       dockEmphasis: dockEmphasis(s),
     },
@@ -197,7 +202,7 @@ view.start((dt, now) => {
   const notches = pointer.takeNotches();
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
-  display.update(s, target, head.course.direction, dt, now);
+  display.update(s, target, ui.hud.harvest, head.course.direction, dt, now);
   for (const ship of s.ships) {
     for (const key of switchesPressed(lastShips.get(ship.id), ship)) {
       cab.pushKey(ship.id, key, ship.id === s.myShip?.id);
@@ -208,10 +213,14 @@ view.start((dt, now) => {
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);
   const ownJets = s.myShip ? jets.of(s.myShip.id) : undefined;
-  audio.update(hear(s, ownJets, head.look.yaw, target, session.upkeep.at(now)), events, dt);
+  audio.update(
+    hear(s, ownJets, head.look.yaw, target, session.harvest, session.upkeep.at(now)),
+    events,
+    dt,
+  );
 
   const dock = dockPoint(s);
-  ui.markers = buildMarkers(view, markerInput(s, target, dock), (x, y) => {
+  ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)), (x, y) => {
     const { innerWidth: w, innerHeight: h } = window;
     return meetsCab(view.cab.sight((x / w) * 2 - 1, 1 - (y / h) * 2, _sight));
   });

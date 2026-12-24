@@ -1,7 +1,19 @@
 import type { CabControl } from "../game/cab-controls";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
+import { CATCH_NEAR } from "../ui/cutting";
 import type { CabData } from "./cab-data";
+
+/** What the cutter's third key does now: a face done, a face crazed, or a block's spin stopped. */
+function thirdKey(ship: ShipState): "done" | "craze" | "despin" {
+  const { mode, crazeCheck } = ship.cutting;
+  if (mode === "crazing") return "done";
+  const block = ship.catch !== null && ship.catch.distance <= CATCH_NEAR;
+  return mode === "idle" && crazeCheck === "ready" && !block ? "craze" : "despin";
+}
+
+/** Enough of the face being crazed is loose for the cutter to call it done. */
+const enoughLoose = (ship: ShipState) => (ship.cutting.craze?.water ?? 0) > 0;
 
 /** One of the four keys under a seat's Main screen. */
 export interface Softkey {
@@ -74,13 +86,32 @@ export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
       },
     },
     {
-      key: () => "G",
-      label: () => "DESPIN",
-      state: ({ ship }) => (ship.cutting.mode === "despin" ? "on" : ship.catch ? "off" : "blocked"),
+      // The third softkey also has the ice face: to craze it, then to call it done.
+      key: ({ ship }) => (thirdKey(ship) === "despin" ? "G" : "4"),
+      label: ({ ship }) => ({ done: "DONE", craze: "CRAZE", despin: "DESPIN" })[thirdKey(ship)],
+      state: ({ ship }) => {
+        const does = thirdKey(ship);
+        if (does === "craze") return "off";
+        if (does === "done") return enoughLoose(ship) ? "on" : "blocked";
+        return ship.cutting.mode === "despin" ? "on" : ship.catch ? "off" : "blocked";
+      },
       control: {
-        label: "Stop the block's spin",
-        blocked: ({ myShip }) => (myShip?.catch ? null : "No free block near the deck"),
-        press: () => ({ kind: "despin" }),
+        label: ({ myShip }) =>
+          ({
+            done: "Call the ice face done",
+            craze: "Craze the ice face for the drones",
+            despin: "Stop the block's spin",
+          })[myShip ? thirdKey(myShip) : "despin"],
+        blocked: ({ myShip }) => {
+          const does = myShip ? thirdKey(myShip) : "despin";
+          if (does === "despin") return myShip?.catch ? null : "No free block near the deck";
+          return does === "craze" || enoughLoose(myShip!)
+            ? null
+            : "Too little of the face is loose";
+        },
+        press: ({ myShip }) => ({
+          kind: myShip && thirdKey(myShip) !== "despin" ? "craze" : "despin",
+        }),
       },
     },
     {
@@ -111,13 +142,19 @@ export function softkeyFor(seat: Seat, label: "Next camera" | "Cabin lights"): s
 export function switchesPressed(before: ShipState | undefined, after: ShipState): string[] {
   if (!before || before === after) return [];
   const [was, is] = [before.cutting, after.cutting];
+  const stopped = was.mode !== "idle" && is.mode === "idle";
+  // A face with enough loose ice counts as cracked, not given up.
+  const done = was.mode === "crazing" && enoughLoose(before);
   const keys: [boolean, Seat, number][] = [
     [before.dock === "docked" && after.dock !== "docked", "pilot", 0],
     [before.assist !== after.assist, "pilot", 1],
     [was.auto !== is.auto, "cutter", 0],
     // The beam stops by itself when a job is done.
-    [was.mode !== "idle" && is.mode === "idle" && was.progress < 0.98, "cutter", 1],
+    [stopped && !done && was.progress < 0.98, "cutter", 1],
     [was.mode !== "despin" && is.mode === "despin", "cutter", 2],
+    [was.mode !== "crazing" && is.mode === "crazing", "cutter", 2],
+    // The auto-cutter calls a face done without the key.
+    [stopped && done && !was.auto, "cutter", 2],
   ];
   return keys.filter(([worked]) => worked).map(([, seat, i]) => softkeyName(seat, i));
 }

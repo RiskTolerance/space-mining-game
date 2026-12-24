@@ -44,6 +44,7 @@ export function usefulFeed({ tasks, approach, s, ship }: CabData, seat: Seat): F
       return { feed: inside ? "CamBay" : "CamDock", rate: LIVE };
     }
     case "kerf":
+    case "craze":
     case "station":
       return { feed: "CamHead", rate: LIVE };
     case "despin":

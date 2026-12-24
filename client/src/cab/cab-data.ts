@@ -1,6 +1,7 @@
 import type { Quaternion } from "three";
 
 import { held } from "../game/dock";
+import type { HarvestView } from "../game/harvest";
 import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
 import type { Seat } from "../net/protocol/Seat";
@@ -15,9 +16,9 @@ import { type Lamps, lampsOf, type Warning, warningsOf } from "./warnings";
  *
  * - `berth`: the Meridian holds the tug
  * - `docking`: on the way into the bay
- * - `kerf`, `despin`: the beam is on a cut, or on a freed block
+ * - `kerf`, `craze`, `despin`: the beam is on a cut, an ice face for the drones, or a freed block
  * - `station`: a pilot holds the tug off the face their cutter works
- * - `blocks`: a scanned face offers blocks to cut
+ * - `blocks`: a scanned face offers blocks to cut, or ice to craze
  * - `catch`: a freed block is near the deck
  * - `flight`: flying, with nothing of the above
  * - `search`: a cutter looks for a rock
@@ -26,6 +27,7 @@ export type Task =
   | "berth"
   | "docking"
   | "kerf"
+  | "craze"
   | "despin"
   | "station"
   | "blocks"
@@ -41,6 +43,8 @@ export interface CabData {
   /** The seat the local player sits in. */
   seat: Seat;
   target: Target | null;
+  /** The cracked ice faces and the Meridian's drones; null at a stop without a water line. */
+  harvest: HarvestView | null;
   approach: Approach | null;
   tasks: Record<Seat, Task>;
   /** Everything in force, worst first. */
@@ -74,12 +78,18 @@ export function taskOf(
   const cuts = !pilot || (canPilot && canCut);
   const { mode } = myShip.cutting;
   if (mode === "kerf") return cuts ? "kerf" : "station";
+  if (mode === "crazing") return cuts ? "craze" : "station";
   if (mode === "despin" && cuts) return "despin";
   if (myShip.catch && myShip.catch.distance <= CATCH_NEAR) return "catch";
-  if (scan && scan.blocks.length > 0) {
+  if (scan) {
+    const { crazeCheck } = myShip.cutting;
+    const offers = scan.blocks.length > 0 || crazeCheck === "ready";
+    const near = target?.asteroid.id === scan.rock && target.inRange;
     // The cutter chooses from the list wherever they look; the pilot flies on.
-    if (!pilot) return "blocks";
-    if (target?.asteroid.id === scan.rock && target.inRange) return cuts ? "blocks" : "station";
+    if (offers && !pilot) return "blocks";
+    if (offers && near) return cuts ? "blocks" : "station";
+    // An ice face with nothing to choose still says why.
+    if (crazeCheck && near && cuts) return "blocks";
   }
   return pilot ? "flight" : "search";
 }
@@ -88,6 +98,7 @@ export function taskOf(
 export function cabDataOf(
   s: Situation,
   target: Target | null,
+  harvest: HarvestView | null,
   view: Quaternion,
   cabinLights: boolean,
   was: CabData | null,
@@ -102,6 +113,7 @@ export function cabDataOf(
     ship: myShip,
     seat: me.seat,
     target,
+    harvest: harvest?.limit === "off" ? null : harvest,
     approach,
     tasks: { pilot: task("pilot"), cutter: task("cutter") },
     warnings,

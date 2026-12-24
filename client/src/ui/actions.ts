@@ -40,6 +40,8 @@ export type UiAction =
   | { kind: "scan" }
   /** Start cutting a block from the last scan, by its place in the list. */
   | { kind: "cutBlock"; block: number }
+  /** Start crazing the ice face last scanned, or call the one being crazed done. */
+  | { kind: "craze" }
   /** The auto-cutter on or off; without `on`, the other way from now. */
   | { kind: "autoCutter"; on?: boolean }
   | { kind: "stopCut" }

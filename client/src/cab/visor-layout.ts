@@ -32,6 +32,8 @@ export const WARNINGS: readonly Box[] = [
 /** The docking scale under the crosshair, and its words. */
 export const SCALE: Box = { x: -72, y: 82, width: 144, height: 22 };
 export const SCALE_TEXT: Box = { x: -82, y: 107, width: 164, height: 12 };
+/** The line of words under the crosshair while an ice face is scanned or crazed, where the docking scale is otherwise. */
+export const CRAZE_TEXT: Box = { x: -90, y: 84, width: 180, height: 15 };
 /** Half the side of the kerf's outline, a square round the crosshair, and its words under it. */
 export const KERF_HALF = 50;
 export const KERF_TEXT: Box = { x: -60, y: 64, width: 120, height: 13 };

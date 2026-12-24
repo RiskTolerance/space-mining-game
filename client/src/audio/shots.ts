@@ -185,7 +185,42 @@ export const SHOTS = {
       }),
   },
 
+  /** A cell of an ice face coming loose: a dry snap, and the vapour patting the hull. */
+  iceCrack: {
+    level: -27,
+    takes: 4,
+    make: (random) =>
+      shot(0.3, (out) => {
+        strike(out, LATCH, random, { gain: 0.5, pitch: 0.8 + random() * 0.5 });
+        strike(out, HULL, random, { at: 0.02, gain: 0.35, soft: 0.006, pitch: 1.7 });
+        burst(out, random, { at: 0.01, gain: 0.25, low: 200, high: 1800, fall: 0.12 });
+      }),
+  },
+  /** A whole ice face letting go: a run of snaps under a long breath of vapour. */
+  faceCrack: {
+    level: -17,
+    make: (random) =>
+      shot(1.8, (out) => {
+        for (let i = 0; i < 6; i++) {
+          const at = i * 0.07 + random() * 0.05;
+          strike(out, LATCH, random, { at, gain: 0.5 - i * 0.06, pitch: 0.6 + random() * 0.5 });
+        }
+        strike(out, HULL, random, { at: 0.05, gain: 0.7, soft: 0.02, pitch: 0.95 });
+        burst(out, random, { at: 0.06, gain: 0.5, low: 70, high: 900, soft: 0.08, fall: 1.3 });
+      }),
+  },
+
   // --- The berth and the deck ---
+  /** An ice drone settling on its saddle, far off through the Meridian's frame. */
+  droneLands: {
+    level: -21,
+    takes: 2,
+    make: (random) =>
+      shot(1.4, (out) => {
+        strike(out, HULL, random, { gain: 0.8, soft: 0.02, pitch: 0.7 });
+        strike(out, HULL, random, { at: 0.32, gain: 0.4, soft: 0.015, pitch: 0.82 });
+      }),
+  },
   /** The berth's arms taking hold of the hull. */
   berthCatch: {
     level: -12,

@@ -5,16 +5,19 @@
 //! on the open cargo deck, which stows it in the hold. Rocks spin and never
 //! shrink. `cutter.rs` runs the beam and `rocks.rs` the rocks and blocks;
 //! this module anchors the cut to the turning rock, routes their events and
-//! keeps the hold.
+//! keeps the hold. Crazing an ice face for the drones is a cutter's job too:
+//! what becomes of a cracked face is in harvest.rs.
 
 use glam::DVec3;
 
 use super::World;
 use super::flight::landmark_radius_towards;
+use super::harvest::{Cracked, face_frame};
 use super::impacts::Strike;
 use super::ship::{CARGO_CAPACITY, Ship};
 use crate::game::cutter::{self, BlockView, Conditions, Face, Job, Material, Mode};
 use crate::game::field::Rng;
+use crate::game::harvesters::FaceFrame;
 use crate::game::meridian::LAYOUT;
 use crate::game::rocks::{self, BlockBump, Catch, HullBox, ParentRock, RockEvent, TugView};
 use crate::protocol::{
@@ -51,13 +54,13 @@ const MIN_SCAN_TONNES: f64 = rocks::MIN_BLOCK_MASS / 0.85;
 const CATCH_WATCH_RANGE: f64 = 100.0;
 const FACE_SALT: u64 = 0x6661_6365;
 
-/// Where a kerf is cut: the rock, the face's centre in the rock's unturned
-/// frame, and which of the scan's blocks.
+/// Where a kerf is cut or a face is crazed: the rock, the face on it, and
+/// which of the scan's blocks a kerf frees.
 #[derive(Clone, Copy)]
 pub(super) struct JobSite {
     pub(super) rock: EntityId,
-    pub(super) anchor: DVec3,
-    pub(super) block: u32,
+    pub(super) frame: FaceFrame,
+    pub(super) block: Option<u32>,
 }
 
 /// A face the cutter has read, and where it is.
@@ -92,8 +95,12 @@ impl World {
         match job {
             CutterJob::Scan { rock } => {
                 let Some(parent) = self.rocks.parent(rock) else { return };
-                if let Some(site) = scan_face(ship, rock, parent) {
-                    ship.scan = Some(site);
+                if let Some(mut site) = scan_face(ship, rock, parent) {
+                    // Shattered ice has no clean block left in it.
+                    if self.is_cracked(rock, site.anchor) {
+                        site.scan.blocks.clear();
+                    }
+                    self.ships.get_mut(&ship_id).expect("looked up above").scan = Some(site);
                     self.scans_changed.insert(ship_id);
                 }
             }
@@ -104,14 +111,14 @@ impl World {
                 if parent.remaining + 1e-9 < plan.tonnes.min(MIN_SCAN_TONNES) {
                     return;
                 }
-                let (face, anchor) = (site.face, site.anchor);
+                let (face, frame) = (site.face, face_frame(ship, parent, site.anchor));
                 ship.stop_cutting();
                 if ship.laser.start_kerf(rock, &face, plan).is_err() {
                     return;
                 }
-                ship.job_site = Some(JobSite { rock, anchor, block });
+                ship.job_site = Some(JobSite { rock, frame, block: Some(block) });
                 // A hand on the beam starts from the auto-cutter's settings and nudges.
-                let target = parent.position + parent.orientation() * anchor;
+                let target = parent.position + parent.orientation() * frame.at;
                 if let Some(start) = ship.laser.auto_controls(&Conditions::clean(ship.head(), target)) {
                     ship.laser.set_controls(cutter::Controls { firing: false, ..start });
                 }
@@ -122,6 +129,8 @@ impl World {
                     ship.laser.start_despin(block);
                 }
             }
+            CutterJob::Craze { rock } => self.start_crazing(ship_id, rock),
+            CutterJob::Finish => ship.call_done = true,
             CutterJob::Stop => ship.stop_cutting(),
             CutterJob::Auto { on } => ship.set_auto(on),
         }
@@ -164,8 +173,8 @@ impl World {
                 }
             };
             let (target, blocked, view) = match ship.laser.job() {
-                Job::Kerf(_) => {
-                    let Some(JobSite { rock: rock_id, anchor, .. }) = ship.job_site else {
+                Job::Kerf(_) | Job::Crazing(_) => {
+                    let Some(JobSite { rock: rock_id, frame, .. }) = ship.job_site else {
                         ship.stop_cutting();
                         continue;
                     };
@@ -173,10 +182,14 @@ impl World {
                         ship.stop_cutting();
                         continue;
                     };
-                    let target = rock.position + rock.orientation() * anchor;
+                    let target = rock.position + rock.orientation() * frame.at;
                     // The face as drawn, which may lean off the line to the centre.
                     let normal = rock.normal_along(target - rock.position);
-                    let blocked = if rock.remaining <= 0.0 {
+                    let spent = match ship.laser.job() {
+                        Job::Crazing(_) => rock.faces_left() == 0,
+                        _ => rock.remaining <= 0.0,
+                    };
+                    let blocked = if spent {
                         Some(Blocked::RockSpent)
                     } else if (head - target).normalize_or_zero().dot(normal) < MIN_FACE_SINE {
                         Some(Blocked::FaceTurnedAway)
@@ -206,27 +219,37 @@ impl World {
                     // Caught or lost: stepping with no block ends the job.
                     None => (head + nose, None, None),
                 },
-                _ => (head + nose * 50.0, None, None),
+                Job::Idle => (head + nose * 50.0, None, None),
             };
             let blocked = if ship.boost && *ship.laser.job() != Job::Idle { Some(Blocked::Unsteady) } else { blocked };
             let mut at = ship.beam_conditions(target);
             if blocked.is_some() {
                 at.power_cap = 0.0;
             }
-            let events = ship.laser.step(dt, &at, view.as_ref());
+            let site = ship.job_site;
+            let called = std::mem::take(&mut ship.call_done).then(|| ship.laser.finish().ok()).flatten();
+            let mut events = Vec::from_iter(called);
+            events.extend(ship.laser.step(dt, &at, view.as_ref()));
             ship.feel_beam(&events, &at);
             let r = ship.laser.readout();
             ship.beam_on =
                 r.mode != Mode::Idle && !matches!(r.regime, cutter::Regime::Off | cutter::Regime::OutOfRange);
-            ship.blocked = blocked;
-            ship.spot = (r.mode != Mode::Idle).then_some(target);
+            ship.blocked = blocked.or(ship.laser.cooling().then_some(Blocked::Cooling));
+            ship.spot = match (r.mode, site) {
+                (Mode::Idle, _) => None,
+                (Mode::Crazing, Some(site)) => {
+                    let cell = ship.laser.controls().cell;
+                    Some(self.rocks.parent(site.rock).map_or(target, |rock| site.cell_at(rock, cell)))
+                }
+                _ => Some(target),
+            };
             if *ship.laser.job() == Job::Idle {
                 ship.job_site = None;
             }
-            routed.extend(events.into_iter().map(|event| (id, event)));
+            routed.extend(events.into_iter().map(|event| (id, site, event)));
         }
 
-        for (ship_id, event) in routed {
+        for (ship_id, site, event) in routed {
             match event {
                 cutter::Event::BlockFreed {
                     rock,
@@ -262,12 +285,11 @@ impl World {
                     self.changed.insert(rock);
                     self.events.push(MiningEvent::BlockFreed { ship: ship_id, rock, block, at: at.into() });
                     // The face is used up: every tug's scan of this rock is stale.
-                    for (&id, other) in &mut self.ships {
-                        if other.scan.as_ref().is_some_and(|s| s.rock == rock) {
-                            other.scan = None;
-                            self.scans_changed.insert(id);
-                        }
-                    }
+                    self.drop_scans_of(rock);
+                }
+                cutter::Event::FaceCracked { loose, cells, burst, .. } => {
+                    let site = site.expect("a crazing job has a site");
+                    self.face_cracked(ship_id, Cracked { site, loose, cells, burst });
                 }
                 cutter::Event::Push { target, at, direction, impulse } => {
                     self.rocks.push(&rocks::Push { target, point: at, direction, impulse });
@@ -288,6 +310,16 @@ impl World {
                 }
                 // Heat, fouling, ejecta and current spikes went to the tug's systems (`Ship::feel_beam`).
                 _ => {}
+            }
+        }
+    }
+
+    /// Forgets every tug's scan of `rock`: its faces have changed.
+    pub(super) fn drop_scans_of(&mut self, rock: EntityId) {
+        for (&id, ship) in &mut self.ships {
+            if ship.scan.as_ref().is_some_and(|s| s.rock == rock) {
+                ship.scan = None;
+                self.scans_changed.insert(id);
             }
         }
     }
@@ -414,6 +446,7 @@ impl Ship {
     pub(super) fn stop_cutting(&mut self) {
         self.laser.take_job();
         self.job_site = None;
+        self.call_done = false;
         self.glazed.clear();
         self.laser.set_controls(cutter::Controls { firing: false, ..*self.laser.controls() });
     }
@@ -423,25 +456,22 @@ impl Ship {
         let c = self.laser.controls();
         let job = self.laser.job();
         let target = match job {
-            Job::Kerf(_) => self.job_site.map(|site| site.rock),
+            Job::Kerf(_) | Job::Crazing(_) => self.job_site.map(|site| site.rock),
             Job::Despin(despin) => Some(despin.block()),
-            _ => None,
-        };
-        let block = match job {
-            Job::Kerf(_) => self.job_site.map(|site| site.block),
             _ => None,
         };
         CutterState {
             mode: match r.mode {
-                Mode::Idle | Mode::Crazing => CutterMode::Idle,
+                Mode::Idle => CutterMode::Idle,
                 Mode::Kerf => CutterMode::Kerf,
                 Mode::Despin => CutterMode::Despin,
+                Mode::Crazing => CutterMode::Crazing,
             },
             auto: self.laser.auto,
             firing: self.beam_on,
             blocked: self.blocked,
             target,
-            block,
+            block: self.job_site.and_then(|site| site.block),
             spot_at: self.spot.map(Into::into),
             regime: regime(r.regime),
             charge: r.charge,
@@ -465,6 +495,8 @@ impl Ship {
             spot_setting: c.spot,
             focus: c.focus,
             station_accel: 0.0,
+            craze: None,
+            craze_check: None,
         }
     }
 }
@@ -484,8 +516,9 @@ fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSi
         return None;
     }
     let material = Material::from(resource);
-    // Each block taken bares a fresh face.
-    let seed = Rng::new(FACE_SALT ^ (u64::from(rock_id.0) << 20) ^ u64::from(rock.blocks_taken)).next_u64();
+    // Each block taken or face cracked leaves a fresh one to read.
+    let read = u64::from(rock.blocks_taken) ^ (u64::from(rock.faces_cracked) << 12);
+    let seed = Rng::new(FACE_SALT ^ (u64::from(rock_id.0) << 20) ^ read).next_u64();
     let face = Face::typical(material, seed);
     let mut scan = ship.laser.scan(&face);
     let left = rock.remaining;
@@ -514,6 +547,8 @@ pub(super) fn asteroid_state(id: EntityId, rock: &ParentRock) -> AsteroidState {
         base_orientation: rock.base_orientation.into(),
         shape: rock.shape.map_or(0, u32::from),
         cuts: rock.cuts.iter().map(|c| CutMarkState { at: c.at.into(), radius: c.radius }).collect(),
+        faces: rock.faces_total(),
+        faces_left: rock.faces_left(),
     }
 }
 

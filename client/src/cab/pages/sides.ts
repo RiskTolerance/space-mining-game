@@ -1,7 +1,9 @@
 import { formatNeeded } from "../../game/board";
 import { crewLabel, holder, SEAT_NAMES, SEATS, tugName } from "../../game/crew";
 import { held } from "../../game/dock";
+import { dronesIdle, formatIce, type HarvestView, looseIce } from "../../game/harvest";
 import { formatTonnes, RESOURCE_INFO, RESOURCES } from "../../game/resources";
+import type { DronePhase } from "../../net/protocol/DronePhase";
 import type { Line } from "../../net/protocol/Line";
 import type { Resource } from "../../net/protocol/Resource";
 import type { ScanState } from "../../net/protocol/ScanState";
@@ -43,8 +45,8 @@ export function drawTanks(d: Drawing, { ship, s, warnings }: CabData): void {
 /** The board's line each resource counts towards. */
 const LINE_OF: Record<Resource, Line> = { ice: "water", iron: "nickelIron", platinum: "pgmOre" };
 
-/** What's in the hold against the room there is, and what the Meridian still needs of each. */
-function drawHold(d: Drawing, { ship, s }: CabData): void {
+/** What's in the hold against the room there is, what the Meridian still needs of each, and the drones' ice. */
+function drawHold(d: Drawing, { ship, s, harvest }: CabData): void {
   const room = s.rules?.cargoCapacity ?? 1;
   const right = d.width - SIDE_MARGIN;
   heading(d, "HOLD", s.hauling ? "FULL" : "", INK.caution);
@@ -64,10 +66,16 @@ function drawHold(d: Drawing, { ship, s }: CabData): void {
     x += width;
   }
   const aboard = 226;
-  d.text("ABOARD", aboard, 157, { cap: SIDE.text, color: INK.dim, align: "right" });
-  d.text("NEEDED", right, 157, { cap: SIDE.text, color: INK.dim, align: "right" });
+  // The rows stand closer where the ice on the faces has one too.
+  const [head, first, pitch] = harvest ? [147, 190, 43] : [157, 208, 56];
+  d.text("ABOARD", aboard, head, { cap: SIDE.text, color: INK.dim, align: "right" });
+  d.text("NEEDED", right, head, { cap: SIDE.text, color: INK.dim, align: "right" });
+  if (harvest) {
+    d.line([SIDE_MARGIN, 285, right, 285], INK.line, WEIGHT.hair);
+    row(d, 329, "LOOSE ICE", split(formatIce(looseIce(harvest).total)));
+  }
   RESOURCES.forEach((r, i) => {
-    const at = 208 + i * 56;
+    const at = first + i * pitch;
     const { short, color } = RESOURCE_INFO[r];
     d.text(short, SIDE_MARGIN, at, { cap: SIDE.text, color });
     const style = { cap: SIDE.number, align: "right" } as const;
@@ -77,6 +85,59 @@ function drawHold(d: Drawing, { ship, s }: CabData): void {
     const needed = line.target - line.held;
     if (needed > 0) d.number(formatNeeded(needed), "", right, at, style);
     else d.text("ENOUGH", right, at, { cap: SIDE.text, color: INK.nominal, align: "right" });
+  });
+}
+
+/** What the drones are at, in the words of the page and by the phases that count for each. */
+const AT_WORK: readonly [string, readonly DronePhase[]][] = [
+  ["FLYING OUT", ["outbound"]],
+  ["LOADING", ["loading"]],
+  ["FLYING IN", ["inbound"]],
+  ["AT INTAKE", ["holding", "unloading"]],
+];
+
+/** The drones' ice: every cracked face with ice on it, how loose the face is, and who works there. */
+function drawIce(d: Drawing, harvest: HarvestView): void {
+  const { faces, total } = looseIce(harvest);
+  const right = d.width - SIDE_MARGIN;
+  const { color } = RESOURCE_INFO.ice;
+  const small = { cap: SIDE.text, color: INK.dim } as const;
+  heading(
+    d,
+    "LOOSE ICE",
+    faces.length > 0 ? `${formatIce(total)} ON ${faces.length}` : "NONE",
+    color,
+  );
+  if (faces.length === 0) {
+    d.text("NO FACE HAS ICE", SIDE_MARGIN, ROW.first, small);
+    d.text("LEFT TO FETCH", SIDE_MARGIN, ROW.first + 34, small);
+  } else {
+    // Each face's loose share, ice left and drones, under the columns' names.
+    const columns = [130, 278, right] as const;
+    ["% LOOSE", "LEFT", "DRONES"].forEach((name, i) => {
+      const from = i === 0 ? SIDE_MARGIN : columns[i - 1]! + 10;
+      const style = { ...small, align: "right", maxWidth: columns[i]! - from } as const;
+      d.text(name, columns[i]!, 82, style);
+    });
+    faces.slice(0, 4).forEach((face, i) => {
+      const y = 126 + i * 43;
+      const style = { cap: SIDE.number, align: "right" } as const;
+      d.text(`F${face.number}`, SIDE_MARGIN, y, { cap: SIDE.text, color });
+      d.number(String(Math.round(face.loose * 100)), "", columns[0], y, style);
+      d.number(...split(formatIce(face.left)), columns[1], y, style);
+      d.number(String(face.drones.length), "", columns[2], y, style);
+    });
+  }
+  if (dronesIdle(harvest)) {
+    d.text("THE DRONES ARE IDLE", SIDE_MARGIN, 322, { ...small, maxWidth: right - SIDE_MARGIN });
+    return;
+  }
+  AT_WORK.forEach(([words, phases], i) => {
+    const count = harvest.drones.filter(({ phase }) => phases.includes(phase)).length;
+    const x = i % 2 === 0 ? SIDE_MARGIN : 210;
+    const y = i < 2 ? 298 : 329;
+    const ink = count > 0 ? INK.ink : INK.faint;
+    d.text(`${count} ${words}`, x, y, { ...small, color: ink, maxWidth: 176 });
   });
 }
 
@@ -165,10 +226,16 @@ function drawFace(d: Drawing, scan: ScanState): void {
   });
 }
 
-/** The cutter's right screen: the scanned face while choosing a block or cutting one, or the hold. */
-export function drawHoldOrFace(d: Drawing, data: CabData): void {
-  const { scan } = data.s;
+/**
+ * The cutter's right screen: the scanned face while choosing a job on the face
+ * or working it. Otherwise the hold, or while the hold is empty and no block is
+ * on its way, the drones' ice.
+ */
+export function drawCuttersRight(d: Drawing, data: CabData): void {
+  const { s, harvest } = data;
   const { cutter } = data.tasks;
-  if (scan && (cutter === "blocks" || cutter === "kerf")) drawFace(d, scan);
+  const onFace = cutter === "blocks" || cutter === "kerf" || cutter === "craze";
+  if (s.scan && onFace) drawFace(d, s.scan);
+  else if (harvest && s.load <= 0 && cutter !== "catch" && cutter !== "despin") drawIce(d, harvest);
   else drawHold(d, data);
 }

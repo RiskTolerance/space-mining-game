@@ -16,4 +16,9 @@ lines: Array<WaitLine>,
 /**
  * The wait reaches the close, so the Meridian leaves straight after.
  */
-forcesBurn: boolean, };
+forcesBurn: boolean, 
+/**
+ * What the drones hand over from each cracked face during the wait, t,
+ * in the order of [`HarvestState::sites`].
+ */
+faces: Array<number>, };

@@ -49,4 +49,9 @@ focus: number,
 /**
  * Despinning: where pulses land, as an offset from the block's centre, world axes.
  */
-aim: Vec3, } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, } | { "type": "launch" } | { "type": "proposeWait", days: number, } | { "type": "voteWait", yes: boolean, } | { "type": "voteLeave", yes: boolean, } | { "type": "active" } | { "type": "interact", action: SystemAction, } | { "type": "openSystem", system: TugSystem | null, } | { "type": "patchIn", ship: EntityId | null, } | { "type": "look", head: [number, number], };
+aim: Vec3, 
+/**
+ * Crazing: the cell the beam heats, as `[row, column]` from the
+ * face's top left (see [`CrazeState`]).
+ */
+cell: [number, number], } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, } | { "type": "launch" } | { "type": "proposeWait", days: number, } | { "type": "voteWait", yes: boolean, } | { "type": "voteLeave", yes: boolean, } | { "type": "active" } | { "type": "interact", action: SystemAction, } | { "type": "openSystem", system: TugSystem | null, } | { "type": "patchIn", ship: EntityId | null, } | { "type": "look", head: [number, number], };

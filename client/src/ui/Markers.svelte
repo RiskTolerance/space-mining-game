@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { URGENT, WAYPOINT } from "./marks";
+  import { RESOURCE_INFO } from "../game/resources";
+  import { FACE, URGENT, WAYPOINT } from "./marks";
   import type { MarkerView } from "./state.svelte";
 
   let { markers }: { markers: MarkerView } = $props();
@@ -111,6 +112,20 @@
   {@render mark(w, `M0 ${-r}L${r} 0L0 ${r}L${-r} 0Z`, "var(--color-nominal)", w.urgent ? 3 : 2)}
   {@render words(w, w.words, w.label, "var(--color-nominal)")}
 {/if}
+
+{#each markers.faces as face (face.number)}
+  {@const color = RESOURCE_INFO.ice.color}
+  <!-- A cracked ice face, as a square of the crazing grid; faint while its rock is in the way. -->
+  <div class={[face.hidden && "opacity-45"]}>
+    {@render mark(
+      face,
+      `M${-FACE} ${-FACE}H${FACE}V${FACE}H${-FACE}ZM${-FACE} 0H${FACE}M0 ${-FACE}V${FACE}`,
+      color,
+      1.5,
+    )}
+    {@render words(face, face.words, face.label, color, face.detail)}
+  </div>
+{/each}
 
 {#each markers.tags as tag (tag.tug)}
   {@render words(tag, 0, tag.label, "var(--color-crew)")}

@@ -5,6 +5,7 @@ import type { KerfStretch, Readout, Readouts, Tone } from "./readouts";
 import { LINED_UP } from "./readouts";
 import {
   type Box,
+  CRAZE_TEXT,
   KERF_HALF,
   KERF_TEXT,
   NUMBERS,
@@ -153,8 +154,8 @@ export class Visor {
   }
 }
 
-function isBlank({ left, right, alignment, kerf, warnings }: Readouts): boolean {
-  return !left && !right && !alignment && !kerf && warnings.length === 0;
+function isBlank({ left, right, alignment, kerf, craze, warnings }: Readouts): boolean {
+  return !left && !right && !alignment && !kerf && !craze && warnings.length === 0;
 }
 
 /** Which readouts cross a part of the cab, whose own lettering would run into theirs. */
@@ -180,11 +181,13 @@ function draw(ink: Ink, readouts: Readouts, overCab: Behind): void {
   if (readouts.alignment && overCab.under) {
     back(ink, { ...SCALE_TEXT, y: SCALE.y, height: SCALE_TEXT.y + SCALE_TEXT.height - SCALE.y });
   }
+  if (readouts.craze && overCab.under) back(ink, CRAZE_TEXT);
   ink.halo = 2;
   if (readouts.left) number(ink, readouts.left, NUMBERS.left, "right");
   if (readouts.right) number(ink, readouts.right, NUMBERS.right, "left");
   if (readouts.alignment) scale(ink, readouts.alignment);
   if (readouts.kerf) kerf(ink, readouts.kerf);
+  if (readouts.craze) craze(ink, readouts.craze);
   readouts.warnings.forEach((warning, i) => {
     const last = i === readouts.warnings.length - 1;
     const more = last && readouts.more > 0 ? ` +${readouts.more}` : "";
@@ -258,6 +261,18 @@ function kerf(ink: Ink, { stretches, at, text }: NonNullable<Readouts["kerf"]>):
   ink.fill(x - 5, y - 5, 10, 10, ink.haloColor);
   ink.fill(x - 3, y - 3, 6, 6, INK.ink);
   ink.text(text, 0, KERF_TEXT.y + 12, { cap: 11, align: "center", maxWidth: KERF_TEXT.width });
+}
+
+/** What an ice face gives the drones, in one line under the crosshair. */
+function craze(ink: Ink, { text, tone }: NonNullable<Readouts["craze"]>): void {
+  ink.text(text, 0, CRAZE_TEXT.y + CRAZE_TEXT.height, {
+    cap: CRAZE_TEXT.height,
+    color: TONES[tone],
+    align: "center",
+    font: "title",
+    spacing: 0.8,
+    maxWidth: CRAZE_TEXT.width,
+  });
 }
 
 /** Stone and veins dash long, cracks short. */

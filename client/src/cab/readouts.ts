@@ -1,7 +1,9 @@
+import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
 import type { Regime } from "../net/protocol/Regime";
 import type { TugSystem } from "../net/protocol/TugSystem";
-import { mustMoveRound, REGIME } from "../ui/cutting";
+import { formatIce } from "../game/harvest";
+import { CRAZE_SHORT, mustMoveRound, REGIME } from "../ui/cutting";
 import type { Approach } from "./approach";
 import type { CabData } from "./cab-data";
 import type { Level } from "./warnings";
@@ -36,6 +38,8 @@ export interface Readouts {
   /** Where the berth's way in lies from the crosshair, m, and those numbers in words. */
   alignment: { right: number; up: number; lined: boolean; text: string } | null;
   kerf: { stretches: KerfStretch[]; at: number; text: string } | null;
+  /** What crazing an ice face has come to, or that the scanned face can be crazed. */
+  craze: { text: string; tone: Tone } | null;
   /** The worst warnings, at most `WARNING_ROWS`, and how many more there are. */
   warnings: { level: Level; text: string }[];
   more: number;
@@ -59,6 +63,7 @@ export function readoutsOf(data: CabData, upClose: TugSystem | null = null): Rea
     ...numbers(data),
     alignment: task === "docking" && data.approach ? alignment(data.approach) : null,
     kerf: cut && ship.cutting.mode === "kerf" ? kerfOf(data) : null,
+    craze: crazeLine(data),
     warnings: warnings.slice(0, WARNING_ROWS).map(({ level, text }) => ({ level, text })),
     more: Math.max(warnings.length - WARNING_ROWS, 0),
   };
@@ -77,31 +82,40 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
         left: {
           label: "BEAM",
           ...power(c.firing ? c.power : 0),
-          foot: c.blocked ? "PAUSED" : REGIME_SHORT[c.regime],
+          foot: c.blocked ? pausedWord(c) : REGIME_SHORT[c.regime],
           tone: c.blocked ? "caution" : regimeTone(c.regime),
         },
         right: standoff("SPOT", c.standoff, holdBand(c)),
       };
+    case "craze": {
+      const least = s.rules?.minLoose ?? 1;
+      const enough = c.progress >= least;
+      return {
+        left: {
+          label: "LOOSE",
+          value: String(Math.floor(c.progress * 100)),
+          unit: "%",
+          foot: c.blocked
+            ? pausedWord(c)
+            : enough
+              ? "4 · DONE"
+              : `NEEDS ${Math.round(least * 100)} %`,
+          tone: c.blocked ? "caution" : enough ? "nominal" : "ink",
+        },
+        right: standoff("SPOT", c.standoff, holdBand(c)),
+      };
+    }
     case "station":
       return {
         left: speed(data),
         right:
-          c.mode === "kerf"
+          c.mode === "kerf" || c.mode === "crazing"
             ? standoff("SPOT", c.standoff, holdBand(c))
             : standoff("FACE", data.target?.distance ?? 0, s.scan?.band ?? [0, 0]),
       };
     case "blocks":
       return {
-        left:
-          seat === "pilot"
-            ? speed(data)
-            : {
-                label: "BLOCKS",
-                value: String(s.scan?.blocks.length ?? 0),
-                unit: "",
-                foot: "KEYS 1 TO 3",
-                tone: "ink",
-              },
+        left: seat === "pilot" ? speed(data) : offers(data),
         right:
           data.target?.asteroid.id === s.scan?.rock && data.target
             ? standoff("FACE", data.target.distance, s.scan?.band ?? [0, 0])
@@ -151,6 +165,59 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
     case "search":
       return { left: speed(data), right: target(data) };
   }
+}
+
+/** How many blocks the scanned face offers, or for shattered ice, how many faces its rock still has. */
+function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
+  if (!scan) return null;
+  const check = ship.cutting.crazeCheck;
+  if (scan.blocks.length > 0 || !check) {
+    const value = String(scan.blocks.length);
+    return { label: "BLOCKS", value, unit: "", foot: "KEYS 1 TO 3", tone: "ink" };
+  }
+  const left = rock?.asteroid.id === scan.rock ? String(rock.asteroid.facesLeft) : "–";
+  const tone = check === "ready" ? "nominal" : "ink";
+  return { label: "ICE FACES", value: left, unit: "", foot: CRAZE_SHORT[check], tone };
+}
+
+/** What the crew should know of an ice face next to the crosshair's own numbers. */
+function crazeLine({ s, ship, tasks, seat }: CabData): Readouts["craze"] {
+  const c = ship.cutting;
+  const task = tasks[seat];
+  if (task === "blocks" && s.scan?.blocks.length && c.crazeCheck === "ready") {
+    return { text: "4 CRAZES THE WHOLE FACE", tone: "nominal" };
+  }
+  if (!c.craze || (task !== "craze" && task !== "station")) return null;
+  const { water, bursts } = c.craze;
+  if (task === "craze" && !c.auto && pocketNearBursting(c.craze)) {
+    return { text: "GAS POCKET ABOUT TO BURST", tone: "caution" };
+  }
+  const parts = [
+    task === "station" && `LOOSE ${Math.floor(c.progress * 100)} %`,
+    water > 0 && `GIVES ${formatIce(water)}`,
+    bursts > 0 && `${bursts} ${bursts === 1 ? "BURST" : "BURSTS"}`,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return { text: parts.join(" · "), tone: water > 0 ? "nominal" : "ink" };
+}
+
+/** A gas pocket this far on the way to bursting wants the beam off its cell. */
+export const POCKET_HOT = 0.6;
+
+/** Whether cell `index` of an 8 × 8 face, row by row, is set in `rows`, a byte a row. */
+export function cellIn(rows: readonly number[], index: number): boolean {
+  return (((rows[Math.floor(index / 8)] ?? 0) >> (index % 8)) & 1) === 1;
+}
+
+function pocketNearBursting({ cell, heat, loose, pockets, burstHeat }: CrazeState): boolean {
+  const at = cell[0] * 8 + cell[1];
+  const hot = (heat[at] ?? 0) / burstHeat > POCKET_HOT;
+  return hot && cellIn(pockets, at) && !cellIn(loose, at);
+}
+
+/** Why the beam is off, in a word. */
+export function pausedWord({ blocked }: CutterState): string {
+  return blocked === "cooling" ? "COOLING" : "PAUSED";
 }
 
 function docking(a: Approach, limit: number): Pick<Readouts, "left" | "right"> {
@@ -233,7 +300,9 @@ function standoff(label: string, metres: number, [lo, hi]: readonly [number, num
 
 /** Metal has to be held to the spot's focus, a narrower band than the material's own. */
 export function holdBand(c: CutterState): [number, number] {
-  const tight = c.focalBand[1] - c.focalBand[0] < c.band[1] - c.band[0];
+  const focal = c.focalBand[1] - c.focalBand[0];
+  // Crazing spreads the beam over a cell, with no focus to hold.
+  const tight = focal > 0 && focal < c.band[1] - c.band[0];
   return tight ? c.focalBand : c.band;
 }
 

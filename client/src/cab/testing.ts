@@ -1,8 +1,10 @@
 import { Quaternion, Vector3 } from "three";
 
+import type { HarvestView } from "../game/harvest";
 import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
 import type { CatchState } from "../net/protocol/CatchState";
+import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { Seat } from "../net/protocol/Seat";
@@ -18,6 +20,7 @@ export interface TugLike {
   systems?: Partial<SystemsState> | null;
   s?: Partial<Situation>;
   target?: Target | null;
+  harvest?: HarvestView | null;
   was?: CabData | null;
 }
 
@@ -51,6 +54,8 @@ const CUTTING: CutterState = {
   spotSetting: 0.05,
   focus: 50,
   stationAccel: 0,
+  craze: null,
+  crazeCheck: null,
 };
 
 const SHIP: ShipState = {
@@ -124,6 +129,55 @@ export const SCAN: ScanState = {
   })),
 };
 
+/** The same for a face of ice on rock 5. */
+export const ICE: ScanState = { ...SCAN, resource: "ice", band: [35, 90] };
+
+/** An ice face being crazed: every other cell of the top rows is loose, and two cells hold gas. */
+export const CRAZE: CrazeState = {
+  centre: [0, 0, -50],
+  right: [1, 0, 0],
+  up: [0, 1, 0],
+  cellSize: 2.5,
+  cell: [5, 2],
+  heat: Array.from({ length: 64 }, (_, i) => (i === 42 ? 18 : i % 7)),
+  loose: [255, 255, 255, 255, 170, 0, 0, 0],
+  pockets: [0, 0, 0, 0, 1, 4, 0, 128],
+  burstHeat: 25,
+  bursts: 1,
+  water: 0,
+};
+
+/** Five cracked faces, one of them worked out, and the drones all about. */
+export const HARVEST: HarvestView = {
+  limit: "drones",
+  refineryRate: 700,
+  dry: 12.5,
+  faces: [0.75, 0.92, 1, 0.86, 0.79].map((loose, i) => ({
+    number: i + 1,
+    rock: 20 + i,
+    loose,
+    cells: [255, 255, 255, 255, 255, 255, 0, 0],
+    water: 4200,
+    left: i === 0 ? 0 : 4100 - 900 * i,
+    delivered: 100,
+    distance: 640,
+    drones: i === 1 ? [1, 2, 3, 4, 5] : i === 2 ? [6, 7] : [],
+    dry: 4,
+  })),
+  drones: (
+    [
+      "outbound",
+      "outbound",
+      "loading",
+      "loading",
+      "inbound",
+      "outbound",
+      "holding",
+      "idle",
+    ] as const
+  ).map((phase, i) => ({ number: i + 1, phase, face: 2, load: 15, progress: 0.5 })),
+};
+
 /** Rock 5 in sight, `distance` metres from the cutting head. */
 export function rock(distance: number, inArc = true): Target {
   return {
@@ -142,6 +196,13 @@ export function rock(distance: number, inArc = true): Target {
     reach: 100,
     inArc,
   };
+}
+
+/** Rock 5 made of ice, with three faces still to crack. */
+export function iceRock(distance: number): Target {
+  const target = rock(distance);
+  const asteroid = { ...target.asteroid, resource: "ice", faces: 4, facesLeft: 3 } as const;
+  return { ...target, asteroid };
 }
 
 /** The Meridian sits at the origin, the tug 2 km under its bay unless `at` or `s` says otherwise. */
@@ -163,6 +224,7 @@ export function situation({ seat = "pilot", ship, cutting, systems, s }: TugLike
       catchReach: 4,
       cutter: { power: 10, sweep: [0.2, 5], spot: [0.02, 0.2], focus: [20, 100] },
       finePointingAccel: 0.05,
+      minLoose: 0.75,
     },
     players: [{ id: 11, slot: 0, ship: 1, seat, idle: false }],
     ships: [myShip],
@@ -190,5 +252,6 @@ export function situation({ seat = "pilot", ship, cutting, systems, s }: TugLike
 }
 
 export function cab(like: TugLike = {}): CabData {
-  return cabDataOf(situation(like), like.target ?? null, new Quaternion(), true, like.was ?? null)!;
+  const { target = null, harvest = null, was = null } = like;
+  return cabDataOf(situation(like), target, harvest, new Quaternion(), true, was)!;
 }

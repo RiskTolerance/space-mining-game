@@ -2,9 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ShipState } from "../net/protocol/ShipState";
 import { SOFTKEYS, softkeyName, switchesPressed } from "./softkeys";
-import { cab, rock, situation } from "./testing";
+import { BLOCK, cab, CRAZE, ICE, iceRock, rock, situation, type TugLike } from "./testing";
 
-const [auto, job] = SOFTKEYS.cutter;
+const [auto, job, face] = SOFTKEYS.cutter;
 
 describe("the softkeys", () => {
   it("offer to scan, then to stop, with the key that does the same", () => {
@@ -31,6 +31,33 @@ describe("the softkeys", () => {
     expect(auto!.control.blocked!(situation({ s: { flying: false } }))).toBeTruthy();
   });
 
+  it("craze a scanned ice face, call the face done, and stop a block's spin otherwise", () => {
+    const shows = (like: TugLike) => {
+      const data = cab({ seat: "cutter", ...like });
+      const { control } = face!;
+      return [
+        face!.key(data),
+        face!.label(data),
+        face!.state(data),
+        control.blocked!(data.s) === null ? control.press(data.s)?.kind : null,
+      ];
+    };
+    const ready: TugLike = {
+      s: { scan: ICE },
+      target: iceRock(48),
+      cutting: { crazeCheck: "ready" },
+    };
+    expect(shows(ready)).toEqual(["4", "CRAZE", "off", "craze"]);
+    // A freed block near the deck comes first.
+    expect(shows({ ...ready, ship: { catch: BLOCK } })).toEqual(["G", "DESPIN", "off", "despin"]);
+    expect(shows({ cutting: { crazeCheck: "taken" } })).toEqual(["G", "DESPIN", "blocked", null]);
+    const crazing = (water: number): TugLike => ({
+      cutting: { mode: "crazing", craze: { ...CRAZE, water } },
+    });
+    expect(shows(crazing(0))).toEqual(["4", "DONE", "blocked", null]);
+    expect(shows(crazing(3500))).toEqual(["4", "DONE", "on", "craze"]);
+  });
+
   it("move for whoever works them, on either tug", () => {
     const at = (like: Parameters<typeof situation>[0]) => situation(like).myShip as ShipState;
     const docked = at({ ship: { dock: "docked" } });
@@ -44,5 +71,12 @@ describe("the softkeys", () => {
     expect(switchesPressed(cutting, out)).toEqual([softkeyName("cutter", 1)]);
     // A finished job stops the beam by itself.
     expect(switchesPressed(at({ cutting: { mode: "kerf", progress: 1 } }), out)).toEqual([]);
+    const crazing = (water: number, auto = false) =>
+      at({ cutting: { mode: "crazing", auto, progress: 0.8, craze: { ...CRAZE, water } } });
+    const byHand = at({ cutting: { auto: false } });
+    expect(switchesPressed(byHand, crazing(0))).toEqual([softkeyName("cutter", 2)]);
+    expect(switchesPressed(crazing(0), byHand)).toEqual([softkeyName("cutter", 1)]);
+    expect(switchesPressed(crazing(3500), byHand)).toEqual([softkeyName("cutter", 2)]);
+    expect(switchesPressed(crazing(3500, true), out)).toEqual([]);
   });
 });

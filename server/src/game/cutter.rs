@@ -1,4 +1,4 @@
-//! First draft, not yet wired in. The cutting laser: scan, charge window, and the Kerf Line, Despin and Catch, and Crazing modes.
+//! The cutting laser: scan, charge window, and the Kerf Line, Despin and Catch, and Crazing modes.
 //!
 //! The cutter seat runs a beam director on the tug's nose. The beam doesn't
 //! vaporise rock into the hold: it cracks, spalls or melts a kerf until a block
@@ -46,13 +46,14 @@
 //!
 //! Design note: docs/design/systems/cutter.md.
 
-#![allow(dead_code)] // First draft: not wired into the world yet.
+#![allow(dead_code)] // The other heads wait for the shop; heat, fouling and ejecta wait for maintenance.
 
 use std::f64::consts::PI;
 
 use glam::DVec3;
 
 use super::field::Rng;
+use super::maintenance::{DERATE_FROM, SINK_CAUTION};
 use crate::protocol::{EntityId, Resource};
 
 // The beam.
@@ -132,8 +133,8 @@ pub const DESPUN_SPIN: f64 = 0.05; // rad/s
 
 // Crazing.
 /// The face is a grid of cells this many on a side, each one spot wide.
-const GRID: usize = 8;
-const CELL: f64 = 2.5; // m, so the face is 20 m across
+pub const GRID: usize = 8;
+pub const CELL: f64 = 2.5; // m, so the face is 20 m across
 /// Ice cracks under a temperature difference of about 4–6 K [A].
 const ICE_CRACK_DT: f64 = 5.0; // K
 /// Existing microcracks lower the threshold by up to this share, and each
@@ -147,12 +148,18 @@ const CRACK_GROWTH: f64 = 0.6; // 1/s
 const COOLING_RATE: f64 = 0.3; // 1/s
 /// A volatile pocket bursts once its cell is this much warmer than the ice
 /// around. Tuning.
-const POCKET_BURST_DT: f64 = 25.0; // K
+pub const POCKET_BURST_DT: f64 = 25.0; // K
 /// The face counts as cracked open once this share of its cells is loose
 /// (decided). The cutter can keep crazing to loosen more, and the face is
 /// reported when the cutter calls it done ([`Cutter::finish`]), or by itself
 /// once every cell is loose. More loose ice is a richer site for the harvesters.
 pub const FACE_CRACKED_SHARE: f64 = 0.75;
+/// The auto-cutter stops a cut or a craze once the heat sink is this full, where
+/// the laser starts to derate. Firing on would hold the sink at the power its
+/// radiators can carry, which is too weak a beam to clear metal.
+const AUTO_HOLD_HEAT: f64 = DERATE_FROM;
+/// The auto-cutter fires again once the sink is down to this share, where its light goes out.
+const AUTO_RESUME_HEAT: f64 = SINK_CAUTION;
 /// The auto-crazer calls the face done here: more than the minimum, without
 /// chasing the last stubborn cells. Tuning.
 pub const AUTO_CRAZE_LOOSE: f64 = 0.85;
@@ -909,18 +916,26 @@ impl Crazing {
     /// The face as cracked, at `loose`, for the harvesters.
     fn cracked(&self, loose: f64) -> Event {
         let side = GRID as f64 * CELL;
-        Event::FaceCracked { rock: self.rock, at: self.spot, area: side * side, loose, burst: self.burst }
+        let (rock, at, burst, cells) = (self.rock, self.spot, self.burst, self.loose_cells());
+        Event::FaceCracked { rock, at, area: side * side, loose, cells, burst }
     }
 
-    /// Share of cells cracked loose: held by at most one uncracked edge. The
-    /// face counts as cracked from [`FACE_CRACKED_SHARE`].
-    pub fn loose_share(&self) -> f64 {
+    /// The cells cracked loose, each held by at most one uncracked edge: a
+    /// byte for each row, its lowest bit the first column.
+    pub fn loose_cells(&self) -> [u8; GRID] {
         let mut intact = [0u8; GRID * GRID];
         for edge in self.edges.iter().filter(|e| e.damage < 1.0) {
             intact[edge.a] += 1;
             intact[edge.b] += 1;
         }
-        intact.iter().filter(|&&n| n <= 1).count() as f64 / (GRID * GRID) as f64
+        rows(|cell| intact[cell] <= 1)
+    }
+
+    /// Share of cells cracked loose. The face counts as cracked from
+    /// [`FACE_CRACKED_SHARE`].
+    pub fn loose_share(&self) -> f64 {
+        let loose: u32 = self.loose_cells().iter().map(|row| row.count_ones()).sum();
+        f64::from(loose) / (GRID * GRID) as f64
     }
 
     /// Cell temperatures above the ice around, K, row by row: the heat map.
@@ -933,10 +948,25 @@ impl Crazing {
         self.pockets[row * GRID + col]
     }
 
+    /// The cells with a volatile pocket left, as [`Self::loose_cells`].
+    pub fn pocket_cells(&self) -> [u8; GRID] {
+        rows(|cell| self.pockets[cell])
+    }
+
+    /// Steam bursts so far.
+    pub fn bursts(&self) -> u32 {
+        self.burst
+    }
+
     /// Cracked edges, as pairs of cell indices.
     pub fn cracks(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.edges.iter().filter(|e| e.damage >= 1.0).map(|e| (e.a, e.b))
     }
+}
+
+/// The cells `has` holds for: a byte for each row, its lowest bit the first column.
+fn rows(has: impl Fn(usize) -> bool) -> [u8; GRID] {
+    std::array::from_fn(|row| (0..GRID).fold(0, |bits, col| bits | u8::from(has(row * GRID + col)) << col))
 }
 
 /// Why a job was refused.
@@ -994,8 +1024,9 @@ pub enum Event {
     /// A crazed ice face, `area` m² centred on `at`, ready for the
     /// harvesters. They decide what it's worth, from `loose`, the share of the
     /// face cracked loose when it was reported (0.75–1), and `burst`, the steam
-    /// bursts during the job (each blew some ice away).
-    FaceCracked { rock: EntityId, at: DVec3, area: f64, loose: f64, burst: u32 },
+    /// bursts during the job (each blew some ice away). `cells` are the loose
+    /// ones, as [`Crazing::loose_cells`].
+    FaceCracked { rock: EntityId, at: DVec3, area: f64, loose: f64, cells: [u8; GRID], burst: u32 },
     /// Waste heat into the coolant loop this tick, MJ: the laser's own, plus
     /// what dirty optics absorb. On the cut-rate bend, like the cut.
     WasteHeat { megajoules: f64 },
@@ -1062,6 +1093,8 @@ pub struct Cutter {
     pub head: Head,
     /// The auto-cutter is covering the seat (solo).
     pub auto: bool,
+    /// The auto-cutter is letting the heat sink cool (see [`AUTO_HOLD_HEAT`]).
+    cooling: bool,
     controls: Controls,
     job: Job,
     /// Ejecta and current spikes owed, as fractions. Deterministic, so hazards
@@ -1076,6 +1109,7 @@ impl Cutter {
         Self {
             head,
             auto: false,
+            cooling: false,
             controls: Controls::default(),
             job: Job::Idle,
             ejecta_due: 0.0,
@@ -1086,6 +1120,11 @@ impl Cutter {
 
     pub fn controls(&self) -> &Controls {
         &self.controls
+    }
+
+    /// Whether the auto-cutter is holding a cut or a craze until the heat sink has cooled.
+    pub fn cooling(&self) -> bool {
+        self.cooling
     }
 
     /// Ignores non-finite settings and clamps the rest to what the head can do.
@@ -1253,6 +1292,8 @@ impl Cutter {
     /// while despinning.
     pub fn step(&mut self, dt: f64, at: &Conditions, block: Option<&BlockView>) -> Vec<Event> {
         let mut events = Vec::new();
+        let resting = if self.cooling { AUTO_RESUME_HEAT } else { AUTO_HOLD_HEAT };
+        self.cooling = self.auto && matches!(self.job, Job::Kerf(_) | Job::Crazing(_)) && at.loop_heat >= resting;
         self.job = match std::mem::take(&mut self.job) {
             Job::Idle => {
                 self.readout = Readout { standoff: at.standoff(), ..Readout::default() };
@@ -1269,8 +1310,8 @@ impl Cutter {
         let segment = kerf.plan.segments[kerf.segment];
         let material = kerf.material();
         if self.auto {
-            self.controls =
-                auto_settings(&self.head, material, at.standoff(), at.delivered(&self.head, self.head.power));
+            let mid = auto_settings(&self.head, material, at.standoff(), at.delivered(&self.head, self.head.power));
+            self.controls = Controls { firing: mid.firing && !self.cooling, ..mid };
         }
         let hit = hit(&self.head, material, &self.controls, at);
 
@@ -1416,8 +1457,16 @@ impl Cutter {
     fn step_crazing(&mut self, mut craze: Crazing, dt: f64, at: &Conditions, events: &mut Vec<Event>) -> Job {
         let ice = Material::Ice.spec();
         if self.auto {
-            let (cell, firing) = auto_craze(craze.auto_time);
-            craze.auto_time += dt;
+            let (cell, due) = auto_craze(craze.auto_time);
+            let firing = due && !self.cooling;
+            // Heat goes with power and the root of the time, so a weak beam
+            // has to dwell longer for the same crack, and none waits.
+            let share = at.delivered(&self.head, self.head.power) / self.head.power;
+            craze.auto_time += match (due, firing) {
+                (true, true) => dt * share.powi(2),
+                (true, false) => 0.0,
+                (false, _) => dt,
+            };
             self.controls = Controls { firing, power: self.head.power, cell, ..self.controls };
         }
         craze.spot = at.target;
@@ -1665,7 +1714,7 @@ fn auto_settings(head: &Head, material: Material, standoff: f64, delivered: f64)
     Controls { firing: true, power: head.power, sweep, spot, focus: standoff, ..Controls::default() }
 }
 
-/// Where the auto-crazer is `time` seconds into its pattern: the cell it
+/// Where the auto-crazer is `time` seconds of full beam into its pattern: the cell it
 /// works, and whether the beam is on or it's pausing to re-aim. It works the
 /// checkerboard's 32 cells row by row, round and round.
 fn auto_craze(time: f64) -> ((usize, usize), bool) {
@@ -2222,10 +2271,11 @@ mod tests {
         assert!(!events.iter().any(|e| matches!(e, Event::Ejecta { .. })), "no pockets, no bursts");
         assert!(cutter.readout().progress >= FACE_CRACKED_SHARE, "the gauge shows the loose share");
 
-        let Ok(Event::FaceCracked { rock, at: spot, area, loose, burst }) = cutter.finish() else {
+        let Ok(Event::FaceCracked { rock, at: spot, area, loose, cells, burst }) = cutter.finish() else {
             panic!("the face counts at 75% loose")
         };
         assert_eq!((rock, spot, area, burst), (ROCK, at(50.0).target, 400.0, 0));
+        assert_eq!(f64::from(cells.iter().map(|row| row.count_ones()).sum::<u32>()) / 64.0, loose);
         assert!((FACE_CRACKED_SHARE..0.85).contains(&loose), "loose {loose}");
         assert_eq!(*cutter.job(), Job::Idle);
         assert_eq!(cutter.finish(), Err(Refusal::NothingToFinish));
@@ -2264,6 +2314,24 @@ mod tests {
         assert_eq!(loose, skilled_loose, "both stop at the first share past 85%");
         let pace = skilled_time / auto_time;
         assert!((pace - AUTO_SPEED).abs() < 0.05, "pace {pace}: {skilled_time} s against {auto_time} s");
+    }
+
+    #[test]
+    fn the_auto_crazer_finishes_on_whatever_beam_the_tug_can_give() {
+        for (power_cap, transmission) in [(1.0, 1.0), (1.0, 0.8), (0.7, 1.0), (0.6, 0.9), (0.45, 1.0), (0.35, 0.9)] {
+            let mut cutter = Cutter::new(Head::STOCK);
+            cutter.auto = true;
+            cutter.start_crazing(ROCK, &face(Material::Ice)).unwrap();
+            let weak = Conditions { power_cap, transmission, ..at(50.0) };
+            let (seconds, events) = run(&mut cutter, &weak, 1200.0, |_| {});
+            assert!(
+                cracked(&events).is_some(),
+                "cap {power_cap}, optics {transmission}: not cracked in {seconds:.0} s"
+            );
+            // A weaker beam takes longer, but never more than its heat accounts for.
+            let share: f64 = power_cap * transmission;
+            assert!((90.0..95.0 / share.powi(2)).contains(&seconds), "{seconds:.0} s with {share:.2} of the beam");
+        }
     }
 
     #[test]
