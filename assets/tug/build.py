@@ -7,7 +7,9 @@ build.py, picked 2026-11-21) part for part, made ready for the game:
 - every part is sorted into the hull, its glass, the cabin or a tug numeral;
 - the bulkheads round the two pressure hatches are closed;
 - labels become meshes; screen readouts are left for the game to draw;
-- meshes are joined per material, and the empties the client reads are added.
+- each display's face and each control stays a named mesh of its own, for the
+  game to draw on and work (docs/design/sidecar-tug.md has the naming contract);
+- every other mesh is joined per material, and the empties the client reads are added.
 
 Blender frame: metres, nose +Y, up +Z, starboard +X. The origin is the ship's
 position on the server: on the thrust axis, at the middle of the cargo deck.
@@ -111,6 +113,8 @@ def material(name):
 # Exterior: the hull and everything on it. Glass: the cab's panes. Interior:
 # the crew module's rooms, drawn for the local crew and through the windows.
 PARTS = ("Exterior", "Glass", "Interior", "Numeral01", "Numeral02")
+# Meshes the client addresses one by one, never joined.
+SEPARATE = ("Screens", "Controls")
 _part = None
 
 
@@ -341,6 +345,38 @@ def label(name, body, location, size=0.16, rotation=(0, 0, 0), mat="Text"):
     return obj
 
 
+# --- Screens and controls --------------------------------------------------------------
+
+# What bake() needs to finish each display and control, by the object's name while building.
+_screens = {}
+_controls = {}
+
+
+def screen(ob, seat, name, facing, up):
+    """Exports the side of `ob` that looks along `facing` as `Screen · <seat> · <name>`.
+
+    The rest of `ob` stays in the interior as the display's bezel. `up` points
+    up the display as its viewer sees it: the texture coordinates' v axis.
+    """
+    _screens[ob.name] = (f"Screen · {seat} · {name}", Vector(facing).normalized(), Vector(up).normalized())
+
+
+def control(ob, panel, name, pivot, motion, axis, trim=None):
+    """Exports `ob` as `Control · <panel> · <name>`, with its origin at `pivot`.
+
+    `motion` and `axis` tell the client how the control moves (glTF extras):
+    - "press": a key that sinks against `axis`, which points out of the panel;
+    - "toggle": a switch that tips about `axis`, which points to its viewer's
+      right, so a positive turn tips the switch's outer end down;
+    - "turn": a knob that turns about `axis`, which points out of the panel.
+    `trim` is a second object that moves with the control, in another material.
+    """
+    for piece in filter(None, (ob, trim)):
+        _part.objects.unlink(piece)
+        bpy.data.collections["Controls"].objects.link(piece)
+    _controls[ob.name] = (f"{panel} · {name}", Vector(pivot), motion, Vector(axis).normalized(), trim and trim.name)
+
+
 # --- The crew module -----------------------------------------------------------------
 
 # Crew module: centre x, deck height, aft and forward ends, half-width.
@@ -478,11 +514,15 @@ def console(x, y, floor, title):
     box(title + " console pedestal", (0.94, 0.32, 0.71), (x, y + 0.91, floor + 0.38), "Hull graphite", bevel=0.076)
     box(title + " instrument coaming", (1.28, 0.49, 0.126), surface_at(0, 0, 0), "Gasket", rot=rot, bevel=0.061)
     # Two displays each; the game will draw their readouts.
-    for dx in (-0.29, 0.29):
-        box(title + " display", (0.50, 0.32, 0.018), surface_at(dx, 0.023, 0.076), "Screen face", rot=rot, bevel=0.012)
+    out, up = (0, -sin(tilt), cos(tilt)), (0, cos(tilt), sin(tilt))
+    for dx, name in [(-0.29, "Left"), (0.29, "Right")]:
+        display = box(title + " display", (0.50, 0.32, 0.018), surface_at(dx, 0.023, 0.076), "Screen face", rot=rot,
+                      bevel=0.012)
+        screen(display, title.title(), name, out, up)
         for i in range(4):
-            box("MFD softkey", (0.050, 0.025, 0.017), surface_at(dx + (i - 1.5) * 0.096, -0.169, 0.077),
-                "Plinth enamel", rot=rot, bevel=0.005)
+            at = surface_at(dx + (i - 1.5) * 0.096, -0.169, 0.077)
+            key = box("MFD softkey", (0.050, 0.025, 0.017), at, "Plinth enamel", rot=rot, bevel=0.005)
+            control(key, title.title(), f"{name} softkey {i + 1}", at, "press", out)
     control_x = x + (0.49 if title == "PILOT" else -0.49)
     cyl(title + " hand controller", 0.053, 0.17, (control_x, y + 0.36, floor + 0.75), (0, 0, 1), "Hull graphite", verts=12)
     box(title + " hand controller grip", (0.12, 0.12, 0.061), (control_x, y + 0.36, floor + 0.84), "Gasket", bevel=0.024)
@@ -505,6 +545,8 @@ def station(x, y, floor, side, title, modules):
     label(title + " face label", title, (face - side * 0.057, y, floor + 1.512), 0.115, rot, "Hull graphite")
     label(title + " top label", title, (x, y, floor + 1.744), 0.20, (0, 0, -side * pi / 2))
     panel_x = face - side * 0.042
+    # Out of the panel, and to the right of someone facing it. Controls are numbered from their left.
+    out, right = (-side, 0, 0), (0, -side, 0)
 
     if title == "OPTICS":
         for yy in (y - 0.42, y, y + 0.42):
@@ -516,22 +558,29 @@ def station(x, y, floor, side, title, modules):
             z = floor + 0.80 + row * 0.28
             box("Bus " + suffix + " breaker recess", (0.10, 1.16, 0.21), (panel_x, y, z), "Gasket", bevel=0.022)
             for i in range(modules):
-                box("Circuit breaker toggle", (0.07, 0.12, 0.094), (panel_x - side * 0.064, y + (i - 2) * 0.197, z),
-                    "Hull ceramic", bevel=0.016)
+                yy = y - side * (i - 2) * 0.197
+                toggle = box("Circuit breaker toggle", (0.07, 0.12, 0.094), (panel_x - side * 0.064, yy, z),
+                             "Hull ceramic", bevel=0.016)
+                # Hinged where the toggle meets the recess's face.
+                control(toggle, "Bus", f"Breaker {suffix}{i + 1}", (panel_x - side * 0.05, yy, z), "toggle", right)
             label("Bus circuit ID", suffix, (panel_x - side * 0.062, y - 0.49, z - 0.034), 0.065, rot)
     elif title == "COOLANT":
-        for yy in (y - 0.35, y + 0.35):
-            cyl("Coolant pump service cap", 0.20, 0.126, (panel_x, yy, floor + 0.95), (1, 0, 0), "Titanium",
-                verts=12, bevel=0.035)
-            ring("Pump isolation grip", 0.139, 0.026, (panel_x - side * 0.089, yy, floor + 0.95), (1, 0, 0), "Livery",
-                 seg=20)
+        for i, yy in enumerate((y + side * 0.35, y - side * 0.35)):
+            centre = (panel_x, yy, floor + 0.95)
+            cap = cyl("Coolant pump service cap", 0.20, 0.126, centre, (1, 0, 0), "Titanium", verts=12, bevel=0.035)
+            grip = ring("Pump isolation grip", 0.139, 0.026, (panel_x - side * 0.089, yy, floor + 0.95), (1, 0, 0),
+                        "Livery", seg=20)
+            control(cap, "Coolant", f"Pump {i + 1}", centre, "turn", out, trim=grip)
             rod("Pump return line", (panel_x, yy, floor + 0.72), (panel_x, yy, floor + 0.37), 0.053, "Slate")
     else:
-        box("Zone pressure readout", (0.064, 0.91, 0.25), (panel_x, y, floor + 1.17), "Screen face", bevel=0.021)
-        for yy in (y - 0.38, y, y + 0.38):
+        readout = box("Zone pressure readout", (0.064, 0.91, 0.25), (panel_x, y, floor + 1.17), "Screen face", bevel=0.021)
+        screen(readout, "Aft", "Pressure", out, (0, 0, 1))
+        for i in range(3):
+            yy = y - side * (i - 1) * 0.38
             cyl("Isolation valve", 0.104, 0.08, (panel_x, yy, floor + 0.77), (1, 0, 0), "Gasket", verts=12)
-            box("Isolation valve handle", (0.069, 0.154, 0.045), (panel_x - side * 0.071, yy, floor + 0.77),
-                "Safety yellow", bevel=0.014)
+            at = (panel_x - side * 0.071, yy, floor + 0.77)
+            handle = box("Isolation valve handle", (0.069, 0.154, 0.045), at, "Safety yellow", bevel=0.014)
+            control(handle, "Pressure", f"Valve {i + 1}", at, "turn", out)
     for dy in (-0.45, 0.45):
         box("Handrail bracket", (0.11, 0.035, 0.035), (face - side * 0.075, y + dy, floor + 0.51), "Hull graphite", bevel=0)
     rod(title + " maintenance handrail", (panel_x - side * 0.088, y - 0.59, floor + 0.51),
@@ -801,7 +850,9 @@ def clear():
 def build():
     scene = clear()
     scene.unit_settings.system = "METRIC"
-    for name in (*PARTS, "Anchors", "Cutters"):
+    _screens.clear()
+    _controls.clear()
+    for name in (*PARTS, *SEPARATE, "Anchors", "Cutters"):
         scene.collection.children.link(bpy.data.collections.new(name))
     hull()
     crew_module()
@@ -809,18 +860,85 @@ def build():
     return scene
 
 
+def cut_screen(mesh, facing, up):
+    """Moves the side of `mesh` that looks along `facing` into a mesh of its own.
+
+    The new mesh has texture coordinates from 0 to 1 across it as its viewer
+    sees it: u to the right, v along `up`.
+    """
+    side = max(mesh.polygons, key=lambda p: p.normal.dot(facing) * p.area)
+    corners = [mesh.vertices[i].co.copy() for i in side.vertices]
+    face = bpy.data.meshes.new("Screen")
+    face.from_pydata(corners, [], [tuple(range(len(corners)))])
+    face.materials.append(mesh.materials[0])
+    face.uv_layers.new(name="UVMap")
+    for i, direction in enumerate((up.cross(facing), up)):
+        along = [c.dot(direction) for c in corners]
+        for loop, a in zip(face.uv_layers[0].data, along):
+            loop.uv[i] = (a - min(along)) / (max(along) - min(along))
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.faces[side.index]], context="FACES_ONLY")
+    bm.to_mesh(mesh)
+    bm.free()
+    return face
+
+
+def separate(name, mesh, group, origin, parent=None):
+    """Adds `mesh` (in the model's frame) as an object with its origin at `origin`.
+
+    `parent`, if any, has the same origin. Without one, the object is a direct
+    child of the model's root, where ships.ts looks for what to hide at range.
+    """
+    mesh.transform(Matrix.Translation(-Vector(origin)))
+    mesh.name = name
+    ob = bpy.data.objects.new(name, mesh)
+    if ob.name != name:  # Blender numbers a repeated name, which would break the client's lookup
+        raise ValueError(f"Two parts are named {name!r}")
+    bpy.data.collections[group].objects.link(ob)
+    if parent:
+        ob.parent = parent
+    else:
+        ob.location = origin
+    return ob
+
+
 def bake():
-    """Applies every modifier and transform, then joins each part's meshes per material."""
+    """Applies every modifier and transform, then joins each part's meshes per material.
+
+    Displays' faces and controls stay apart: see `screen` and `control`.
+    """
     scene = bpy.context.scene
     graph = bpy.context.evaluated_depsgraph_get()
+
+    def applied(ob):
+        mesh = bpy.data.meshes.new_from_object(ob.evaluated_get(graph), preserve_all_data_layers=True, depsgraph=graph)
+        mesh.transform(ob.matrix_world)
+        if ob.matrix_world.determinant() < 0:
+            mesh.flip_normals()
+        while mesh.uv_layers:  # lettering comes with its own; only the screens need any
+            mesh.uv_layers.remove(mesh.uv_layers[0])
+        return mesh
+
+    for key, (name, pivot, motion, axis, trim) in _controls.items():
+        ob = separate(f"Control · {name}", applied(bpy.data.objects[key]), "Controls", pivot)
+        ob["motion"] = motion
+        # In the glTF's frame, like the exported geometry (adding 0 turns -0 into 0).
+        ob["axis"] = [round(a, 6) + 0.0 for a in (axis.x, axis.z, -axis.y)]
+        if trim:
+            separate(f"Trim · {name}", applied(bpy.data.objects[trim]), "Controls", pivot, parent=ob)
+        for source in filter(None, (key, trim)):
+            bpy.data.objects.remove(bpy.data.objects[source], do_unlink=True)
     for name in PARTS:
         group = bpy.data.collections[name]
         for ob in list(group.objects):
-            mesh = bpy.data.meshes.new_from_object(ob.evaluated_get(graph), preserve_all_data_layers=True,
-                                                   depsgraph=graph)
-            mesh.transform(ob.matrix_world)
-            if ob.matrix_world.determinant() < 0:
-                mesh.flip_normals()
+            mesh = applied(ob)
+            if ob.name in _screens:
+                title, facing, up = _screens[ob.name]
+                face = cut_screen(mesh, facing, up)
+                centre = sum((v.co for v in face.vertices), Vector()) / len(face.vertices)
+                separate(title, face, "Screens", centre)
             baked = bpy.data.objects.new(ob.name, mesh)
             group.objects.link(baked)
             bpy.data.objects.remove(ob, do_unlink=True)
@@ -849,7 +967,7 @@ def bake():
 
 def stats():
     tris = {}
-    for name in PARTS:
+    for name in (*PARTS, *SEPARATE):
         tris[name] = sum(sum(len(p.vertices) - 2 for p in ob.data.polygons)
                          for ob in bpy.data.collections[name].objects)
     return tris
@@ -857,13 +975,14 @@ def stats():
 
 def export():
     GLB.parent.mkdir(parents=True, exist_ok=True)
-    keep = [ob for name in (*PARTS, "Anchors") for ob in bpy.data.collections[name].objects]
+    keep = [ob for name in (*PARTS, *SEPARATE, "Anchors") for ob in bpy.data.collections[name].objects]
     for ob in bpy.context.scene.objects:
         ob.select_set(ob in keep)
     bpy.ops.export_scene.gltf(
         filepath=str(GLB), export_format="GLB", use_selection=True, export_apply=True, export_yup=True,
-        export_texcoords=False, export_normals=True, export_tangents=False, export_materials="EXPORT",
-        export_cameras=False, export_lights=False, export_extras=False, export_animations=False,
+        # Only the screens have texture coordinates to export, and only the controls have extras.
+        export_texcoords=True, export_normals=True, export_tangents=False, export_materials="EXPORT",
+        export_cameras=False, export_lights=False, export_extras=True, export_animations=False,
     )
 
 

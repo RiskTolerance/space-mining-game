@@ -21,13 +21,15 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
 `assets/tug/build.py` builds the model in Blender, saves `assets/tug/tug.blend` and exports `client/public/models/tug.glb`. The README's Models section shows how to run it. The geometry is the study's, part for part (`assets/concepts/tug-layouts/build.py`: `sidecar`, `space`, `sidecar_cabin_details`), made ready for the game:
 
 - The study's payload block, tank envelopes, cutaway guides, figures and sightline test rocks are left out. The screen readouts are left out too; the game will draw the screens.
-- Every part is sorted into one of five groups:
+- Every part is sorted into one of these groups:
   - `Exterior`, the hull and everything on it;
   - `Glass`, the cab's panes, at alpha 0.15;
   - `Interior`, the crew module's rooms;
-  - `Numeral01` and `Numeral02`, the hull numbers (the client shows one per tug).
+  - `Numeral01` and `Numeral02`, the hull numbers (the client shows one per tug);
+  - the displays and the controls, each a mesh of its own (see [Screens and controls](#screens-and-controls)).
 - Labels become meshes, double-sided. Every other material is single-sided.
-- Modifiers are applied, and the meshes are joined per part and material: 37 meshes (draw calls), plus 36 in the shadow pass, and about 25.7k triangles. The interior is 42% of those and the lettering about 15%.
+- Modifiers are applied, and the meshes are joined per part and material, apart from the displays and controls: 35 joined meshes, 5 displays, 31 controls and 2 control trims, 73 meshes in all, and about 25.8k triangles. The interior is 42% of those and the lettering about 15%.
+- Only the displays have texture coordinates, and only the controls have extras.
 - Empties mark what the client needs:
   - each nozzle exit, which gets a plume;
   - the cutting head, where the beam starts;
@@ -50,6 +52,76 @@ These changed from the study:
 - The cockpit deck is level with the aisle deck. It stood 5.5 cm proud.
 - The room names over the hatches are 5.5 cm tall and sit within their 9.5 cm lights. The study's letters were 7.6 cm tall and ran off the lights' top edge, where they vanished against the lintel.
 - The hull lettering, the station and wall conduits, the berth plate, the locker releases and the caution plaques sit on their surfaces, and the station handrails have brackets. They floated 1–7 cm off them.
+
+## Screens and controls
+
+The client can draw on each display and work each control by name. The names, texture coordinates and pivots below are a contract: a new cab keeps the rules and fills in its own tables.
+
+### Naming contract
+
+- **A display** is `Screen · <Seat> · <Name>`, where the seat is `Pilot`, `Cutter` or `Aft`. The mesh is the display's face alone; the bezel stays in `Interior · Screen face`. Its origin is the middle of the face.
+- **A control** is `Control · <Panel> · <Name>`: one mesh in one material, unrotated and unscaled, with its origin at its pivot. A console's keys take their seat as the panel, and their names begin with their display's (`Left softkey 1` belongs to `Screen · Pilot · Left`).
+- **A control's trim** is `Trim · <Panel> · <Name>`, a child of the control. It holds the parts that move with the control but are in another material, such as a pump's grip. A click on a trim is a click on its parent.
+- **Numbers** run from the left, as someone facing the panel sees it.
+- **Displays and controls are direct children** of the model's root, like the joined meshes. `ships.ts` tests only those when it hides a far-off tug's cabin.
+- **In three.js** the loader turns spaces into underscores, so `getObjectByName` wants `Screen_·_Pilot_·_Left`. The name as written here is in `userData.name`.
+
+### Texture coordinates
+
+A display's coordinates run from 0 to 1 across its face, upright and unmirrored for the viewer in its seat. In Blender, u runs left to right and v bottom to top. The exporter flips v, because a glTF image starts at its top left, so in the client **v is 0 at the display's top edge**. A three.js `CanvasTexture` therefore needs `flipY = false`; with three's default, the picture is upside down.
+
+### Motion
+
+Each control carries two glTF extras, which three.js puts in `userData`: `motion`, how the control moves, and `axis`, a unit vector in the game's frame. The controls are unrotated, so a client can use `axis` as it stands.
+
+| `motion` | `axis` points         | The control's origin           | The control moves by                                                   |
+| -------- | --------------------- | ------------------------------ | ---------------------------------------------------------------------- |
+| `press`  | out of the panel      | the middle of the key          | sliding against `axis`; a key's top is 2.2 cm above the console        |
+| `toggle` | to the viewer's right | the hinge, at the panel's face | turning about `axis`; a positive turn tips the switch's outer end down |
+| `turn`   | out of the panel      | on the knob's axis             | turning about `axis`; a positive turn is anticlockwise to its viewer   |
+
+### Displays
+
+Positions are the origins, in metres in the game's frame (nose -Z, up +Y).
+
+| Name                      | Where                                                             | Position           | Face (m)      | Width ÷ height |
+| ------------------------- | ----------------------------------------------------------------- | ------------------ | ------------- | -------------- |
+| `Screen · Pilot · Left`   | Pilot's console, 22° up from flat                                 | -5.82, 0.77, -6.91 | 0.482 × 0.302 | 1.60           |
+| `Screen · Pilot · Right`  | Pilot's console                                                   | -5.24, 0.77, -6.91 | 0.482 × 0.302 | 1.60           |
+| `Screen · Cutter · Left`  | Cutter's console, 22° up from flat                                | -3.92, 0.77, -6.91 | 0.482 × 0.302 | 1.60           |
+| `Screen · Cutter · Right` | Cutter's console                                                  | -3.34, 0.77, -6.91 | 0.482 × 0.302 | 1.60           |
+| `Screen · Aft · Pressure` | Pressure station, airlock's port wall; out of sight of both seats | -5.84, 1.06, 5.51  | 0.868 × 0.208 | 4.17           |
+
+### Controls
+
+| Names                                                                        | Where                                                   | Origins                                                   | `motion` |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------- | -------- |
+| `Control · Pilot · Left softkey 1` to `4`                                    | Under the pilot's left display                          | x -5.964, -5.868, -5.772, -5.676; y 0.687; z -6.734       | `press`  |
+| `Control · Pilot · Right softkey 1` to `4`                                   | Under the pilot's right display                         | x -5.384, -5.288, -5.192, -5.096; y 0.687; z -6.734       | `press`  |
+| `Control · Cutter · Left softkey 1` to `4`                                   | Under the cutter's left display                         | x -4.064, -3.968, -3.872, -3.776; y 0.687; z -6.734       | `press`  |
+| `Control · Cutter · Right softkey 1` to `4`                                  | Under the cutter's right display                        | x -3.484, -3.388, -3.292, -3.196; y 0.687; z -6.734       | `press`  |
+| `Control · Bus · Breaker A1` to `A5`                                         | Bus station, systems room's starboard wall, lower row   | x -3.336; y 0.690; z -0.454, -0.257, -0.060, 0.137, 0.334 | `toggle` |
+| `Control · Bus · Breaker B1` to `B5`                                         | Bus station, upper row                                  | x -3.336; y 0.970; z as the lower row                     | `toggle` |
+| `Control · Coolant · Pump 1`, `Pump 2` (each with a `Trim`, the red grip)    | Coolant station, systems room's port wall: aft, forward | x -5.874; y 0.840; z 1.610, 0.910                         | `turn`   |
+| `Control · Pressure · Valve 1` to `3` (the yellow handle; the body is fixed) | Pressure station, under the readout: aft to forward     | x -5.803; y 0.660; z 5.890, 5.510, 5.130                  | `turn`   |
+
+The hand controllers and the optics cartridges' release tabs are still part of the joined interior.
+
+**Reach.** The client's click ray stops 1.5 m from the seat's eye. From either seat that covers the seat's own two displays and eight softkeys, 0.9–1.2 m away, and nothing else. The other seat's console starts at 1.6 m, the bus breakers and coolant pumps are 5.6–8.3 m away, and the pressure station more than 11 m.
+
+### Adding a display or a control
+
+`build.py` makes the part as usual, then marks it while the interior is being built; `bake()` does the rest.
+
+- `screen(ob, seat, name, facing, up)` exports the side of `ob` that looks along `facing`, with `up` pointing up the picture.
+- `control(ob, panel, name, pivot, motion, axis, trim=None)` exports the whole of `ob`, and `trim` with it. Its `axis` is in Blender's frame; the export turns it into the game's.
+
+### Drawing cost
+
+Each separate mesh is one more draw in the main pass and in every shadow map that covers it. The tug alone takes a frame from 159 draws to 223, and with another tug 25 m ahead from 265 to 437. That was measured with the client's `View` in headless Chrome on an M3 Pro, and costs 0.15–0.25 ms of CPU time; the GPU's share is lost in the noise. Two savings are open to the client:
+
+- **Leaving the controls off other tugs** saves about 100 of those draws (437 down to 338). Through another tug's glass, a softkey is a few pixels wide at most.
+- **Controls that cast no shadow** save 57 of the own tug's 64 extra draws, at the price of the small shadows round the keys.
 
 ## Review
 
