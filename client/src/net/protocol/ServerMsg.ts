@@ -3,6 +3,8 @@ import type { AsteroidState } from "./AsteroidState";
 import type { BlockState } from "./BlockState";
 import type { DepartureState } from "./DepartureState";
 import type { EntityState } from "./EntityState";
+import type { HarvestForecast } from "./HarvestForecast";
+import type { HarvestState } from "./HarvestState";
 import type { LandmarkState } from "./LandmarkState";
 import type { MiningEvent } from "./MiningEvent";
 import type { MissionState } from "./MissionState";
@@ -38,13 +40,17 @@ waits: Array<WaitPreview>,
 /**
  * How the stop would end if the Meridian left now.
  */
-leave: DepartureState, } | { "type": "snapshot", tick: number, entities: Array<EntityState>, players: Array<PlayerState>, 
+leave: DepartureState, 
+/**
+ * How the cracked ice faces fare if the crew waits to the close.
+ */
+harvest: HarvestForecast, } | { "type": "harvest" } & HarvestState | { "type": "snapshot", tick: number, entities: Array<EntityState>, players: Array<PlayerState>, 
 /**
  * Every tug, crewed or not.
  */
 ships: Array<ShipState>, 
 /**
- * Only asteroids that changed this tick (a block came off). Rocks
+ * Only asteroids that changed this tick (a block came off, or an ice face cracked). Rocks
  * never go away; one with nothing left is worked out.
  */
 asteroids: Array<AsteroidState>, 

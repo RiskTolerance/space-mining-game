@@ -119,8 +119,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                 Ok(ClientMsg::Input { thrust, aim, boost }) => {
                     game.send(Command::Input { player_id, controls: Controls { thrust, aim, boost } }).await;
                 }
-                Ok(ClientMsg::Cutter { firing, power, sweep, spot, focus, aim }) => {
-                    let controls = CutterControls { firing, power, sweep, spot, focus, aim: aim.into(), cell: (0, 0) };
+                Ok(ClientMsg::Cutter { firing, power, sweep, spot, focus, aim, cell: [row, column] }) => {
+                    let cell = (row.into(), column.into());
+                    let controls = CutterControls { firing, power, sweep, spot, focus, aim: aim.into(), cell };
                     game.send(Command::Cutter { player_id, controls }).await;
                 }
                 Ok(ClientMsg::CutterJob { job }) => {

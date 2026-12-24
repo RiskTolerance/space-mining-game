@@ -1,4 +1,4 @@
-//! First draft, not yet wired in. The cutting laser: scan, charge window, and the Kerf Line, Despin and Catch, and Crazing modes.
+//! The cutting laser: scan, charge window, and the Kerf Line, Despin and Catch, and Crazing modes.
 //!
 //! The cutter seat runs a beam director on the tug's nose. The beam doesn't
 //! vaporise rock into the hold: it cracks, spalls or melts a kerf until a block
@@ -46,7 +46,7 @@
 //!
 //! Design note: docs/design/systems/cutter.md.
 
-#![allow(dead_code)] // First draft: not wired into the world yet.
+#![allow(dead_code)] // The other heads wait for the shop; heat, fouling and ejecta wait for maintenance.
 
 use std::f64::consts::PI;
 
@@ -132,8 +132,8 @@ pub const DESPUN_SPIN: f64 = 0.05; // rad/s
 
 // Crazing.
 /// The face is a grid of cells this many on a side, each one spot wide.
-const GRID: usize = 8;
-const CELL: f64 = 2.5; // m, so the face is 20 m across
+pub const GRID: usize = 8;
+pub const CELL: f64 = 2.5; // m, so the face is 20 m across
 /// Ice cracks under a temperature difference of about 4–6 K [A].
 const ICE_CRACK_DT: f64 = 5.0; // K
 /// Existing microcracks lower the threshold by up to this share, and each
@@ -147,7 +147,7 @@ const CRACK_GROWTH: f64 = 0.6; // 1/s
 const COOLING_RATE: f64 = 0.3; // 1/s
 /// A volatile pocket bursts once its cell is this much warmer than the ice
 /// around. Tuning.
-const POCKET_BURST_DT: f64 = 25.0; // K
+pub const POCKET_BURST_DT: f64 = 25.0; // K
 /// The face counts as cracked open once this share of its cells is loose
 /// (decided). The cutter can keep crazing to loosen more, and the face is
 /// reported when the cutter calls it done ([`Cutter::finish`]), or by itself
@@ -909,18 +909,26 @@ impl Crazing {
     /// The face as cracked, at `loose`, for the harvesters.
     fn cracked(&self, loose: f64) -> Event {
         let side = GRID as f64 * CELL;
-        Event::FaceCracked { rock: self.rock, at: self.spot, area: side * side, loose, burst: self.burst }
+        let (rock, at, burst, cells) = (self.rock, self.spot, self.burst, self.loose_cells());
+        Event::FaceCracked { rock, at, area: side * side, loose, cells, burst }
     }
 
-    /// Share of cells cracked loose: held by at most one uncracked edge. The
-    /// face counts as cracked from [`FACE_CRACKED_SHARE`].
-    pub fn loose_share(&self) -> f64 {
+    /// The cells cracked loose, each held by at most one uncracked edge: a
+    /// byte for each row, its lowest bit the first column.
+    pub fn loose_cells(&self) -> [u8; GRID] {
         let mut intact = [0u8; GRID * GRID];
         for edge in self.edges.iter().filter(|e| e.damage < 1.0) {
             intact[edge.a] += 1;
             intact[edge.b] += 1;
         }
-        intact.iter().filter(|&&n| n <= 1).count() as f64 / (GRID * GRID) as f64
+        rows(|cell| intact[cell] <= 1)
+    }
+
+    /// Share of cells cracked loose. The face counts as cracked from
+    /// [`FACE_CRACKED_SHARE`].
+    pub fn loose_share(&self) -> f64 {
+        let loose: u32 = self.loose_cells().iter().map(|row| row.count_ones()).sum();
+        f64::from(loose) / (GRID * GRID) as f64
     }
 
     /// Cell temperatures above the ice around, K, row by row: the heat map.
@@ -933,10 +941,25 @@ impl Crazing {
         self.pockets[row * GRID + col]
     }
 
+    /// The cells with a volatile pocket left, as [`Self::loose_cells`].
+    pub fn pocket_cells(&self) -> [u8; GRID] {
+        rows(|cell| self.pockets[cell])
+    }
+
+    /// Steam bursts so far.
+    pub fn bursts(&self) -> u32 {
+        self.burst
+    }
+
     /// Cracked edges, as pairs of cell indices.
     pub fn cracks(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.edges.iter().filter(|e| e.damage >= 1.0).map(|e| (e.a, e.b))
     }
+}
+
+/// The cells `has` holds for: a byte for each row, its lowest bit the first column.
+fn rows(has: impl Fn(usize) -> bool) -> [u8; GRID] {
+    std::array::from_fn(|row| (0..GRID).fold(0, |bits, col| bits | u8::from(has(row * GRID + col)) << col))
 }
 
 /// Why a job was refused.
@@ -994,8 +1017,9 @@ pub enum Event {
     /// A crazed ice face, `area` m² centred on `at`, ready for the
     /// harvesters. They decide what it's worth, from `loose`, the share of the
     /// face cracked loose when it was reported (0.75–1), and `burst`, the steam
-    /// bursts during the job (each blew some ice away).
-    FaceCracked { rock: EntityId, at: DVec3, area: f64, loose: f64, burst: u32 },
+    /// bursts during the job (each blew some ice away). `cells` are the loose
+    /// ones, as [`Crazing::loose_cells`].
+    FaceCracked { rock: EntityId, at: DVec3, area: f64, loose: f64, cells: [u8; GRID], burst: u32 },
     /// Waste heat into the coolant loop this tick, MJ: the laser's own, plus
     /// what dirty optics absorb. On the cut-rate bend, like the cut.
     WasteHeat { megajoules: f64 },
@@ -2222,10 +2246,11 @@ mod tests {
         assert!(!events.iter().any(|e| matches!(e, Event::Ejecta { .. })), "no pockets, no bursts");
         assert!(cutter.readout().progress >= FACE_CRACKED_SHARE, "the gauge shows the loose share");
 
-        let Ok(Event::FaceCracked { rock, at: spot, area, loose, burst }) = cutter.finish() else {
+        let Ok(Event::FaceCracked { rock, at: spot, area, loose, cells, burst }) = cutter.finish() else {
             panic!("the face counts at 75% loose")
         };
         assert_eq!((rock, spot, area, burst), (ROCK, at(50.0).target, 400.0, 0));
+        assert_eq!(f64::from(cells.iter().map(|row| row.count_ones()).sum::<u32>()) / 64.0, loose);
         assert!((FACE_CRACKED_SHARE..0.85).contains(&loose), "loose {loose}");
         assert_eq!(*cutter.job(), Job::Idle);
         assert_eq!(cutter.finish(), Err(Refusal::NothingToFinish));

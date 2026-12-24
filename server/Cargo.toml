@@ -5,9 +5,8 @@ edition = "2024"
 publish = false
 
 [features]
-# First drafts of systems not yet wired into the world (see server/src/game/mod.rs).
-drafts = ["draft-harvesters", "draft-maintenance"]
-draft-harvesters = []
+# The first draft of a system not yet wired into the world (see server/src/game/mod.rs).
+drafts = ["draft-maintenance"]
 draft-maintenance = []
 
 [dependencies]

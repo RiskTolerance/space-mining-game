@@ -4,4 +4,4 @@ import type { EntityId } from "./EntityId";
 /**
  * A cutter job request.
  */
-export type CutterJob = { "kind": "scan", rock: EntityId, } | { "kind": "kerf", rock: EntityId, block: number, } | { "kind": "despin", block: EntityId, } | { "kind": "stop" } | { "kind": "auto", on: boolean, };
+export type CutterJob = { "kind": "scan", rock: EntityId, } | { "kind": "kerf", rock: EntityId, block: number, } | { "kind": "despin", block: EntityId, } | { "kind": "craze", rock: EntityId, } | { "kind": "finish" } | { "kind": "stop" } | { "kind": "auto", on: boolean, };

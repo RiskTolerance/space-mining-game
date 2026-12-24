@@ -10,19 +10,17 @@ mod burn_window;
 mod campaign;
 mod cutter;
 mod field;
+mod harvesters;
 mod meridian;
 mod mid_belt;
 mod rocks;
 mod shapes;
 mod world;
 
-// First drafts of the systems still to come, one module each, written but not
-// yet wired into the world. Each builds only with its own feature, so a draft
-// in progress never breaks the default build: `cargo test -p server --features
-// draft-harvesters`, or `--features drafts` for both. Design notes are in
-// docs/design/systems/.
-#[cfg(feature = "draft-harvesters")]
-mod harvesters;
+// The first draft of a system still to come, written but not yet wired into
+// the world. The draft builds only with its own feature, so a draft in
+// progress never breaks the default build: `cargo test -p server --features
+// draft-maintenance`. Design notes are in docs/design/systems/.
 #[cfg(feature = "draft-maintenance")]
 mod maintenance;
 
@@ -154,11 +152,15 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
         }
 
         let scans = world.take_scans();
+        let harvest = world.take_harvest();
         if !clients.is_empty() {
             send_field(&mut clients, &world);
             // A client that can't take a scan is flagged for the field, which carries them all.
             for scan in &scans {
                 broadcast(&mut clients, &protocol::encode(scan));
+            }
+            if let Some(harvest) = harvest {
+                broadcast(&mut clients, &protocol::encode(&harvest));
             }
             // One that misses this gets the next, a second later.
             if let Some(outlook) = world.outlook() {
@@ -230,13 +232,15 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
     }
 }
 
-/// Sends the whole asteroid field to clients that need it, encoding it at most once.
-/// A client with no room keeps the flag and gets it on a later tick.
+/// Sends the whole asteroid field, and the harvest of its ice, to clients that
+/// need them, encoding each at most once. A client with no room keeps the flag
+/// and gets both on a later tick.
 fn send_field(clients: &mut HashMap<PlayerId, Client>, world: &World) {
-    let mut field = None;
+    let mut messages = None;
     for client in clients.values_mut().filter(|c| c.needs_field) {
-        let msg = field.get_or_insert_with(|| protocol::encode(&world.field()));
-        if client.outbound.try_send(msg.clone()).is_ok() {
+        let [field, harvest] =
+            messages.get_or_insert_with(|| [world.field(), world.harvest_state()].map(|msg| protocol::encode(&msg)));
+        if client.outbound.try_send(field.clone()).is_ok() && client.outbound.try_send(harvest.clone()).is_ok() {
             client.needs_field = false;
         }
     }

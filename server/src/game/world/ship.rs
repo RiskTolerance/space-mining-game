@@ -45,8 +45,10 @@ pub(super) struct Ship {
     pub(super) laser: Cutter,
     /// The face the cutter last scanned.
     pub(super) scan: Option<ScanSite>,
-    /// Where the kerf under way is cutting.
+    /// Where the kerf under way is cutting, or the face being crazed.
     pub(super) job_site: Option<JobSite>,
+    /// The cutter called the face being crazed done, to act on this tick.
+    pub(super) call_done: bool,
     /// Kerf segments glazed on the cut under way.
     pub(super) glazed: Vec<u32>,
     /// The beam was on its spot last tick: station-keeping is held to
@@ -88,6 +90,7 @@ impl Ship {
             laser: Cutter::new(Head::STOCK),
             scan: None,
             job_site: None,
+            call_done: false,
             glazed: Vec::new(),
             beam_on: false,
             blocked: None,

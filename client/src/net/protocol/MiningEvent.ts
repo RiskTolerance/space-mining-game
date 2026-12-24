@@ -5,4 +5,4 @@ import type { Vec3 } from "./Vec3";
 /**
  * Something that happened at a rock this tick.
  */
-export type MiningEvent = { "kind": "segmentCut", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "glazed", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "blockFreed", ship: EntityId, rock: EntityId, block: EntityId, at: Vec3, } | { "kind": "despun", ship: EntityId, block: EntityId, } | { "kind": "outOfReach", ship: EntityId, block: EntityId, } | { "kind": "caught", ship: EntityId, block: EntityId, at: Vec3, } | { "kind": "lost", block: EntityId, };
+export type MiningEvent = { "kind": "segmentCut", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "glazed", ship: EntityId, rock: EntityId, at: Vec3, } | { "kind": "blockFreed", ship: EntityId, rock: EntityId, block: EntityId, at: Vec3, } | { "kind": "despun", ship: EntityId, block: EntityId, } | { "kind": "outOfReach", ship: EntityId, block: EntityId, } | { "kind": "caught", ship: EntityId, block: EntityId, at: Vec3, } | { "kind": "lost", block: EntityId, } | { "kind": "faceCracked", ship: EntityId, rock: EntityId, at: Vec3, water: number, };

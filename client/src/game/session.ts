@@ -216,7 +216,7 @@ export class Session {
         this.scans.set(msg.ship, msg.scan);
         break;
       case "outlook":
-        this.outlook = { waits: msg.waits, leave: msg.leave };
+        this.outlook = { waits: msg.waits, leave: msg.leave, harvest: msg.harvest };
         break;
       case "snapshot":
         this.noteWait(msg.mission.lastWait);

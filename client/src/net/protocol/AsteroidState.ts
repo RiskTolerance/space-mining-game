@@ -37,4 +37,9 @@ spinAxis: Vec3, spinRate: number, spinAngle: number, baseOrientation: Quat,
 /**
  * Where blocks came off, in the rock's own (unturned) frame, oldest first.
  */
-cuts: Array<CutMarkState>, };
+cuts: Array<CutMarkState>, 
+/**
+ * Ice faces the rock offers the drones in all, and how many are still to
+ * crack. Zero for anything but ice.
+ */
+faces: number, facesLeft: number, };

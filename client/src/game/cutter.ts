@@ -23,6 +23,8 @@ export interface CutterSettings {
   spot: number;
   focus: number;
   aim: Vec3;
+  /** Crazing: the cell the beam heats, as [row, column] from the face's top left. */
+  cell: [number, number];
 }
 
 /**
@@ -39,6 +41,8 @@ export class CutterInput {
   firing = false;
   /** Despin: where pulses land, as an offset from the block's centre (world axes). */
   readonly aim = new Vector3();
+  /** Crazing: the cell the beam heats, [row, column]. */
+  cell: [number, number] = [0, 0];
   private job = "";
 
   /** Takes the settings in force on the server when they should lead. */
@@ -93,6 +97,7 @@ export class CutterInput {
       spot: this.spot,
       focus: this.focus,
       aim: this.aim.toArray(),
+      cell: this.cell,
     };
   }
 }
@@ -109,6 +114,7 @@ export function settingsChanged(a: CutterSettings, b: CutterSettings): boolean {
     rel(a.sweep, b.sweep) ||
     rel(a.spot, b.spot) ||
     rel(a.focus, b.focus) ||
-    a.aim.some((v, i) => Math.abs(v - b.aim[i]!) > 0.01)
+    a.aim.some((v, i) => Math.abs(v - b.aim[i]!) > 0.01) ||
+    a.cell.some((v, i) => v !== b.cell[i])
   );
 }

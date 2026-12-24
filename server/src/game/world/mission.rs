@@ -6,11 +6,13 @@ use glam::{DQuat, DVec3};
 
 use super::World;
 use super::docking::Dock;
+use super::harvest::DRONE_SADDLES;
 use super::ship::PROPELLANT_CAPACITY;
 use super::window::{new_expedition, open_window};
 use crate::game::burn_window::BurnWindow;
 use crate::game::campaign::Lines;
 use crate::game::field::{self, Rng};
+use crate::game::harvesters::{Harvest, HarvestConfig};
 use crate::game::rocks::{self, Rocks};
 use crate::protocol::{DepartureState, MissionPhase, Tonnes, WaitRecord};
 
@@ -32,7 +34,7 @@ pub(super) struct Mission {
     pub(super) window: BurnWindow,
     /// Unloaded from the tugs, standard tonnes.
     pub(super) delivered: Tonnes,
-    /// What the Meridian's drones brought in during waits.
+    /// What waits brought in besides water, which the harvest's tanks hold.
     pub(super) brought_in: Lines,
     pub(super) propellant_issued: f64,
     pub(super) last_wait: Option<WaitRecord>,
@@ -100,8 +102,11 @@ impl World {
         ms.throttle = 0.0;
 
         self.mission = Mission::new(open_window(&mut self.campaign, self.quota_scale));
+        let water_line = HarvestConfig::for_plan(self.mission.window.plan(), self.quota_scale);
+        self.harvest = Harvest::new(water_line, self.mothership.to_world(DRONE_SADDLES[0]));
+        self.harvest_sent = None;
         // A Meridian that comes late finds the swarm already wider.
-        self.spread_belt([1.0, self.mission.window.spread()]);
+        self.spread_belt(self.mission.window.spread());
 
         for ship in self.ships.values_mut() {
             ship.cargo = Tonnes::default();
@@ -180,8 +185,7 @@ mod tests {
 
     /// Fills every line to its target, and docks everyone.
     fn ready_to_leave(world: &mut World) {
-        let targets = Lines { water: 0.3, nickel_iron: 120.0, pgm_ore: 90.0, ..Lines::ZERO };
-        world.mission.brought_in += targets;
+        world.bring_in(Lines { water: 19.6, nickel_iron: 90.0, pgm_ore: 70.0, ..Lines::ZERO });
         for ship in world.ships.values_mut().filter(|s| s.is_crewed()) {
             ship.dock = Dock::Docked;
         }
@@ -205,7 +209,7 @@ mod tests {
         assert_eq!(s.cargo, Tonnes::default());
         assert!((s.delivered.iron - 7.0).abs() < 1e-9);
         let iron = world.mission.departure.as_ref().unwrap().lines[1];
-        assert!((iron.held - 127.0).abs() < 1e-9 && (iron.surplus - 7.0).abs() < 1e-9, "it counts at the burn");
+        assert!((iron.held - 97.0).abs() < 1e-9 && (iron.surplus - 7.0).abs() < 1e-9, "it counts at the burn");
     }
 
     #[test]

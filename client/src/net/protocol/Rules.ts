@@ -74,4 +74,22 @@ turnRate: number,
  * The nose follows the line of sight only while the thrust along it
  * (thrust · aim, thrust at most 1) is above this.
  */
-minThrustToTurn: number, };
+minThrustToTurn: number, 
+/**
+ * Share of an ice face that has to be loose before the face counts as
+ * cracked, 0–1.
+ */
+minLoose: number, 
+/**
+ * Where each drone lies when it has nothing to fetch, by its place in
+ * [`HarvestState::drones`], in the mothership's local frame. A drone in
+ * its cell points along the mothership's nose with its roof to starboard,
+ * and lifts straight off that way.
+ */
+droneCells: Array<Vec3>, 
+/**
+ * The saddles at the ice intake where drones hand over their bags, in
+ * the mothership's local frame. A drone on one lies as in its cell and
+ * comes and goes from ahead.
+ */
+droneSaddles: Array<Vec3>, };
