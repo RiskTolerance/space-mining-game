@@ -40,6 +40,7 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   Digit1: { kind: "cutBlock", block: 0 },
   Digit2: { kind: "cutBlock", block: 1 },
   Digit3: { kind: "cutBlock", block: 2 },
+  Digit4: { kind: "craze" },
   KeyC: { kind: "autoCutter" },
   Backspace: { kind: "stopCut" },
   KeyG: { kind: "despin" },
@@ -168,6 +169,7 @@ export class Controls {
     const block =
       cutting.mode === "despin" ? s.frame?.entities.find((e) => e.id === cutting.target) : null;
     if (block) this.cutter.aimAlong(eye, this.look.forward(_aim), _block.copy(block.position));
+    if (cutting.craze) this.cutter.aimAtCell(eye, this.look.forward(_aim), cutting.craze);
     this.sendCutter(now);
   }
 

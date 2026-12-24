@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 
 import type { Keyboard } from "../input/keyboard";
 import type { CutterLimits } from "../net/protocol/CutterLimits";
+import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
 import type { Vec3 } from "../net/protocol/Vec3";
 
@@ -53,6 +54,7 @@ export class CutterInput {
       this.sweep = state.sweep;
       this.spot = state.spotSetting;
       this.focus = state.focus;
+      if (state.craze) this.cell = state.craze.cell;
     }
     this.job = job;
   }
@@ -89,6 +91,30 @@ export class CutterInput {
     this.aim.copy(eye).addScaledVector(gaze, Math.max(along, 0)).sub(block);
   }
 
+  /**
+   * Crazing: puts the beam on the cell of `craze`'s face that the line of
+   * sight from `eye` along `gaze` passes through. Looking off the face leaves
+   * the beam on the cell it was last on.
+   */
+  aimAtCell(eye: Vector3, gaze: Vector3, craze: CrazeState): void {
+    const right = _right.fromArray(craze.right);
+    const up = _up.fromArray(craze.up);
+    const normal = _v.crossVectors(right, up);
+    const toFace = _at.fromArray(craze.centre).sub(eye);
+    const toward = gaze.dot(normal);
+    const along = toFace.dot(normal) / toward;
+    if (!(toward < 0) || !(along > 0)) return;
+    // From the face's centre to where the line of sight meets its plane.
+    const hit = toFace.multiplyScalar(-1).addScaledVector(gaze, along);
+    const size = craze.loose.length;
+    const column = Math.floor(hit.dot(right) / craze.cellSize + size / 2);
+    const row = Math.floor(size / 2 - hit.dot(up) / craze.cellSize);
+    // A cell's width of slack, so a hand near the edge doesn't lose the face.
+    if (Math.min(row, column) < -1 || Math.max(row, column) > size) return;
+    const inside = (n: number) => Math.min(Math.max(n, 0), size - 1);
+    this.cell = [inside(row), inside(column)];
+  }
+
   settings(): CutterSettings {
     return {
       firing: this.firing,
@@ -103,6 +129,9 @@ export class CutterInput {
 }
 
 const _v = new Vector3();
+const _at = new Vector3();
+const _right = new Vector3();
+const _up = new Vector3();
 
 /** Whether two sets of settings differ enough to send. */
 export function settingsChanged(a: CutterSettings, b: CutterSettings): boolean {

@@ -5,6 +5,7 @@ import type { AsteroidField } from "../game/field";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame, Frame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
+import type { HarvestState } from "../net/protocol/HarvestState";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { Resource } from "../net/protocol/Resource";
@@ -17,6 +18,7 @@ import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "
 import { Cockpit, type FocusedScreen } from "./cockpit";
 import { FrameTimer, type FrameStats } from "./frame-timer";
 import { GravelRenderer } from "./gravel";
+import { HarvestRenderer } from "./harvest";
 import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
 import { LandmarkRenderer } from "./landmarks";
 import { MothershipRenderer } from "./mothership";
@@ -66,6 +68,8 @@ export interface ViewState {
   seat: { seat: Seat; head: THREE.Quaternion; attitude: THREE.Quaternion } | null;
   gaze: THREE.Quaternion;
   field: AsteroidField;
+  /** The cracked ice faces and the Meridian's drones; null before the server has said. */
+  harvest: HarvestState | null;
   /** Seconds per server tick: rocks spin on the server's clock. */
   tickSeconds: number;
   /** Emphasise the delivery zone (0..1). */
@@ -131,6 +135,7 @@ export class View {
   private readonly landmarks: LandmarkRenderer;
   private readonly ships: ShipRenderer;
   private readonly mothership = new MothershipRenderer();
+  private readonly harvest: HarvestRenderer;
   private readonly bay = new BayLights();
   /** The belt's rocks round the field: scenery, but they shed dust too. */
   private readonly outskirts: OutskirtRock[] = planOutskirts();
@@ -190,6 +195,7 @@ export class View {
     this.gravel = new GravelRenderer(rockTextures);
     this.landmarks = new LandmarkRenderer(rockTextures);
     this.ships = new ShipRenderer(this.particles);
+    this.harvest = new HarvestRenderer(this.asteroids, this.particles);
     this.world.add(
       createDistantBelt(rockTextures),
       createOutskirts(rockTextures, this.outskirts),
@@ -199,6 +205,7 @@ export class View {
       this.gravel.group,
       this.mothership.root,
       this.ships.group,
+      this.harvest.group,
       this.particles.points,
     );
     this.scene.add(this.world);
@@ -306,6 +313,7 @@ export class View {
 
   setRules(rules: Rules): void {
     this.mothership.setRules(rules);
+    this.harvest.setRules(rules);
   }
 
   /** The tug the crew fly, for every tug and the local player's cockpit. */
@@ -321,6 +329,12 @@ export class View {
     this.bay.light(model.scene);
     this.bay.setMeridianModel(model);
     this.mothership.setModel(model);
+  }
+
+  /** The Clamshell, the Meridian's harvester drone. */
+  setDroneModel(model: Model): void {
+    this.bay.light(model.scene);
+    this.harvest.setModel(model);
   }
 
   /** Mirrors game state into the scene. */
@@ -369,6 +383,17 @@ export class View {
     this.bay.sync(mothership, ships, this.camera, this.origin);
     this.asteroids.sync(state.field, frame?.tick ?? 0, state.tickSeconds);
     this.blocks.sync(blocks, frame?.blocks ?? []);
+    this.harvest.sync({
+      harvest: state.harvest,
+      field: state.field,
+      ships: frame?.ships ?? [],
+      ownShip: state.ownShip,
+      meridian: mothership,
+      tick: frame?.tick ?? 0,
+      tickSeconds: state.tickSeconds,
+      viewer: this.cameraWorld(new THREE.Vector3()),
+      time,
+    });
     this.gravel.sync(state.field);
     this.landmarks.sync(state.field);
     if (state.field.generation !== this.dustGeneration && state.field.asteroids.size > 0) {
@@ -525,6 +550,17 @@ export class View {
           const at = new THREE.Vector3().fromArray(event.at);
           const hot = event.kind === "glazed" ? 0xfff6c8 : 0xffc890;
           this.particles.burst(at, { count: 12, color: hot, speed: 5, life: 0.6, size: 0.8 });
+          break;
+        }
+        case "faceCracked": {
+          // The whole face lets go: a slow bloom of vapour, and chips of ice.
+          const rock = this.rock(event.rock);
+          if (!rock) break;
+          const at = new THREE.Vector3().fromArray(event.at);
+          const out = at.clone().sub(rock.position).normalize();
+          const ice = { color: RESOURCE_INFO.ice.color, direction: out, spread: 1, radius: 9 };
+          this.particles.burst(at, { ...ice, count: 160, speed: 2.5, life: 5, size: 2.6 });
+          this.particles.burst(at, { ...ice, count: 90, speed: 7, life: 2.5, size: 0.7 });
           break;
         }
         case "caught": {

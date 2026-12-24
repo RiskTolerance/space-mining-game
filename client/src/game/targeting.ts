@@ -54,8 +54,9 @@ export function findTarget(
     arc: rules.laserArc,
     nose: new Vector3(0, 0, -1).applyQuaternion(ownShip.orientation),
   };
-  // Hold on to the rock being cut; otherwise follow the line of sight.
-  const job = myShip.cutting.mode === "kerf" ? myShip.cutting.target : null;
+  // Hold on to the rock being cut or crazed; otherwise follow the line of sight.
+  const { mode, target: worked } = myShip.cutting;
+  const job = mode === "kerf" || mode === "crazing" ? worked : null;
   if (!canCut && job === null) return null;
   const target = pickTarget(field, head, look.forward(), laser, job);
   if (!target || (!canCut && target.asteroid.id !== job)) return null;

@@ -4,9 +4,10 @@ import type { DockPhase } from "../net/protocol/DockPhase";
 import type { Vec3 } from "../net/protocol/Vec3";
 import type { View } from "../render/view";
 import { CATCH_NEAR } from "../ui/cutting";
-import type { MarkerInput } from "../ui/markers";
+import type { FaceMark, MarkerInput } from "../ui/markers";
 import type { HudState } from "../ui/state.svelte";
 import { held } from "./dock";
+import { facePoint, harvestView } from "./harvest";
 import type { Session, Situation } from "./session";
 import type { Target } from "./targeting";
 
@@ -40,11 +41,25 @@ export function dockEmphasis({ hauling, load }: Situation): number {
   return load > 0 ? 0.5 : 0;
 }
 
+/** Every cracked ice face with ice still on it, for a marker each. */
+export function faceMarks({ frame }: Situation, session: Session): FaceMark[] {
+  const { harvest, field, tickSeconds } = session;
+  if (!harvest || !frame || harvest.sites.length === 0) return [];
+  const { faces } = harvestView(harvest, null, frame.tick, tickSeconds);
+  return faces.flatMap((face, i) => {
+    const rock = field.asteroids.get(face.rock);
+    if (!rock || face.left < 0.5) return [];
+    const position = facePoint(harvest.sites[i]!, rock, frame.tick, tickSeconds);
+    return [{ face, position, rock: new Vector3().fromArray(rock.state.position) }];
+  });
+}
+
 /** What the marker layer points at this frame, in world coordinates (`buildMarkers` projects it). */
 export function markerInput(
   s: Situation,
   target: Target | null,
   dock: DockPoint | null,
+  faces: readonly FaceMark[],
 ): MarkerInput {
   const { frame, flying, myShip, ownShip, ownShipId, rules, ships } = s;
   // The cutter's marks: the free block nearest the deck (or the one being
@@ -55,11 +70,12 @@ export function markerInput(
   const blockEntity = blockId !== null ? frame?.entities.find((e) => e.id === blockId) : undefined;
   const blockState = blockId !== null ? frame?.blocks.find((b) => b.id === blockId) : undefined;
   const watched = near?.block === blockId ? near : null;
+  const working = cutting?.mode === "kerf" || cutting?.mode === "crazing";
   return {
     target,
     scanned: s.scan?.rock ?? null,
     cut:
-      cutting?.mode === "kerf" && cutting.target !== null
+      working && cutting.target !== null
         ? { rock: cutting.target, progress: cutting.progress }
         : null,
     block:
@@ -86,7 +102,7 @@ export function markerInput(
           }
         : null,
     spot:
-      cutting?.mode === "kerf" && cutting.spotAt
+      working && cutting.spotAt
         ? {
             position: new Vector3().fromArray(cutting.spotAt),
             rock: cutting.target,
@@ -99,6 +115,7 @@ export function markerInput(
         : null,
     dock: flying ? dock : null,
     dockUrgent: s.hauling,
+    faces: flying ? faces : [],
     tugs: ships
       .filter((ship) => ship.id !== ownShipId && !held(ship.dock))
       .flatMap((ship) => {
@@ -126,6 +143,14 @@ export function hudState(
     ships: s.ships,
     mission: s.mission,
     outlook: session.outlook,
+    harvest: session.harvest
+      ? harvestView(
+          session.harvest,
+          session.outlook?.harvest ?? null,
+          s.frame?.tick ?? session.harvest.tick,
+          session.tickSeconds,
+        )
+      : null,
     speed: s.ownShip?.velocity.length() ?? 0,
     target,
     seat: s.me?.seat ?? null,

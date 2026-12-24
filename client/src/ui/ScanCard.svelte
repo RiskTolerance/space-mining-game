@@ -1,14 +1,18 @@
 <script lang="ts">
   import { formatTonnes, RESOURCE_INFO } from "../game/resources";
-  import { formatWhole } from "./cutting";
+  import { CRAZE_CHECK, formatWhole } from "./cutting";
   import SegmentStrip from "./SegmentStrip.svelte";
-  import type { ScanState } from "./state.svelte";
+  import type { CrazeCheck, ScanState } from "./state.svelte";
 
   interface Props {
     scan: ScanState;
+    /** Whether the face can be crazed; null if the rock isn't ice. */
+    craze: CrazeCheck | null;
+    /** Ice faces the rock still has to crack, while it's in the player's sights. */
+    facesLeft: number | null;
   }
 
-  let { scan }: Props = $props();
+  let { scan, craze, facesLeft }: Props = $props();
 </script>
 
 <!-- What the scan read off the face, and the three blocks it offers. -->
@@ -61,6 +65,24 @@
     <SegmentStrip segments={block.segments} />
   </div>
 {/each}
+
+{#if craze}
+  <!-- Ice for the drones: the whole face cracked open where it lies. -->
+  <div
+    class="mt-2.5 flex items-baseline gap-2 border-t border-line pt-2 text-xs"
+    style:--res={RESOURCE_INFO.ice.color}
+  >
+    {#if craze === "ready"}
+      <kbd class="border border-(--res) px-1 font-mono text-[10px] text-(--res)">4</kbd>
+    {/if}
+    <span class={craze === "ready" ? "text-(--res)" : "text-dim"}>{CRAZE_CHECK[craze]}</span>
+    {#if craze === "ready" && facesLeft !== null}
+      <span class="ml-auto font-mono text-[11px] whitespace-nowrap text-dim tabular-nums">
+        {facesLeft} left here
+      </span>
+    {/if}
+  </div>
+{/if}
 
 <div class="mt-3 flex justify-between label text-faint">
   <span>1–3 to cut</span>

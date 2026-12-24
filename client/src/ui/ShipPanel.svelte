@@ -81,6 +81,15 @@
         tone: c.regime === "window" ? "active" : "idle",
       };
     }
+    if (c.mode === "crazing") {
+      if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "warn" };
+      const done = c.progress >= rules.minLoose ? " · 4 to call it done" : "";
+      const auto = c.auto ? " · auto-cutter" : "";
+      return {
+        text: `Crazing · ${Math.round(c.progress * 100)}% loose${cutter ? done : ""}${auto}`,
+        tone: c.firing ? "active" : "idle",
+      };
+    }
     if (c.mode === "despin") {
       if (mustMoveRound(c)) {
         return {

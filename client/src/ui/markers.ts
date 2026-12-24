@@ -2,6 +2,7 @@ import type { Vector3 } from "three";
 
 import { tugName } from "../game/crew";
 import { dockReadout } from "../game/dock";
+import { droneName, type FaceView, formatIce } from "../game/harvest";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Target } from "../game/targeting";
 import type { DockPhase } from "../net/protocol/DockPhase";
@@ -9,6 +10,13 @@ import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
 import type { ScreenPoint, View } from "../render/view";
 import type { CatchCheck, MarkerView } from "./state.svelte";
+
+/** A cracked ice face to mark: its middle, and the middle of its rock (world). */
+export interface FaceMark {
+  face: FaceView;
+  position: Vector3;
+  rock: Vector3;
+}
 
 export interface MarkerInput {
   target: Target | null;
@@ -43,9 +51,13 @@ export interface MarkerInput {
   dock: { phase: DockPhase; position: Vector3; distance: number } | null;
   /** Make the dock marker loud: hold full, or the crew is recalled. */
   dockUrgent: boolean;
+  faces: readonly FaceMark[];
   /** Other tugs out in the belt, to tag. */
   tugs: { tug: number; position: Vector3 }[];
 }
+
+/** A face this near the middle of the view tells how it is doing, CSS pixels. */
+const FACE_DETAIL = 130;
 
 /** Keep edge-pinned markers this far in, leaving room for their labels. */
 const EDGE_MARGIN_X = 96;
@@ -77,8 +89,30 @@ export function buildMarkers(view: View, input: MarkerInput): MarkerView {
               : `Meridian · ${dockReadout(input.dock.phase, null)}`,
         }
       : null,
+    faces: faces(view, input, w, h),
     tags: tags(view, input),
   };
+}
+
+function faces(view: View, input: MarkerInput, w: number, h: number): MarkerView["faces"] {
+  const camera = view.cameraWorld();
+  return input.faces.flatMap(({ face, position, rock }) => {
+    const p = view.project(position);
+    if (p.behind || p.x < 0 || p.y < 0 || p.x > w || p.y > h) return [];
+    const out = position.clone().sub(rock);
+    const near = Math.hypot(p.x - w / 2, p.y - h / 2) < FACE_DETAIL;
+    const drones = face.drones.length > 0 ? face.drones.map(droneName).join(" ") : "no drones";
+    return [
+      {
+        number: face.number,
+        x: p.x,
+        y: p.y,
+        hidden: camera.clone().sub(position).dot(out) < 0,
+        label: `F${face.number} · ${formatIce(face.left)}`,
+        detail: near ? `${Math.round(face.loose * 100)}% loose · ${drones}` : null,
+      },
+    ];
+  });
 }
 
 function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView["bracket"] {

@@ -20,7 +20,7 @@
   /** The standoff to hold: on a cut, or lining up on a scanned face. */
   const tape = $derived.by(() => {
     const c = ship.cutting;
-    if (c.mode === "kerf") {
+    if (c.mode === "kerf" || c.mode === "crazing") {
       return {
         standoff: c.standoff,
         band: c.band,
@@ -29,7 +29,8 @@
         accel: c.stationAccel,
       };
     }
-    if (c.mode === "idle" && scan && scan.blocks.length > 0 && target?.asteroid.id === scan.rock) {
+    const work = scan && (scan.blocks.length > 0 || c.crazeCheck === "ready");
+    if (c.mode === "idle" && work && target?.asteroid.id === scan.rock) {
       return {
         standoff: target.distance,
         band: scan.band,
