@@ -16,7 +16,8 @@
 //! - `harvest.rs`: cracked ice faces, the drones that work them and the refinery;
 //! - `mission.rs`: starting a stop, its phases and the departure;
 //! - `window.rs`: the burn window: the stores, the board, waits and leaving,
-//!   with the places later systems plug into them.
+//!   with the places later systems plug into them;
+//! - `upkeep.rs`: the tugs' systems, their repairs, and who is told about them.
 //!
 //! A system adds its state as a field of `World` (or of `Ship`, one per tug),
 //! its tick as a method called from [`World::step`], and what clients see of
@@ -35,6 +36,9 @@ mod pacing;
 mod ship;
 #[cfg(test)]
 mod test_support;
+mod upkeep;
+#[cfg(test)]
+mod upkeep_sim;
 mod window;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +49,7 @@ use super::campaign::Campaign;
 use super::cutter::{self, Head};
 use super::field;
 use super::harvesters::{Harvest, HarvestConfig};
+use super::maintenance::Director;
 use super::meridian::LAYOUT;
 use super::rocks::{self, Rocks};
 use crate::protocol::{
@@ -59,6 +64,7 @@ use harvest::{DRONE_CELLS, DRONE_SADDLES};
 use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
 use mission::Mission;
 use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
+use upkeep::Private;
 
 /// Two seats in each tug.
 pub const TUG_COUNT: u32 = 2;
@@ -98,6 +104,10 @@ pub struct World {
     harvest: Harvest,
     /// The harvest's revision when clients were last sent it.
     harvest_sent: Option<u32>,
+    /// The faults a drill plants, in place of the random director.
+    drill: Option<Director>,
+    /// Messages for one player each.
+    private: Private,
     /// Seconds until a docked crew gets the next outlook.
     outlook_in: f64,
     /// Seconds since the last player left; `None` while anyone is connected.
@@ -149,6 +159,8 @@ impl World {
             harvest,
             harvest_sent: None,
             outlook_in: 0.0,
+            drill: None,
+            private: Private::default(),
             empty_for: Some(0.0),
             field_reset: false,
         };
@@ -211,6 +223,7 @@ impl World {
         self.unload(dt);
         self.refuel(dt);
         self.work_harvest(dt);
+        self.run_systems(dt);
         self.advance_mission(dt);
         self.carry_docked_ships();
     }

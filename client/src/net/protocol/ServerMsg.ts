@@ -2,6 +2,7 @@
 import type { AsteroidState } from "./AsteroidState";
 import type { BlockState } from "./BlockState";
 import type { DepartureState } from "./DepartureState";
+import type { EntityId } from "./EntityId";
 import type { EntityState } from "./EntityState";
 import type { HarvestForecast } from "./HarvestForecast";
 import type { HarvestState } from "./HarvestState";
@@ -13,6 +14,10 @@ import type { PlayerState } from "./PlayerState";
 import type { Rules } from "./Rules";
 import type { ShipScan } from "./ShipScan";
 import type { ShipState } from "./ShipState";
+import type { SystemAction } from "./SystemAction";
+import type { SystemEvent } from "./SystemEvent";
+import type { SystemRefusal } from "./SystemRefusal";
+import type { SystemsState } from "./SystemsState";
 import type { WaitPreview } from "./WaitPreview";
 
 /**
@@ -61,4 +66,4 @@ blocks: Array<BlockState>,
 /**
  * What happened this tick, for effects and the HUD.
  */
-events: Array<MiningEvent>, mission: MissionState, };
+events: Array<MiningEvent>, mission: MissionState, } | { "type": "systems" } & SystemsState | { "type": "systemEvent", ship: EntityId, event: SystemEvent, } | { "type": "probe", ship: EntityId, zone: number, panel: number, signal: number, } | { "type": "systemRefused", action: SystemAction, reason: SystemRefusal, };

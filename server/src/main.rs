@@ -19,7 +19,7 @@ use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
-use crate::game::{GameHandle, WorldConfig};
+use crate::game::{Director, GameHandle, WorldConfig};
 use crate::protocol::PlayerId;
 
 #[derive(Clone)]
@@ -47,6 +47,9 @@ struct Config {
     seed: u64,
     /// `QUOTA_SCALE`, default 1. Multiplies every amount on the departure board.
     quota_scale: f64,
+    /// `FAULT_DRILL`, default none. Plants these faults in each tug, one after
+    /// another, in place of the random ones: see `Director::drill`.
+    drill: Option<Director>,
     /// `ALLOWED_ORIGINS`, comma-separated, default none. Origins (like
     /// `https://play.example`) of pages hosted elsewhere that may connect.
     /// The server's own host and loopback origins are always allowed.
@@ -69,6 +72,10 @@ impl Config {
                 .with_context(|| format!("invalid QUOTA_SCALE {scale:?}; want a number above 0"))?,
             Err(_) => 1.0,
         };
+        let drill = match std::env::var("FAULT_DRILL") {
+            Ok(text) => Some(Director::drill(&text).map_err(anyhow::Error::msg).context("invalid FAULT_DRILL")?),
+            Err(_) => None,
+        };
         let allowed_origins = std::env::var("ALLOWED_ORIGINS")
             .map(|list| list.split(',').map(str::trim).filter(|o| !o.is_empty()).map(str::to_owned).collect())
             .unwrap_or_default();
@@ -78,6 +85,7 @@ impl Config {
             static_dir: static_dir.into(),
             seed,
             quota_scale,
+            drill,
         })
     }
 }
@@ -89,7 +97,8 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env()?;
-    let (game, game_task) = game::spawn(WorldConfig { seed: config.seed, quota_scale: config.quota_scale });
+    let (game, game_task) =
+        game::spawn(WorldConfig { seed: config.seed, quota_scale: config.quota_scale }, config.drill);
     let state = AppState {
         game,
         next_player_id: Arc::new(AtomicU32::new(1)),

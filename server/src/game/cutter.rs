@@ -750,7 +750,7 @@ impl Conditions {
     }
 
     /// MW the laser puts out when set to `power`, under maintenance's cap.
-    fn capped(&self, head: &Head, power: f64) -> f64 {
+    pub fn capped(&self, head: &Head, power: f64) -> f64 {
         power.min(head.power * self.power_cap.clamp(0.0, 1.0))
     }
 

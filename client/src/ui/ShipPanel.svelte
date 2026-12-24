@@ -143,7 +143,7 @@
     }
     if (target) {
       const name = RESOURCE_INFO[target.asteroid.resource].name;
-      const range = rules.beamRange;
+      const range = Math.round(target.reach);
       return flies
         ? {
             text: `${name} · ${formatDistance(target.distance)} · close to ${range} m to scan`,

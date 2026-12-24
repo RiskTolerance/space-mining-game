@@ -200,7 +200,7 @@ impl World {
                 Job::Despin(despin) => match self.rocks.block(despin.block()) {
                     Some(block) => {
                         let target = block.position;
-                        let at = Conditions::clean(head, target);
+                        let at = ship.beam_conditions(target);
                         let material = Material::from(block.resource);
                         let impulse = ship.laser.pulse_impulse(material, &at);
                         let view = BlockView {
@@ -221,13 +221,15 @@ impl World {
                 Job::Idle => (head + nose * 50.0, None, None),
             };
             let blocked = if ship.boost && *ship.laser.job() != Job::Idle { Some(Blocked::Unsteady) } else { blocked };
-            let mut at = Conditions::clean(head, target);
+            let mut at = ship.beam_conditions(target);
             if blocked.is_some() {
                 at.power_cap = 0.0;
             }
             let site = ship.job_site;
             let called = std::mem::take(&mut ship.call_done).then(|| ship.laser.finish().ok()).flatten();
-            let events = called.into_iter().chain(ship.laser.step(dt, &at, view.as_ref()));
+            let mut events = Vec::from_iter(called);
+            events.extend(ship.laser.step(dt, &at, view.as_ref()));
+            ship.feel_beam(&events, &at);
             let r = ship.laser.readout();
             ship.beam_on =
                 r.mode != Mode::Idle && !matches!(r.regime, cutter::Regime::Off | cutter::Regime::OutOfRange);
@@ -243,7 +245,7 @@ impl World {
             if *ship.laser.job() == Job::Idle {
                 ship.job_site = None;
             }
-            routed.extend(events.map(|event| (id, site, event)));
+            routed.extend(events.into_iter().map(|event| (id, site, event)));
         }
 
         for (ship_id, site, event) in routed {
@@ -305,7 +307,7 @@ impl World {
                 cutter::Event::OutOfReach { block } => {
                     self.events.push(MiningEvent::OutOfReach { ship: ship_id, block });
                 }
-                // Heat, fouling, ejecta and current spikes wait for maintenance.
+                // Heat, fouling, ejecta and current spikes went to the tug's systems (`Ship::feel_beam`).
                 _ => {}
             }
         }
@@ -500,7 +502,9 @@ fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSi
     let nose = ship.orientation * DVec3::NEG_Z;
     // The face nearest the head, on the rock as drawn.
     let spot = rock.position + outward * rock.surface_along(outward);
-    if spot.distance(head) > cutter::BEAM_RANGE || nose.angle_between(spot - head) > LASER_ARC {
+    if spot.distance(head) > cutter::BEAM_RANGE * ship.effects.sensor_range
+        || nose.angle_between(spot - head) > LASER_ARC
+    {
         return None;
     }
     let material = Material::from(resource);

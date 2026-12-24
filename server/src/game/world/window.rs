@@ -7,9 +7,9 @@
 //! at three places:
 //!
 //! - [`World::skip_time`] runs once when the crew waits. A system that lives
-//!   through the skipped days (the drones and the refinery; repairs) has its
-//!   step there, and whatever its step brings in is in [`World::wait_brings`],
-//!   which the crew's preview reads.
+//!   through the skipped days (the drones and the refinery, the tugs'
+//!   overhaul) has its step there, and whatever its step brings in or uses is
+//!   in [`World::wait_brings`], which the crew's preview reads.
 //! - [`World::board_notes`] lists the rows under the board's lines. A system
 //!   adds a [`BoardNote`] of its own.
 //! - [`World::departure_blocks`] lists reasons the Meridian can't leave. While
@@ -225,6 +225,7 @@ impl World {
         if loan > 0.0 {
             note("Shield loan", format!("{loan:.0} t"), "borrowed water, added to today's water target", false);
         }
+        notes.extend(self.repair_notes());
         notes
     }
 
@@ -247,6 +248,7 @@ impl World {
         let top_up: f64 = self.ships.values().map(|s| (PROPELLANT_CAPACITY - s.propellant).max(0.0)).sum();
         brings.water += harvest.water - self.harvest.water();
         brings.water -= self.propellant_water(top_up);
+        brings.nickel_iron -= self.overhaul_bill().nickel_iron;
         brings
     }
 
@@ -255,13 +257,14 @@ impl World {
     /// window has already moved its own day.
     ///
     /// The drones and the refinery work the belt as it was laid, spreading as
-    /// they go. Maintenance's overhaul belongs after `stow_tugs`.
+    /// they go. The tugs are overhauled while they lie docked.
     pub(super) fn skip_time(&mut self, from_day: f64, days: f64) {
         let window = &self.mission.window;
         let skip = TimeSkip { from_day, days, spread: [window.spread_on(from_day), window.spread_on(from_day + days)] };
         let before = self.held();
 
         self.stow_tugs();
+        self.overhaul();
         let window = &self.mission.window;
         self.harvest.advance(days, |t| window.spread_on(from_day + t));
         self.spread_belt(skip.spread[1]);
@@ -363,7 +366,8 @@ impl World {
     /// harvest's tanks, which hauled ice goes into and propellant comes out of.
     pub(super) fn held(&self) -> Lines {
         let m = &self.mission;
-        let stores = m.window.plan().carried + Lines::from(m.delivered) + m.brought_in;
+        let mut stores = m.window.plan().carried + Lines::from(m.delivered) + m.brought_in;
+        stores.nickel_iron -= m.repair_iron;
         Lines { water: self.harvest.water(), ..stores }
     }
 

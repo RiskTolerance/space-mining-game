@@ -162,4 +162,5 @@ view.start((dt, now) => {
   if (now - lastHudAt < HUD_REFRESH_MS) return;
   lastHudAt = now;
   ui.hud = hudState(s, session, view, target, dock);
+  ui.systems = session.upkeep.at(now);
 });

@@ -2,6 +2,8 @@
 import type { CutterJob } from "./CutterJob";
 import type { EntityId } from "./EntityId";
 import type { Seat } from "./Seat";
+import type { SystemAction } from "./SystemAction";
+import type { TugSystem } from "./TugSystem";
 import type { Vec3 } from "./Vec3";
 
 /**
@@ -52,4 +54,4 @@ aim: Vec3,
  * Crazing: the cell the beam heats, as `[row, column]` from the
  * face's top left (see [`CrazeState`]).
  */
-cell: [number, number], } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, } | { "type": "launch" } | { "type": "proposeWait", days: number, } | { "type": "voteWait", yes: boolean, } | { "type": "voteLeave", yes: boolean, } | { "type": "active" };
+cell: [number, number], } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, } | { "type": "launch" } | { "type": "proposeWait", days: number, } | { "type": "voteWait", yes: boolean, } | { "type": "voteLeave", yes: boolean, } | { "type": "active" } | { "type": "interact", action: SystemAction, } | { "type": "openSystem", system: TugSystem | null, } | { "type": "patchIn", ship: EntityId | null, };

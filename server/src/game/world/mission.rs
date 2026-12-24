@@ -37,6 +37,8 @@ pub(super) struct Mission {
     /// What waits brought in besides water, which the harvest's tanks hold.
     pub(super) brought_in: Lines,
     pub(super) propellant_issued: f64,
+    /// Nickel-iron the bay has worked into the tugs' repairs, t.
+    pub(super) repair_iron: f64,
     pub(super) last_wait: Option<WaitRecord>,
     pub(super) departure: Option<DepartureState>,
 }
@@ -51,6 +53,7 @@ impl Mission {
             delivered: Tonnes::default(),
             brought_in: Lines::ZERO,
             propellant_issued: 0.0,
+            repair_iron: 0.0,
             last_wait: None,
             departure: None,
         }
@@ -118,6 +121,7 @@ impl World {
             ship.throttle = 0.0;
             ship.dock = Dock::Docked;
         }
+        self.ready_systems(seed);
         self.carry_docked_ships();
         if self.players.is_empty() {
             self.empty_for = Some(0.0);

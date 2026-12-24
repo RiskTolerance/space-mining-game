@@ -115,6 +115,17 @@ export class Actions {
       case "despin":
         if (myShip?.catch) this.cutterJob(s, { kind: "despin", block: myShip.catch.block });
         break;
+      case "openSystem":
+        if (!me) break;
+        this.focus.openPanel("systems");
+        this.session.openSystem(action.system);
+        break;
+      case "interact":
+        if (me) this.session.send({ type: "interact", action: action.action });
+        break;
+      case "patchIn":
+        if (me) this.session.patchIn(action.ship);
+        break;
       default:
         action satisfies never;
     }
@@ -147,8 +158,12 @@ export class Actions {
   }
 
   private closePanel(panel: PanelName): void {
-    if (panel === "screen") this.cab.leaveScreen();
-    else this.focus.closePanel(panel);
+    if (panel === "screen") {
+      this.cab.leaveScreen();
+      return;
+    }
+    if (panel === "systems") this.session.leaveSystems();
+    this.focus.closePanel(panel);
   }
 
   /** Asks for a cutter job if the cutter's controls are ours and the tug is out of the bay. */
