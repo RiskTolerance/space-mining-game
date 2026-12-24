@@ -1,18 +1,33 @@
 /**
  * Mouse look under pointer lock. A click on the 3D view takes the pointer
  * (`canTake` can refuse, say while a menu is open); Esc gives it back,
- * which the browser handles. Movement adds up between frames until `take`.
+ * which the browser handles. While a panel has the mouse, `suspend` and
+ * `resume` lend it out and take it back. Movement adds up between frames until `take`,
+ * and the wheel until `takeNotches`.
  */
 export class Pointer {
   private dx = 0;
   private dy = 0;
+  private notches = 0;
+  /** `suspend` freed the mouse, so `resume` takes it again. */
+  private suspended = false;
   private readonly element: HTMLElement;
 
-  constructor(element: HTMLElement, canTake: () => boolean) {
+  /** `onClick` hears the clicks made while the mouse is captured. */
+  constructor(element: HTMLElement, canTake: () => boolean, onClick: () => void) {
     this.element = element;
     element.addEventListener("click", () => {
-      if (!this.locked && canTake()) void this.lock();
+      if (this.locked) onClick();
+      else if (canTake()) void this.lock();
     });
+    element.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        this.notches -= Math.sign(e.deltaY);
+      },
+      { passive: false },
+    );
     document.addEventListener("mousemove", (e) => {
       if (!this.locked) return;
       this.dx += e.movementX;
@@ -35,8 +50,31 @@ export class Pointer {
     return moved;
   }
 
+  /** Wheel notches since the last call (positive: rolled away from you). */
+  takeNotches(): number {
+    const notches = this.notches;
+    this.notches = 0;
+    return notches;
+  }
+
   release(): void {
     if (this.locked) document.exitPointerLock();
+  }
+
+  /** Frees the mouse for a while, noting whether the view had it. */
+  suspend(): void {
+    this.suspended = this.locked;
+    this.release();
+  }
+
+  /**
+   * Takes the mouse again if `suspend` freed it. Browsers allow that without
+   * a click, because the page let the mouse go rather than the player; one
+   * that refuses leaves the mouse free, and a click takes it.
+   */
+  resume(): void {
+    if (this.suspended) void this.lock();
+    this.suspended = false;
   }
 
   /** Raw mouse movement where the browser offers it (no OS acceleration), else the default. */

@@ -385,7 +385,7 @@ In rough build order:
 3. **Cockpit** (the cutter and maintenance work build on it):
    - stages 0–2 of the cockpit note (**done**, on whitebox models until the final tug lands): a two-seat whitebox cab, the seat camera **replacing** the chase camera (no view toggle), mouse look under pointer lock with the head clamped in the seat, thrust toward the line of sight, the cab drawn in its own pass, client-side prediction of the tug's attitude (`Rules.turnRate`), and Hermite smoothing of snapshot positions. Departure is now watched from the seat inside the bay until the feeds exist;
    - external camera feeds and the helmet HUD, moved forward from stage 4, since without a chase view they're needed from the start;
-   - then stage 4: screens, the reticle raycast, focus mode, the UI action channel and `ClientMsg::Interact`.
+   - then stage 4: screens and `ClientMsg::Interact`. The reticle raycast, focus mode and the UI action channel are **done** ([cockpit-ui.md](cockpit-ui.md)), and wait for the tug model's named switches and screens.
 4. **Burn window:**
    - R(x), floors and targets, and the wait on the server;
    - departure board and wait screen in `Ui`;

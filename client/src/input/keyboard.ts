@@ -1,17 +1,22 @@
 import { Vector3 } from "three";
 
-/** Tracks which physical keys (by `KeyboardEvent.code`) are held. */
+/**
+ * Tracks which physical keys (by `KeyboardEvent.code`) are held, out of
+ * those `hears` lets through: while the player types or works a panel, the
+ * other keys are the page's.
+ */
 export class Keyboard {
   private readonly held = new Set<string>();
-  private readonly pressed = new Set<string>();
+  private pressed: string[] = [];
 
-  constructor(target: Window) {
+  constructor(target: Window, hears: (code: string) => boolean) {
     target.addEventListener("keydown", (e) => {
       // macOS sends no keyup for keys pressed or released while Cmd is held,
       // so a Cmd shortcut would leave its letter stuck down. Ignore those.
-      if (e.metaKey) return;
+      // Keys that compose a character are the text field's, Esc included.
+      if (e.metaKey || e.isComposing || !hears(e.code)) return;
       if (GAME_KEYS.has(e.code)) e.preventDefault(); // no page scroll on Space, no focus jump on Tab
-      if (!e.repeat) this.pressed.add(e.code);
+      if (!e.repeat) this.pressed.push(e.code);
       this.held.add(e.code);
     });
     target.addEventListener("keyup", (e) => {
@@ -25,16 +30,18 @@ export class Keyboard {
   /** Lets go of every key, as if all were released. */
   releaseAll(): void {
     this.held.clear();
-    this.pressed.clear();
+    this.pressed = [];
   }
 
   isHeld(...codes: string[]): boolean {
     return codes.some((c) => this.held.has(c));
   }
 
-  /** True once per physical press. */
-  wasPressed(code: string): boolean {
-    return this.pressed.delete(code);
+  /** The keys pressed since the last call, oldest first: each physical press counts once. */
+  takePressed(): readonly string[] {
+    const pressed = this.pressed;
+    this.pressed = [];
+    return pressed;
   }
 
   /** -1, 0 or 1 from a pair of opposing keys. */
