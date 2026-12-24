@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { SwitchStates } from "../net/protocol/SwitchStates";
 import { ControlRegistry } from "./cab-controls";
 import { registerCabControls } from "./cab-features";
 import type { Situation } from "./session";
+import { thrownSwitches } from "./system-controls";
 
 /** A situation in `seat`, with the laser's breaker open and the tug on bus A. */
 function sitting(seat: "pilot" | "cutter"): Situation {
-  const switches = { breakers: [false, true, true, true, true], bus: "a", pump: "a" };
+  const switches = {
+    breakers: [false, true, true, true, true],
+    bus: "a",
+    pump: "a",
+    hatches: [true, false],
+  };
   return { me: { id: 1, slot: 0, ship: 1, seat }, systems: { switches } } as unknown as Situation;
 }
 
@@ -46,5 +53,33 @@ describe("the cab's system controls", () => {
       kind: "interact",
       action: { kind: "setPump", pump: "b" },
     });
+  });
+
+  it("work the hatch each lever on the Pressure panel stands for", () => {
+    const [first, second] = ["Control · Pressure · Valve 1", "Control · Pressure · Valve 2"];
+    const s = sitting("pilot");
+    expect(controls.describe(first!, s)?.label).toBe("Cockpit – cabin hatch · open");
+    expect(controls.press(first!, s)).toEqual({
+      kind: "interact",
+      action: { kind: "setHatch", hatch: 0, open: false },
+    });
+    expect(controls.press(second!, s)).toEqual({
+      kind: "interact",
+      action: { kind: "setHatch", hatch: 1, open: true },
+    });
+  });
+
+  it("stand where the server has them, whoever worked them", () => {
+    const over = (switches: Partial<SwitchStates>) =>
+      [...thrownSwitches({ ...sitting("pilot").systems!.switches, ...switches })]
+        .filter(([, thrown]) => thrown)
+        .map(([name]) => name);
+    const others = ["Control · Coolant · Pump 2", "Control · Pressure · Valve 2"];
+    expect(over({})).toEqual(["Control · Bus · Breaker A1", ...others]);
+    // The bus off line has nothing tripped, only waiting.
+    expect(over({ bus: "b" })).toEqual(["Control · Bus · Breaker B1", ...others]);
+    expect(
+      over({ pump: "b", hatches: [true, true], breakers: [true, true, true, true, true] }),
+    ).toEqual(["Control · Coolant · Pump 1"]);
   });
 });

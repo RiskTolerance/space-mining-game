@@ -68,18 +68,12 @@ export const REPAIR_PAGES: Record<string, RepairPage> = {
     ];
   }),
   "Screen · Pilot · Pressure": repair("hull", "PRESSURE", ({ s }, page) => {
-    const [cockpit = true, cabin = true] = s.systems?.switches.hatches ?? [];
-    const shut = [!cockpit && "COCKPIT", !cabin && "TUNNEL"].filter(Boolean);
-    const hatches = row(
-      "HATCHES",
-      shut.length === 0 ? "BOTH OPEN" : `${shut.length === 2 ? "BOTH" : shut[0]} SHUT`,
-      shut.length > 0,
-    );
+    const shut = [1, 2].filter((n) => s.systems?.switches.hatches[n - 1] === false);
+    const words = ["BOTH OPEN", `${shut[0]} SHUT`, "BOTH SHUT"][shut.length]!;
+    const hatches = row("HATCHES", words, shut.length > 0);
     if (!page) return [hatches];
-    return [
-      row("kPa", page.pressures.map((p) => p.toFixed(1)).join("  ")),
-      row("AIR FLOW", `${page.makeupFlow.toFixed(1)} g/s`, page.makeupFlow > 0.05),
-    ];
+    // The three zones' pressures, from the cockpit aft.
+    return [row("kPa", page.pressures.map((p) => p.toFixed(1)).join("  ")), hatches];
   }),
   "Screen · Pilot · Bus": repair("power", "BUS A", (data, page) => bus("a", data, page)),
   "Screen · Cutter · Optics": repair("optics", "OPTICS", ({ s, ship: { cutting: c } }, page) => {

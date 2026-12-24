@@ -20,8 +20,8 @@ import { Switches } from "./switches";
  * its interior meshes (about 40% of the model) aren't drawn.
  */
 const INTERIOR_RANGE = 300; // m
-/** The model's cabin meshes: its rooms and the screens in them. */
-const INTERIOR_PARTS = /^(Interior|Screen)/;
+/** The model's cabin meshes: its rooms, and the screens and the seats' harnesses in them. */
+const INTERIOR_PARTS = /^(Interior|Screen|Harness)/;
 /**
  * Beyond this a tug's switches, a few centimetres each, aren't drawn. Each
  * switch is its own mesh, so together they'd cost about 100 draw calls.

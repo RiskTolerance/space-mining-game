@@ -5,10 +5,33 @@ import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 
-/** How far the helmet turns before it meets the headrest, radians. */
-const YAW = THREE.MathUtils.degToRad(90);
-const PITCH_UP = THREE.MathUtils.degToRad(8);
-const PITCH_DOWN = THREE.MathUtils.degToRad(10);
+/**
+ * How far a head turns and tilts before the helmet meets the headrest or the
+ * collar, radians: `up` and `down` are the furthest tilts at each of `turns`,
+ * the same to either side. The crew model's `Crew · Head` carries its own.
+ */
+export interface HeadLimits {
+  turns: number[];
+  up: number[];
+  down: number[];
+}
+/** For a model that carries none. */
+const NARROW: HeadLimits = { turns: [0, Math.PI / 2], up: [0.09, 0.09], down: [0.1, 0.1] };
+
+/** The nearest a head within `limits` comes to a gaze `yaw` to the right and `pitch` up. */
+export function headTurn(
+  { turns, up, down }: HeadLimits,
+  yaw: number,
+  pitch: number,
+): [yaw: number, pitch: number] {
+  const furthest = turns.at(-1)!;
+  const turn = Math.min(Math.abs(yaw), furthest);
+  const row = Math.max(turns.findIndex((t) => t >= turn) - 1, 0);
+  const along = (turn - turns[row]!) / (turns[row + 1]! - turns[row]!);
+  const at = (tilts: number[]) => THREE.MathUtils.lerp(tilts[row]!, tilts[row + 1]!, along);
+  return [Math.sign(yaw) * turn, THREE.MathUtils.clamp(pitch, -at(down), at(up))];
+}
+
 /** A head covers most of a turn in this long, s, which also smooths over the gaps between messages. */
 const TURN_TIME = 0.16;
 
@@ -20,6 +43,7 @@ interface Figure {
   /** The seat's own belts, laid ready: the figure wears belts too. */
   harness: THREE.Object3D | undefined;
   head: THREE.Object3D;
+  limits: HeadLimits;
   yaw: number;
   pitch: number;
 }
@@ -45,13 +69,15 @@ export class Crew {
       const part = (name: string) =>
         root.children.find((child) => child.userData.name === name) ?? new THREE.Object3D();
       const low = part("Crew low");
+      const head = part("Crew · Head");
       this.group.add(root);
       this.figures.set(seat, {
         root,
         near: root.children.filter((child) => child !== low),
         low,
         harness: tug.children.find((c) => c.userData.name === `Harness · ${SEAT_NAMES[seat]}`),
-        head: part("Crew · Head"),
+        head,
+        limits: head.userData.turns ? (head.userData as HeadLimits) : NARROW,
         yaw: 0,
         pitch: 0,
       });
@@ -78,10 +104,10 @@ export class Crew {
       for (const part of figure.near) part.visible = close;
       figure.low.visible = !close;
       figure.head.visible = close && seat !== self;
-      const [yaw, pitch] = looks ?? [0, 0];
+      const [yaw, pitch] = headTurn(figure.limits, ...(looks ?? [0, 0]));
       const ease = 1 - Math.exp(-dt / TURN_TIME);
-      figure.yaw += (THREE.MathUtils.clamp(yaw, -YAW, YAW) - figure.yaw) * ease;
-      figure.pitch += (THREE.MathUtils.clamp(pitch, -PITCH_DOWN, PITCH_UP) - figure.pitch) * ease;
+      figure.yaw += (yaw - figure.yaw) * ease;
+      figure.pitch += (pitch - figure.pitch) * ease;
       figure.head.rotation.set(figure.pitch, -figure.yaw, 0, "YXZ");
     }
   }
