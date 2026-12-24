@@ -28,8 +28,8 @@ const NEAR_SHADOW_FADE = 0.8;
 const LIGHTS_ONLY = 31;
 /** Until the tug model loads: roughly where the Sidecar's seats are. */
 const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
-  pilot: new THREE.Vector3(-5.5, 1.4, -6.1),
-  cutter: new THREE.Vector3(-3.6, 1.4, -6.1),
+  pilot: new THREE.Vector3(-5.5, 1.17, -6.1),
+  cutter: new THREE.Vector3(-3.6, 1.17, -6.1),
 };
 
 /** A cab screen the camera is square on, or easing onto. */
