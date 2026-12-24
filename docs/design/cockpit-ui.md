@@ -37,18 +37,20 @@ The cab is the interface: a crew flies, cuts and docks by looking at the ship, a
 
 `CabData.tasks` holds what each seat is doing (`Task` in `cab/cab-data.ts`: in the berth, docking, flying, cutting and so on). The task picks the seat's numbers by the crosshair, its Main screen's page and its camera, so all three change together.
 
-**Readouts round the crosshair** (`cab/readouts.ts`, drawn by `cab/visor.ts`). At most two numbers, a docking scale or the cut line, and the two worst warnings. The readouts keep within 12° of the line of sight and out of the middle at every window size (`cab/visor-layout.ts`). A number with part of the cab behind it gets a dark plate. The words under a mark on a rock or on the Meridian's bay move down out of the numbers' way (`clearOfReadouts`). When the gaze drops onto a screen, the numbers make way and the warnings stay, 12° up, clear of the screen.
+**Readouts round the crosshair** (`cab/readouts.ts`, drawn by `cab/visor.ts`). At most two numbers, one of a docking scale, the cut line and a line about an ice face, and the two worst warnings. The readouts keep within 12° of the line of sight and out of the middle at every window size (`cab/visor-layout.ts`). A number with part of the cab behind it gets a dark plate. The words under a mark on a rock or on the Meridian's bay move down out of the numbers' way (`clearOfReadouts`). When the gaze drops onto a screen, the numbers make way and the warnings stay, 12° up, clear of the screen.
 
 **Screens.** Every seat has Main under its crosshair, a screen to either side and a strip of lamps over its camera. The repair panels outboard of the seats show their own system.
 
-| Screen        | Pilot                                                           | Cutter                                                |
-| ------------- | --------------------------------------------------------------- | ----------------------------------------------------- |
-| Main          | what to do next, a page for the task, the softkeys' labels      | the same, for the cutter's task                       |
-| Left          | the tanks: propellant, what home takes, what's to spare         | the beam's four settings                              |
-| Right         | the hold; in the berth with an empty hold, who sits where       | the hold; while choosing or cutting a block, its face |
-| Lights        | the five systems and MASTER                                     | the same                                              |
-| Camera        | the camera that helps with the task, or the next one with **V** | the same                                              |
-| Repair panels | Jets, Pressure, Bus A                                           | Optics, Coolant, Bus B                                |
+| Screen        | Pilot                                                           | Cutter                                                                                            |
+| ------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Main          | what to do next, a page for the task, the softkeys' labels      | the same, for the cutter's task                                                                   |
+| Left          | the tanks: propellant, what home takes, what's to spare         | the beam's four settings                                                                          |
+| Right         | the hold; in the berth with an empty hold, who sits where       | the hold, or while the hold is empty the drones' ice; while choosing or working a face, that face |
+| Lights        | the five systems and MASTER                                     | the same                                                                                          |
+| Camera        | the camera that helps with the task, or the next one with **V** | the same                                                                                          |
+| Repair panels | Jets, Pressure, Bus A                                           | Optics, Coolant, Bus B                                                                            |
+
+**Ice for the drones.** A scanned ice face adds a fourth row to Main's list of blocks, and turns the cutter's third softkey from DESPIN into CRAZE (**4**). While the cutter crazes the face, the third softkey is DONE, and is dark until enough of the face is loose. The windscreen has the loose share and the distance to hold beside the crosshair. Under the crosshair stands the water the face would give, or a warning while the beam overheats a pocket of gas. The pilot of a crew of two sees the loose share there. `CabData.harvest` holds the faces and the drones, and is null at a stop without a water line.
 
 **Type on the screens** (`LEAST` in `cab/ink.ts`). On the bands' screens a number stands at least 11 pixels tall, and a word 7, to an eye in the seat that looks at the screen in a 1280×720 window. A side screen has room for four numbers at that size. A fifth number needs a page of its own, for the task that wants the number; never set a page in smaller type. `cab/pages/pages.test.ts` draws every page in every scene and fails on small type, a line that's squeezed past reading, or a line that runs off the screen.
 

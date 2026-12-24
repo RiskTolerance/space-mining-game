@@ -1,12 +1,12 @@
 import { Quaternion, Vector3 } from "three";
 
-import { formatDays, formatNeeded, LINE_INFO } from "../../game/board";
+import { formatDays, LINE_INFO } from "../../game/board";
 import { dronesIdle, formatIce, looseIce } from "../../game/harvest";
 import { formatTonnes, RESOURCE_INFO } from "../../game/resources";
 import type { Seat } from "../../net/protocol/Seat";
 import type { CrazeCheck } from "../../net/protocol/CrazeCheck";
 import {
-  CRAZE_SHORT,
+  CRAZE_CHECK,
   formatKelvin,
   formatLineEnergy,
   logShare,
@@ -37,6 +37,7 @@ import {
   MARGIN,
   rangeTape,
   split,
+  stillNeeded,
   TONES,
 } from "./parts";
 
@@ -125,7 +126,7 @@ function berth(d: Drawing, { s, harvest }: CabData): void {
     d.text(name.toUpperCase(), x, y + 33, { cap: MAIN.text, color, maxWidth: 220 });
     const needed = line.target - line.held;
     if (needed > 0) {
-      d.number(formatNeeded(needed), "t", right, y + 33, { cap: MAIN.number, align: "right" });
+      d.number(...stillNeeded(needed), right, y + 33, { cap: MAIN.number, align: "right" });
     } else {
       const style = { cap: MAIN.text, color: INK.nominal, align: "right" } as const;
       d.text("ENOUGH", right, y + 33, style);
@@ -297,11 +298,11 @@ function station(d: Drawing, data: CabData): void {
   rangeTape(d, metres, band, s.rules?.beamRange ?? 100, MARGIN, TOP + 128, width);
   const line = c.mode === "kerf" ? kerfOf(data) : null;
   if (c.mode === "crazing") {
-    looseBar(d, data, MARGIN, TOP + 192, width);
-    d.text(`${Math.floor(c.progress * 100)} % LOOSE`, MARGIN, TOP + 233, { cap: MAIN.text });
+    amount(d, "LOOSE", [String(Math.floor(c.progress * 100)), "%"], MARGIN, TOP + 224);
+    looseBar(d, data, MARGIN + WORK, TOP + 208, width - WORK);
   } else if (line) {
-    kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 188, width, 16);
-    d.text(line.text, MARGIN, TOP + 233, { cap: MAIN.text });
+    d.text(line.text, MARGIN, TOP + 224, { cap: MAIN.text, maxWidth: WORK - 16 });
+    kerfStrip(d, line.stretches, line.at, MARGIN + WORK, TOP + 206, width - WORK, 16);
   } else {
     amount(d, "HOLD", [span(band), "m"], MARGIN, TOP + 224);
   }
@@ -378,6 +379,9 @@ function kerf(d: Drawing, data: CabData): void {
   amount(d, "SPOT", [c.standoff.toFixed(0), "m"], MARGIN, 287, held ? INK.ink : INK.caution);
   amount(d, "HOLD", [span(band), "m"], x, 287);
 }
+
+/** Room on the pilot's station page for how far the cutter's work has come, left of the bar that shows the same. */
+const WORK = 210;
 
 /** How much of the face being crazed is loose, with a mark where the face counts as cracked. */
 function looseBar(d: Drawing, { ship, s }: CabData, x: number, y: number, width: number): void {
@@ -502,8 +506,10 @@ function blocks(d: Drawing, data: CabData): void {
       ...words,
       maxWidth: right - MARGIN,
     });
-    if (check) crazeRow(d, check, left, TOP + 52);
-    amount(d, "HOLD", [span(scan.band), "m"], MARGIN, TOP + 152);
+    // The status line above says why a face can't be crazed.
+    if (check === "ready") crazeRow(d, check, left, TOP + 56);
+    else if (left !== null) amount(d, "FACES LEFT", [String(left), ""], MARGIN, TOP + 89);
+    amount(d, "HOLD", [span(scan.band), "m"], MARGIN, TOP + 160);
     return;
   }
   // Ice has a fourth row, so its rows stand closer.
@@ -552,7 +558,7 @@ function crazeRow(d: Drawing, check: CrazeCheck, left: number | null, y: number)
   const right = d.width - MARGIN;
   const { color } = RESOURCE_INFO.ice;
   if (ready) keyBox(d, "4", y, 44, color);
-  const text = ready ? "CRAZE FOR THE DRONES" : `CRAZE: ${CRAZE_SHORT[check]}`;
+  const text = ready ? "CRAZE FOR THE DRONES" : CRAZE_CHECK[check].toUpperCase();
   const base = y + 33;
   const drawn = left === null ? 0 : d.number(String(left), "left", right, base, FACES_LEFT);
   d.text(text, ready ? MARGIN + 50 : MARGIN, base, {

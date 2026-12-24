@@ -1,3 +1,4 @@
+import { formatNeeded } from "../../game/board";
 import { type Align, type Drawing, INK, LEAST, WEIGHT } from "../ink";
 import type { KerfStretch, Tone } from "../readouts";
 
@@ -48,6 +49,15 @@ export function figure(
 export function split(amount: string): [value: string, unit: string] {
   const [value = "", unit = ""] = amount.split(" ");
   return [value, unit];
+}
+
+/**
+ * What the Meridian still needs, in kilotonnes from ten thousand tonnes up,
+ * where five digits would run into the number beside them. The amount is
+ * rounded up, so that bringing the figure shown is always enough.
+ */
+export function stillNeeded(t: number): [value: string, unit: string] {
+  return t > 9999 ? [(Math.ceil(t / 100) / 10).toFixed(1), "kt"] : [formatNeeded(t), "t"];
 }
 
 /** A side page's heading, with a word on the right. */

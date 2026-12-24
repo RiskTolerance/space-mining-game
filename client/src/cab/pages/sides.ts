@@ -1,4 +1,3 @@
-import { formatNeeded } from "../../game/board";
 import { crewLabel, holder, SEAT_NAMES, SEATS, tugName } from "../../game/crew";
 import { held } from "../../game/dock";
 import { dronesIdle, formatIce, type HarvestView, looseIce } from "../../game/harvest";
@@ -10,7 +9,7 @@ import type { ScanState } from "../../net/protocol/ScanState";
 import { formatPower, formatSize, formatSweep, formatWhole, logShare } from "../../ui/cutting";
 import type { CabData } from "../cab-data";
 import { type Drawing, INK, WEIGHT } from "../ink";
-import { heading, ROW, row, SIDE, SIDE_MARGIN, split } from "./parts";
+import { heading, ROW, row, SIDE, SIDE_MARGIN, split, stillNeeded } from "./parts";
 
 /**
  * The side screens' pages. A page holds four numbers at most, large enough to
@@ -49,7 +48,9 @@ const LINE_OF: Record<Resource, Line> = { ice: "water", iron: "nickelIron", plat
 function drawHold(d: Drawing, { ship, s, harvest }: CabData): void {
   const room = s.rules?.cargoCapacity ?? 1;
   const right = d.width - SIDE_MARGIN;
-  heading(d, "HOLD", s.hauling ? "FULL" : "", INK.caution);
+  const loose = harvest && `LOOSE ICE ${formatIce(looseIce(harvest).total)}`;
+  if (s.hauling || !loose) heading(d, "HOLD", s.hauling ? "FULL" : "", INK.caution);
+  else heading(d, "HOLD", loose, RESOURCE_INFO.ice.color);
   row(
     d,
     ROW.first,
@@ -66,16 +67,10 @@ function drawHold(d: Drawing, { ship, s, harvest }: CabData): void {
     x += width;
   }
   const aboard = 226;
-  // The rows stand closer where the ice on the faces has one too.
-  const [head, first, pitch] = harvest ? [147, 190, 43] : [157, 208, 56];
-  d.text("ABOARD", aboard, head, { cap: SIDE.text, color: INK.dim, align: "right" });
-  d.text("NEEDED", right, head, { cap: SIDE.text, color: INK.dim, align: "right" });
-  if (harvest) {
-    d.line([SIDE_MARGIN, 285, right, 285], INK.line, WEIGHT.hair);
-    row(d, 329, "LOOSE ICE", split(formatIce(looseIce(harvest).total)));
-  }
+  d.text("ABOARD", aboard, 157, { cap: SIDE.text, color: INK.dim, align: "right" });
+  d.text("NEEDED", right, 157, { cap: SIDE.text, color: INK.dim, align: "right" });
   RESOURCES.forEach((r, i) => {
-    const at = first + i * pitch;
+    const at = 208 + i * 56;
     const { short, color } = RESOURCE_INFO[r];
     d.text(short, SIDE_MARGIN, at, { cap: SIDE.text, color });
     const style = { cap: SIDE.number, align: "right" } as const;
@@ -83,8 +78,11 @@ function drawHold(d: Drawing, { ship, s, harvest }: CabData): void {
     const line = s.mission?.board.lines.find((l) => l.line === LINE_OF[r]);
     if (!line) return;
     const needed = line.target - line.held;
-    if (needed > 0) d.number(formatNeeded(needed), "", right, at, style);
-    else d.text("ENOUGH", right, at, { cap: SIDE.text, color: INK.nominal, align: "right" });
+    if (needed > 0) {
+      const [value, unit] = stillNeeded(needed);
+      // The page is in tonnes, so only kilotonnes say so.
+      d.number(value, unit === "t" ? "" : unit, right, at, style);
+    } else d.text("ENOUGH", right, at, { cap: SIDE.text, color: INK.nominal, align: "right" });
   });
 }
 
@@ -96,7 +94,11 @@ const AT_WORK: readonly [string, readonly DronePhase[]][] = [
   ["AT INTAKE", ["holding", "unloading"]],
 ];
 
-/** The drones' ice: every cracked face with ice on it, how loose the face is, and who works there. */
+/**
+ * The drones' ice: the faces with the most ice left on them, how many drones
+ * work each, and what the drones are at. A face's mark over the world and the
+ * departure board also say how loose the face is.
+ */
 function drawIce(d: Drawing, harvest: HarvestView): void {
   const { faces, total } = looseIce(harvest);
   const right = d.width - SIDE_MARGIN;
@@ -112,20 +114,16 @@ function drawIce(d: Drawing, harvest: HarvestView): void {
     d.text("NO FACE HAS ICE", SIDE_MARGIN, ROW.first, small);
     d.text("LEFT TO FETCH", SIDE_MARGIN, ROW.first + 34, small);
   } else {
-    // Each face's loose share, ice left and drones, under the columns' names.
-    const columns = [130, 278, right] as const;
-    ["% LOOSE", "LEFT", "DRONES"].forEach((name, i) => {
-      const from = i === 0 ? SIDE_MARGIN : columns[i - 1]! + 10;
-      const style = { ...small, align: "right", maxWidth: columns[i]! - from } as const;
-      d.text(name, columns[i]!, 82, style);
-    });
-    faces.slice(0, 4).forEach((face, i) => {
-      const y = 126 + i * 43;
+    const left = 236;
+    d.text("LEFT", left, 88, { ...small, align: "right" });
+    d.text("DRONES", right, 88, { ...small, align: "right" });
+    const most = [...faces].sort((a, b) => b.left - a.left).slice(0, 3);
+    most.forEach((face, i) => {
+      const y = 139 + i * 53;
       const style = { cap: SIDE.number, align: "right" } as const;
       d.text(`F${face.number}`, SIDE_MARGIN, y, { cap: SIDE.text, color });
-      d.number(String(Math.round(face.loose * 100)), "", columns[0], y, style);
-      d.number(...split(formatIce(face.left)), columns[1], y, style);
-      d.number(String(face.drones.length), "", columns[2], y, style);
+      d.number(...split(formatIce(face.left)), left, y, style);
+      d.number(String(face.drones.length), "", right, y, style);
     });
   }
   if (dronesIdle(harvest)) {
@@ -135,7 +133,7 @@ function drawIce(d: Drawing, harvest: HarvestView): void {
   AT_WORK.forEach(([words, phases], i) => {
     const count = harvest.drones.filter(({ phase }) => phases.includes(phase)).length;
     const x = i % 2 === 0 ? SIDE_MARGIN : 210;
-    const y = i < 2 ? 298 : 329;
+    const y = i < 2 ? 292 : 327;
     const ink = count > 0 ? INK.ink : INK.faint;
     d.text(`${count} ${words}`, x, y, { ...small, color: ink, maxWidth: 176 });
   });

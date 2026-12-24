@@ -29,7 +29,7 @@ const BOARD = {
     day: 3.2,
     daysLeft: 41,
     lines: [
-      { line: "water", floor: 60, target: 1240, held: 29.7, standing: "belowFloor" },
+      { line: "water", floor: 9600, target: 19_601, held: 3000, standing: "belowFloor" },
       { line: "nickelIron", floor: 40, target: 118.4, held: 0, standing: "belowFloor" },
       { line: "pgmOre", floor: 4, target: 12, held: 13, standing: "metTarget" },
     ],
