@@ -162,7 +162,7 @@ B opens the board while the tug is docked at a stop that's still on, and `Action
 
 ## Trying the cockpit without a finished model
 
-Add `?demo` to the development server's address (http://localhost:5173/?demo). `client/src/dev/demo-cab.ts` puts four switches and a test-card screen over the pilot's dash, and registers three of the switches and the screen. The demo panel over the screen (`ui/DemoScreen.svelte`) has corner marks to check against the screen's edges, a text field and a button that sends an action. Production builds leave all of the demo out.
+Add `?demo` to the development server's address (http://localhost:5173/?demo). `client/src/dev/demo-cab.ts` puts four switches over the pilot's screens and a test-card screen over the pilot's knees, and registers three of the switches and the screen. The demo panel over the screen (`ui/DemoScreen.svelte`) has corner marks to check against the screen's edges, a text field and a button that sends an action. Production builds leave all of the demo out.
 
 `bun run --filter client test` runs the tests of the pure parts: input focus, the action queue, the registry, finding and aiming at parts, and the screen's rectangle. They run in Node, with no DOM or WebGL.
 
