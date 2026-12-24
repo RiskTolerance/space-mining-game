@@ -68,7 +68,7 @@ export function buildMarkers(view: View, input: MarkerInput): MarkerView {
           urgent: input.dockUrgent,
           label:
             input.dock.distance <= 0
-              ? "Meridian · in bay"
+              ? "Meridian · alongside"
               : `Meridian bay · ${formatDistance(input.dock.distance)}`,
         }
       : null,

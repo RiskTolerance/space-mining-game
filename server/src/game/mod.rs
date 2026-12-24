@@ -8,6 +8,7 @@
 
 mod cutter;
 mod field;
+mod meridian;
 mod rocks;
 mod shapes;
 mod world;

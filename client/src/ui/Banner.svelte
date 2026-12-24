@@ -33,7 +33,7 @@
         title: "Quotas met · all hands return",
         detail: myShip?.docked
           ? `Aboard. ${aboard}/${tugs.length} tugs docked · departing in ${clock}`
-          : `Fly into the cargo bay · drive ignition in ${clock}`,
+          : `Fly into the Meridian's bay · drive ignition in ${clock}`,
       };
     }
     if (mission?.phase === "departing") {

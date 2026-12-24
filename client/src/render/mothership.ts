@@ -4,7 +4,6 @@ import type { EntityFrame } from "../game/snapshots";
 import type { Rules } from "../net/protocol/Rules";
 import { glowSprite, type GlowMaterial, plumeGeometry, plumeMaterial, shellMaterial } from "./glow";
 import type { Model } from "./models";
-import { whiteboxMeridian } from "./whitebox";
 
 const PLUME_RADIUS = 16; // m at the nozzle
 const PLUME_LENGTH = 900; // m at throttle 1
@@ -20,7 +19,7 @@ interface Beacon {
 
 /**
  * EEV Meridian: hull, running lights, the drive plume for departure, and the
- * delivery zone off the starboard cargo bay.
+ * delivery zone under the ventral flight deck's bay.
  */
 export class MothershipRenderer {
   /** Takes the mothership entity's position and orientation. */
@@ -52,12 +51,11 @@ export class MothershipRenderer {
       depthWrite: false,
     });
     this.dockRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.012, 6, 96), this.dockRingMaterial);
-    this.dockRing.rotation.y = Math.PI / 2; // ring faces +X, out of the bay
     this.dock.add(this.dockShell, this.dockRing);
 
+    // Nothing to draw until the model loads but the lights and the zone.
     this.body = new THREE.Group();
     this.root.add(this.body, this.plume, this.nozzleGlow, this.dock, this.beaconGroup);
-    this.applyModel(whiteboxMeridian());
   }
 
   setModel(model: Model): void {
@@ -67,6 +65,9 @@ export class MothershipRenderer {
   setRules(rules: Rules): void {
     this.dock.position.fromArray(rules.dockOffset);
     this.dock.scale.setScalar(rules.dockRange);
+    // The ring faces out from the hull's long axis, the way tugs come in.
+    const out = new THREE.Vector3(this.dock.position.x, this.dock.position.y, 0).normalize();
+    this.dockRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), out);
   }
 
   /** Delivery zone centre in the mothership's frame. */

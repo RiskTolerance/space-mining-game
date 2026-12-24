@@ -98,7 +98,7 @@
     }
     if (inDock && load > 0) return { text: "Unloading into the Meridian", tone: "active" };
     if (load >= capacity - 1e-6) {
-      return { text: "Hold full · return to the Meridian's cargo bay", tone: "warn" };
+      return { text: "Hold full · return to the Meridian's bay", tone: "warn" };
     }
     if (scan && scan.blocks.length > 0) {
       const name = RESOURCE_INFO[scan.resource].name;
@@ -213,7 +213,11 @@
     <span>
       <span class="label text-dim">Cargo bay</span>
       <span class="font-mono text-xs tabular-nums">
-        {dockDistance === null ? "—" : dockDistance <= 0 ? "in bay" : formatDistance(dockDistance)}
+        {dockDistance === null
+          ? "—"
+          : dockDistance <= 0
+            ? "alongside"
+            : formatDistance(dockDistance)}
       </span>
     </span>
   </div>

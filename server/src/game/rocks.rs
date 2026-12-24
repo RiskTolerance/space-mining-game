@@ -118,8 +118,8 @@ pub const FINE_POINTING_ACCEL: f64 = 0.15; // m/s²
 /// Gravitational constant, m³/(kg·s²).
 const G: f64 = 6.674e-11;
 
-// Field layout. The mothership sits at the origin facing -Z with its cargo bay
-// on +X; the swarm lies off to +X.
+// Field layout. The mothership sits at the origin facing -Z; the swarm lies off
+// to +X.
 /// The young debris swarm: about 4 × 2 × 0.6 km (along-track × radial ×
 /// normal), as the asteroid-belts note proposes. Along-track is Z.
 const SWARM: Swarm = Swarm { centre: DVec3::new(1450.0, 0.0, 0.0), semi_axes: DVec3::new(1000.0, 300.0, 2000.0) };
@@ -921,23 +921,22 @@ impl Rocks {
         tug_dv
     }
 
-    /// Pushes free blocks out of something round that doesn't move with them
-    /// (the Meridian's hull, a landmark), and bounces them off it. `sphere`
-    /// gives, for a block's position, the sphere to keep it out of (centre,
-    /// radius, surface velocity), or `None` where there's nothing near.
-    pub fn push_blocks_out(&mut self, sphere: impl Fn(DVec3) -> Option<(DVec3, f64, DVec3)>) {
+    /// Pushes free blocks out of something that doesn't move with them (the
+    /// Meridian's hull, a landmark), and bounces them off it. `surface` gives,
+    /// for a block's centre, how far it is from that surface (negative
+    /// inside), the way out, and the surface's velocity; or `None` where
+    /// there's nothing near.
+    pub fn push_blocks_out(&mut self, surface: impl Fn(DVec3) -> Option<(f64, DVec3, DVec3)>) {
         for block in self.blocks.values_mut().filter(|b| b.towed_by.is_none()) {
-            let Some((centre, radius, velocity)) = sphere(block.position) else { continue };
-            let offset = block.position - centre;
-            let min_distance = radius + block.radius();
-            if offset.length() >= min_distance {
+            let Some((clearance, out, velocity)) = surface(block.position) else { continue };
+            let depth = block.radius() - clearance;
+            if depth <= 0.0 {
                 continue;
             }
-            let normal = offset.try_normalize().unwrap_or(DVec3::Y);
-            block.position = centre + normal * min_distance;
-            let into = (block.velocity - velocity).dot(normal);
+            block.position += out * depth;
+            let into = (block.velocity - velocity).dot(out);
             if into < 0.0 {
-                block.velocity -= normal * into * (1.0 + BLOCK_BOUNCE);
+                block.velocity -= out * into * (1.0 + BLOCK_BOUNCE);
             }
         }
     }

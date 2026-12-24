@@ -50,10 +50,14 @@ function element(id: string): HTMLElement {
 }
 
 const view = new View(element("app"));
-// Until it loads, tugs show only their plumes and beams.
+// Until they load, tugs show only their plumes and beams, and the Meridian
+// its lights and delivery zone.
 loadModel("tug")
   .then((model) => view.setTugModel(model))
   .catch((err: unknown) => console.error("Couldn't load the tug model", err));
+loadModel("meridian")
+  .then((model) => view.setMeridianModel(model))
+  .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
 const ui = new Ui();
 mount(App, { target: element("ui"), props: { ui } });
 const keys = new Keyboard(window);

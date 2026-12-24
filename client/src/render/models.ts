@@ -3,8 +3,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 /**
  * A model the renderers draw: a glTF from client/public/models (Blender
- * sources in assets/; see the README's Models section), or the whitebox
- * Meridian in whitebox.ts. Every model: metres, nose toward -Z, +Y up.
+ * sources in assets/; see the README's Models section). Every model: metres,
+ * nose toward -Z, +Y up.
  */
 export interface Model {
   scene: THREE.Object3D;

@@ -1,6 +1,6 @@
 # The Sidecar tug
 
-The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the **Sidecar** layout from the tug studies (`docs/design/concepts/tug-layouts.jpg` and `sidecar-refinement.jpg`; the concept rounds are summarised in [craft-concepts.md](craft-concepts.md)). The harvester drone will be the **Clamshell**, and the Meridian stays a whitebox for now.
+The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the **Sidecar** layout from the tug studies (`docs/design/concepts/tug-layouts.jpg` and `sidecar-refinement.jpg`; the concept rounds are summarised in [craft-concepts.md](craft-concepts.md)). The harvester drone will be the **Clamshell**, and the Meridian is the **Foundry** ([meridian.md](meridian.md)).
 
 ![The Sidecar](concepts/sidecar-refinement.jpg)
 
@@ -70,8 +70,8 @@ It confirmed:
 ## In the game
 
 - **Other tugs** draw the whole model, interior included, so you can see the crew module's lit rooms through the glass. Each one carries its own number, with a plume on each drive. A stowed tug now shows in its berth in the Meridian's open bay. The client used to hide stowed tugs, from when the Meridian's hull was closed.
-- **Your own tug** is drawn whole in the cockpit pass (`client/src/render/cockpit.ts`), not just the cab. From the seats you see the bumper, the cargo deck and the radiators through the glass. The cockpit's sun shadows cover the whole tug, so the window frames' shadows sweep across the cab as the tug turns. It draws straight onto the screen after the world's composite and costs about 0.3 ms at 1080p on the development machine. It used to have a multisampled target of its own, which cost about 3 ms (see the performance notes in [belt-rendering.md](belt-rendering.md)).
-- **The bay.** The two berths are now 25 m apart (`BERTH_SPACING` in `server/src/game/world.rs`), so two Sidecars fit nose to tail with about 4.7 m between them. The whitebox Meridian's berth markings follow.
+- **Your own tug** is drawn whole in the cockpit pass (`client/src/render/cockpit.ts`), not just the cab. From the seats you see the bumper, the cargo deck and the radiators through the glass. The cockpit's sun shadows cover the whole tug, so the window frames' shadows sweep across the cab as the tug turns. Spread over the whole tug, that map's texels are about 1.4 cm, which showed as steps along the frames' shadows on the dash. So a second, fine map covers 3 m round the seat's eye at about 3 mm a texel; the cab's materials read it there and fade to the whole-tug map towards its edge. It costs about 0.2 ms of GPU time. It draws straight onto the screen after the world's composite and costs about 0.3 ms at 1080p on the development machine. It used to have a multisampled target of its own, which cost about 3 ms (see the performance notes in [belt-rendering.md](belt-rendering.md)).
+- **The bay.** Stowed tugs ride in the Meridian's ventral bay, nose down out of its mouth, in the berths the Foundry study placed them in ([meridian.md](meridian.md)).
 
 ## Collisions and the cutting head
 

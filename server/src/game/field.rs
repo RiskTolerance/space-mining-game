@@ -1,8 +1,8 @@
 //! The asteroid belt for level 1: where the rocks are, what they're made of
 //! and how much each holds. Generated from a seed so a level can be replayed.
 //!
-//! Layout: the mothership sits at the origin facing -Z with its cargo bay on
-//! the +X side. The belt fills a slab off to +X. Ice clusters closest in,
+//! Layout: the mothership sits at the origin facing -Z, its cargo bay opening
+//! downward. The belt fills a slab off to +X. Ice clusters closest in,
 //! nickel-iron spreads through the middle, and the few platinum-bearing rocks
 //! sit deepest, so the rare haul is also the long one. A few rubble-pile
 //! landmarks, hundreds of metres across, stand among them: not mined, but

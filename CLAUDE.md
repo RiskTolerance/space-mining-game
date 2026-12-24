@@ -7,6 +7,7 @@ Rust (axum + tokio) authoritative server, three.js + TypeScript client with a Sv
 - `server/src/protocol.rs` is the single source of truth for wire messages. Never hand-edit `client/src/net/protocol/*`: change the Rust, then run `bun run gen:protocol`. Bump `PROTOCOL_VERSION` when a message changes shape; the client refuses to play against a different version. The pre-commit hook fails if `protocol.rs` is staged without its regenerated TypeScript.
 - Game state lives only inside the game loop task (`server/src/game/`). Connections talk to it through `Command`s, never shared state or locks.
 - Only `protocol::encode`/`decode` and `client/src/net/codec.ts` know the wire format.
+- The Meridian's berths, delivery zone, launch points and hull distance field (`server/src/game/meridian.json`, `meridian_hull.bin`) are written by `assets/meridian/build.py` with its model; never edit them by hand, and rebuild them together.
 - The server collides against asteroids as the client draws them, through `server/src/game/rock_shapes.bin`, generated from `client/src/render/rock-geometry.ts`. After changing an asteroid shape, run `bun run gen:rock-shapes`; `bun run check` and the pre-commit hook fail on a stale table.
 - Coordinates: metres, right-handed, +Y up, -Z forward. `f64` on the server.
 - Develop and measure performance at the default graphics settings (Esc in game): 1080p, Subtle bloom, High lighting. The other settings are player options, not the target.

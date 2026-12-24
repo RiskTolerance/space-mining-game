@@ -302,6 +302,11 @@ export class View {
     this.cockpit.setModel(model);
   }
 
+  /** The EEV Meridian. */
+  setMeridianModel(model: Model): void {
+    this.mothership.setModel(model);
+  }
+
   /** Mirrors game state into the scene. */
   sync(state: ViewState, dt: number, now: number): void {
     const time = now / 1000;
