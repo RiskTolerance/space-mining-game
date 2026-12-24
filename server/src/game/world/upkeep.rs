@@ -524,7 +524,10 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::campaign::Lines;
     use crate::game::maintenance::FaultKind;
+    use crate::game::saves::Save;
+    use crate::game::world::WorldConfig;
     use crate::game::world::test_support::*;
     use crate::protocol::{
         Circuit, CutterJob, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage,
@@ -1035,6 +1038,41 @@ mod tests {
         world.start_stop();
         assert_eq!(world.campaign.ledger().spares.electronics, 6, "a new expedition has all its spares");
         assert!(world.repair_notes().is_empty());
+    }
+
+    #[test]
+    fn a_restarted_server_draws_faults_from_the_belts_seed() {
+        // Which faults an hour's work brings each tug, by when they came.
+        let faults = |belt_seed: u64, stops: usize| {
+            let mut world = world();
+            world.add_player(P1);
+            for _ in 1..stops {
+                world.mission.brought_in = Lines { water: 5.0, nickel_iron: 500.0, pgm_ore: 500.0, ..Lines::ZERO };
+                world.step(DT);
+                assert!(world.vote_leave(P1, true));
+                fly_on(&mut world);
+            }
+            world.campaign_changed();
+            let save = Save { belt_seed, ..world.take_save().unwrap() };
+            let mut back = World::resume(WorldConfig { seed: 1, quota_scale: 1.0 }, save);
+            let work = Inputs { crew: Crew::Pair, debris_flux: 0.3, jet_duty: 0.5, practice: 1e4, ..Inputs::IDLE };
+            let mut seen = Vec::new();
+            for ship in back.ships.values_mut() {
+                for second in 0..3600 {
+                    let before = ship.systems.faults().len();
+                    ship.systems.step(&work, 1.0);
+                    if ship.systems.faults().len() != before {
+                        seen.push((ship.tug, second, ship.systems.faults()));
+                    }
+                }
+            }
+            assert!(!seen.is_empty(), "an hour without a fault proves nothing");
+            seen
+        };
+        for stops in [1, 2] {
+            assert_eq!(faults(7, stops), faults(7, stops), "a belt's seed replays them");
+            assert_ne!(faults(7, stops), faults(8, stops), "stop {stops} brings the same faults after any restart");
+        }
     }
 
     #[test]

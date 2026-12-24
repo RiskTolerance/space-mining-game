@@ -82,11 +82,18 @@ impl World {
     /// expedition's first if the last one has ended.
     pub(super) fn start_stop(&mut self) {
         if self.campaign.phase() != Phase::Shop {
-            self.campaign = new_expedition();
+            self.renew_campaign();
         }
         self.campaign.visit(STOP);
         let plan = begin_stop(&mut self.campaign, self.quota_scale);
         self.set_up_stop(plan);
+    }
+
+    /// Puts a new voyage in the campaign's place, on the server's own
+    /// `QUOTA_SCALE`. An expedition from a save kept the scale it began with.
+    pub(super) fn renew_campaign(&mut self) {
+        self.campaign = new_expedition();
+        self.quota_scale = self.next_quota_scale;
     }
 
     /// The start of the stop `plan` describes: a fresh belt, the mothership on

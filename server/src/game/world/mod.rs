@@ -160,6 +160,9 @@ impl World {
         world.quota_scale = save.quota_scale;
         world.seed = save.belt_seed;
         world.campaign = save.campaign;
+        // The save doesn't hold the tugs' systems. New ones draw their faults
+        // from the belt's seed, so each stop's restart brings its own.
+        world.renew_systems(world.seed);
         match world.campaign.phase() {
             Phase::Stage => {
                 let plan = world.campaign.restart_stage().expect("a stop is under way");
@@ -167,10 +170,7 @@ impl World {
             }
             Phase::Shop => world.open_shop(),
             // The voyage is over.
-            _ => {
-                world.quota_scale = world.next_quota_scale;
-                world.start_stop();
-            }
+            _ => world.start_stop(),
         }
         world
     }

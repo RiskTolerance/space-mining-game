@@ -127,11 +127,14 @@ struct Fact {
 /// Every number a card may show, in the order it shows them.
 fn facts(loadout: &Loadout) -> Vec<Fact> {
     let outfit = Outfit::of(loadout);
+    // The optics' shutters hold the beam to a share of the head's rating, and
+    // the cutting goes by the beam.
+    let beam = Loadout { cutter_power_kw: loadout.cutter_power_kw * loadout.beam_duty, ..loadout.clone() };
     let mut laser = cutter::Cutter::new(Head::STOCK);
-    laser.fit_out(stock_head(loadout), rack(loadout));
+    laser.fit_out(stock_head(&beam), rack(&beam));
     let (metal, ice) = (laser.head_for(Material::NickelIron), laser.head_for(Material::Ice));
     let fit = systems_fit(loadout);
-    let watts = loadout.cutter_power_kw;
+    let watts = beam.cutter_power_kw;
     let fact = |label, value, unit, decimals| Fact { label, value, unit, decimals, lower: false };
     let cost = |label, value, unit, decimals| Fact { label, value, unit, decimals, lower: true };
     vec![
@@ -144,8 +147,7 @@ fn facts(loadout: &Loadout) -> Vec<Fact> {
         cost("Waste heat, cutting metal", watts * metal.waste_per_watt(), "kW", 0),
         fact("Heat sink holds", fit.sink_capacity / Fit::STOCK.sink_capacity, "× stock", 0),
         fact("Radiators cool", fit.radiator_rejection / Fit::STOCK.radiator_rejection, "× stock", 1),
-        cost("Laser window fouls at", fit.fouling_scale * 100.0, "% of stock", 0),
-        fact("Beam time", outfit.beam_duty * 100.0, "%", 0),
+        fact("Laser window stays clean", Fit::STOCK.fouling_scale / fit.fouling_scale, "× as long", 1),
         fact("Charge window", metal.window_scale(), "× stock", 1),
         cost("Beam's push on metal", metal.metal_push(), "× stock", 0),
         fact("Focus holds over", metal.focal_scale(), "× stock", 0),
@@ -202,12 +204,20 @@ mod tests {
         assert_eq!(row(UpgradeId::Cutter400, "Tug, tanks empty"), shown("27.0", "28.5 t", true));
         assert_eq!(row(UpgradeId::Cutter1000, "Beam power"), shown("400", "1000 kW", false));
         assert_eq!(row(UpgradeId::Head2um, "Ice kept from each block"), shown("85", "100%", false));
-        assert_eq!(row(UpgradeId::Optics, "Laser window fouls at"), shown("100", "40% of stock", false));
-        assert_eq!(row(UpgradeId::Optics, "Beam time"), shown("100", "90%", true));
         assert_eq!(row(UpgradeId::Floodlights, "Scans a rock from"), shown("100", "600 m", false));
         assert_eq!(row(UpgradeId::TugTankage, "Tug propellant"), shown("18", "26 t", false));
         assert!(row(UpgradeId::TugTankage, "Acceleration, tanks full").2, "a heavier tug is slower");
         assert!(!rows(UpgradeId::Head2um).iter().any(|r| r.0.contains("nickel-iron")), "the stock head cuts metal");
+    }
+
+    #[test]
+    fn the_optics_shutters_cost_beam_power_and_so_every_cut_takes_longer() {
+        let shown = |from: &str, to: &str, cost| (from.to_string(), to.to_string(), cost);
+        assert_eq!(row(UpgradeId::Optics, "Laser window stays clean"), shown("1.0", "2.5 × as long", false));
+        assert_eq!(row(UpgradeId::Optics, "Beam power"), shown("150", "135 kW", true));
+        assert_eq!(row(UpgradeId::Optics, "25 t of nickel-iron cut in"), shown("99", "110 s", true));
+        assert_eq!(row(UpgradeId::Optics, "25 t of ice cut in"), shown("28", "31 s", true));
+        assert_eq!(row(UpgradeId::Optics, "Waste heat, cutting metal"), shown("183", "165 kW", false));
     }
 
     #[test]

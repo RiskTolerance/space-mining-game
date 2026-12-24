@@ -13,7 +13,7 @@
 use super::World;
 use super::mission::Mission;
 use super::outfit::{effects, tug_fit};
-use super::window::{new_expedition, next_stop, tonnes};
+use super::window::{next_stop, tonnes};
 use crate::game::burn_window::BurnWindow;
 use crate::game::campaign::{CampaignError, CrewSlot, Line, Lines, Phase, ResearchId, Spare, UpgradeId};
 use crate::game::mid_belt;
@@ -116,8 +116,7 @@ impl World {
     }
 
     fn renew_expedition(&mut self) {
-        self.campaign = new_expedition();
-        self.quota_scale = self.next_quota_scale;
+        self.renew_campaign();
         self.start_stop();
     }
 
@@ -214,9 +213,20 @@ impl World {
         Ok(())
     }
 
-    /// Notes that `player` is at the keys, and says which crew member they are.
+    /// Whether the crew can work the campaign: at a stop and in the shop. The
+    /// campaign has left the stop as soon as the burn starts, but the shop
+    /// opens only after the summary.
+    fn open_for_requests(&self) -> bool {
+        matches!(self.mission.phase, MissionPhase::OnStation | MissionPhase::Shop)
+    }
+
+    /// Notes that `player` is at the keys, and says which crew member they
+    /// are. Refuses while the crew can ask for nothing.
     fn at_work(&mut self, player: PlayerId) -> Result<CrewSlot, CampaignError> {
         self.touch(player);
+        if !self.open_for_requests() {
+            return Err(CampaignError::WrongPhase);
+        }
         self.players.get(&player).map(|p| CrewSlot(p.slot)).ok_or(CampaignError::WrongPhase)
     }
 
@@ -252,7 +262,7 @@ impl World {
 
     pub fn campaign_msg(&self) -> ServerMsg {
         let (campaign, scale) = (&self.campaign, self.quota_scale);
-        let in_shop = campaign.phase() == Phase::Shop;
+        let in_shop = self.mission.phase == MissionPhase::Shop;
         let ledger = campaign.ledger();
         ServerMsg::Campaign(Box::new(CampaignState {
             stop: ledger.history.len() as u32 + u32::from(in_shop),
@@ -272,7 +282,7 @@ impl World {
                         spare,
                         price: amounts(price),
                         owed: amounts(campaign.salvage_debt(price)),
-                        left: campaign.salvage_left(spare),
+                        left: if self.open_for_requests() { campaign.salvage_left(spare) } else { 0 },
                     }
                 })
                 .collect(),
@@ -287,10 +297,9 @@ impl World {
         let campaign = &self.campaign;
         let list = mid_belt::price(id, self.quota_scale);
         let cost = campaign.cost_at(list);
-        let refusals = campaign.refusals(id, list);
-        let closed = refusals.contains(&CampaignError::WrongPhase);
-        let blocked = refusals.into_iter().filter_map(|refusal| match refusal {
-            CampaignError::WrongPhase => Some(BuyBlock::Closed),
+        let closed = self.mission.phase != MissionPhase::Shop;
+        let owned = campaign.owns(id);
+        let blocked = campaign.refusals(id, list).into_iter().filter_map(|refusal| match refusal {
             CampaignError::Requires(upgrade) => Some(BuyBlock::Upgrade { upgrade }),
             CampaignError::NeedsResearch(research) => Some(BuyBlock::Research { research }),
             // The stock is on the board during a stop, so it covers nothing yet.
@@ -307,7 +316,7 @@ impl World {
             spares: cost.spares,
             effects: effects(&without, &with),
             bought_by: campaign.buyer(id),
-            blocked: blocked.collect(),
+            blocked: (closed && !owned).then_some(BuyBlock::Closed).into_iter().chain(blocked).collect(),
         }
     }
 
@@ -743,5 +752,47 @@ mod tests {
         back.vote_new_expedition(P1, true);
         back.step(DT);
         assert!((back.mission_state().board.lines[1].target - 10.0 * small).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_expedition_that_missed_a_floor_gives_way_to_one_on_the_servers_scale() {
+        let mut world = World::new(WorldConfig { seed: 1, quota_scale: 0.1 });
+        world.add_player(P1);
+        world.step(DT);
+        let small = world.mission_state().board.lines[1].target;
+        let mut back = saved_and_loaded(&mut world);
+        back.add_player(P1);
+        back.step(DT);
+        // The window closes on empty stores.
+        back.propose_wait(P1, 60.0).unwrap();
+        steps(&mut back, 1.0);
+        assert!(matches!(back.campaign.phase(), Phase::Ended(_)));
+        assert!(step_until(&mut back, 60.0, |w| w.mission.on_station()), "the next expedition starts by itself");
+        assert_eq!(back.campaign.ledger().history.len(), 1);
+        assert!((back.mission_state().board.lines[1].target - 10.0 * small).abs() < 1e-9);
+    }
+
+    #[test]
+    fn nothing_is_sold_or_stripped_until_the_shop_opens() {
+        let mut world = world();
+        world.add_player(P1);
+        world.mission.brought_in = Lines { water: 1.0, nickel_iron: 300.0, pgm_ore: 300.0, ..Lines::ZERO };
+        world.step(DT);
+        world.vote_leave(P1, true);
+        world.step(DT);
+        for phase in [MissionPhase::Departing, MissionPhase::Complete] {
+            assert!(step_until(&mut world, 30.0, |w| w.mission.phase == phase));
+            let before = world.campaign.clone();
+            assert_eq!(world.buy_upgrade(P1, UpgradeId::CatchNet), Err(CampaignError::WrongPhase), "{phase:?}");
+            assert_eq!(world.buy_spare(P1, Spare::Electronics), Err(CampaignError::WrongPhase), "{phase:?}");
+            assert_eq!(world.queue_research(P1, ResearchId::Machining), Err(CampaignError::WrongPhase), "{phase:?}");
+            assert_eq!(world.campaign, before);
+            assert_eq!(card(&world, UpgradeId::CatchNet).blocked, [BuyBlock::Closed], "the card says so");
+            assert!(state(&world).briefing.is_none() && state(&world).spare_offers.iter().all(|o| o.left == 0));
+        }
+        assert!(step_until(&mut world, 30.0, |w| w.mission.phase == MissionPhase::Shop));
+        world.buy_upgrade(P1, UpgradeId::CatchNet).unwrap();
+        world.buy_spare(P1, Spare::Electronics).unwrap();
+        world.queue_research(P1, ResearchId::Machining).unwrap();
     }
 }
