@@ -1,10 +1,12 @@
 import { type InputFocus, leaveTextField } from "../input/focus";
+import { REPAIR_PAGES } from "../cab/pages/repair";
+import type { CabDisplay } from "../cab/display";
 import type { Pointer } from "../input/pointer";
 import type { CutterJob } from "../net/protocol/CutterJob";
 import type { PanelName, UiAction } from "../ui/actions";
 import type { Ui } from "../ui/state.svelte";
 import type { Cab } from "./cab";
-import { holder, otherSeat, SEATS } from "./crew";
+import { holder, otherSeat, SEAT_NAMES, SEATS } from "./crew";
 import { atBoard, type Session, type Situation } from "./session";
 import type { Target } from "./targeting";
 
@@ -19,13 +21,22 @@ export class Actions {
   private readonly focus: InputFocus<PanelName>;
   private readonly pointer: Pointer;
   private readonly cab: Cab;
+  private readonly display: CabDisplay;
 
-  constructor(session: Session, ui: Ui, focus: InputFocus<PanelName>, pointer: Pointer, cab: Cab) {
+  constructor(
+    session: Session,
+    ui: Ui,
+    focus: InputFocus<PanelName>,
+    pointer: Pointer,
+    cab: Cab,
+    display: CabDisplay,
+  ) {
     this.session = session;
     this.ui = ui;
     this.focus = focus;
     this.pointer = pointer;
     this.cab = cab;
+    this.display = display;
   }
 
   /** To add an action, add its case here (and its member to `UiAction`). */
@@ -43,7 +54,11 @@ export class Actions {
         break;
       case "control": {
         const asked = this.cab.press(action.name, s);
-        if (asked) this.perform(asked, s, target);
+        if (!asked) break;
+        for (const switches of myShip ? this.cab.switches(myShip.id) : []) {
+          switches.press(action.name);
+        }
+        this.perform(asked, s, target);
         break;
       }
       case "focusScreen":
@@ -106,6 +121,24 @@ export class Actions {
         break;
       case "despin":
         if (myShip?.catch) this.cutterJob(s, { kind: "despin", block: myShip.catch.block });
+        break;
+      case "nextCamera":
+        this.display.nextCamera();
+        break;
+      case "cabinLights":
+        this.cab.toggleLights();
+        break;
+      case "openSystem": {
+        const seat = me && SEAT_NAMES[me.seat];
+        const panel = Object.entries(REPAIR_PAGES).find(
+          ([name, { system }]) => system === action.system && name.includes(` ${seat} `),
+        );
+        if (panel) this.cab.focusScreen(panel[0], s);
+        break;
+      }
+      case "help":
+        this.ui.keysList.toggle();
+        this.ui.showHelp = this.ui.keysList.shown;
         break;
       default:
         action satisfies never;

@@ -3,13 +3,16 @@ import * as THREE from "three";
 import { screenPlane } from "../render/screen-plane";
 
 /**
- * A stretch of the cab a crew member looks at rather than out past: a cone
- * from the seat's eye, bounded by planes through the eye. `edges` are those
- * planes' normals, pointing into the cone.
+ * A stretch of the cab a crew member looks at rather than out past, measured
+ * from the parts that make up the stretch: `low` and `high` are its edges in
+ * every slice of yaw (`SLICE` wide, from `from`), as pitches in radians.
  */
 export interface CabZone {
   name: string;
-  edges: THREE.Vector3[];
+  /** Yaw of the first slice's left edge, clockwise from straight ahead. */
+  from: number;
+  low: Float32Array;
+  high: Float32Array;
 }
 
 /**
@@ -41,44 +44,105 @@ const ZONES: readonly { name: string; parts: RegExp; open: boolean }[] = [
 
 /** The panels' frames round the named parts, m. */
 const FRAME = 0.02;
+const SLICE = THREE.MathUtils.degToRad(1);
+/** Points along each edge of a part, close enough together that no slice is missed. */
+const POINTS = 48;
 
-/** Measures the zones of a cab's `parts` as `eye` sees them; zones without parts are left out. */
+/**
+ * Measures the zones of a cab's `parts` as `eye` sees them; zones without
+ * parts are left out. Every part counts with its own place and angle, so a
+ * zone follows screens that stand at different depths or turn to their seat.
+ * Between two parts, a zone's edges run straight from one to the other.
+ */
 export function cabZones(
   parts: ReadonlyMap<string, readonly THREE.Mesh[]>,
   eye: THREE.Vector3,
 ): CabZone[] {
   return ZONES.flatMap(({ name, parts: belongs, open }) => {
-    const meshes = [...parts].flatMap(([part, meshes]) => (belongs.test(part) ? meshes : []));
-    const plane = screenPlane(meshes, eye);
-    if (!plane) return [];
-    const middle = plane.center.clone().sub(eye);
-    const corner = (x: number, y: number) =>
-      middle
-        .clone()
-        .addScaledVector(plane.right, x * (plane.width / 2 + FRAME))
-        .addScaledVector(plane.up, y * (plane.height / 2 + FRAME));
-    const [tl, tr, br, bl] = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
-    const sides = open
-      ? ([
-          [bl, tl],
-          [tl, tr],
-          [tr, br],
-        ] as const)
-      : ([
-          [bl, tl],
-          [tl, tr],
-          [tr, br],
-          [br, bl],
-        ] as const);
-    const edges = sides.map(([a, b]) => {
-      const normal = a.clone().cross(b).normalize();
-      return normal.dot(middle) < 0 ? normal.negate() : normal;
-    });
-    return [{ name, edges }];
+    const outline = [...parts].flatMap(([part, meshes]) =>
+      belongs.test(part) ? outlineOf(meshes, eye) : [],
+    );
+    if (outline.length === 0) return [];
+    // Yaws are taken from the zone's middle, so a zone behind the seat has no seam in it.
+    const middle = outline.reduce((sum, p) => sum.add(p), new THREE.Vector3());
+    const ahead = yawOf(middle);
+    const sights = outline.map((p) => ({ yaw: ahead + turn(yawOf(p) - ahead), pitch: pitchOf(p) }));
+    const from = Math.min(...sights.map(({ yaw }) => yaw));
+    const slices = Math.floor((Math.max(...sights.map(({ yaw }) => yaw)) - from) / SLICE) + 1;
+    const low = new Float32Array(slices).fill(Infinity);
+    const high = new Float32Array(slices).fill(-Infinity);
+    for (const { yaw, pitch } of sights) {
+      const i = Math.floor((yaw - from) / SLICE);
+      low[i] = Math.min(low[i]!, pitch);
+      high[i] = Math.max(high[i]!, pitch);
+    }
+    bridge(low);
+    bridge(high);
+    if (open) low.fill(-Infinity);
+    return [{ name, from, low, high }];
   });
 }
 
 /** The zone that `direction` (from the eye, in the tug's frame) looks at, or null for the window. */
 export function zoneAt(zones: readonly CabZone[], direction: THREE.Vector3): CabZone | null {
-  return zones.find((zone) => zone.edges.every((edge) => edge.dot(direction) >= 0)) ?? null;
+  const pitch = pitchOf(direction);
+  const yaw = yawOf(direction);
+  return (
+    zones.find(({ from, low, high }) => {
+      const across = THREE.MathUtils.euclideanModulo(yaw - from, 2 * Math.PI);
+      const i = Math.floor(across / SLICE);
+      return i < high.length && pitch >= low[i]! && pitch <= high[i]!;
+    }) ?? null
+  );
 }
+
+/** Points from `eye` along the edges of the face that `meshes` turn to `eye`, frame included. */
+function outlineOf(meshes: readonly THREE.Mesh[], eye: THREE.Vector3): THREE.Vector3[] {
+  const plane = screenPlane(meshes, eye);
+  if (!plane) return [];
+  const corners = CORNERS.map(([x, y]) =>
+    plane.center
+      .clone()
+      .sub(eye)
+      .addScaledVector(plane.right, x * (plane.width / 2 + FRAME))
+      .addScaledVector(plane.up, y * (plane.height / 2 + FRAME)),
+  );
+  return corners.flatMap((corner, i) =>
+    Array.from({ length: POINTS }, (_, k) =>
+      corner.clone().lerp(corners[(i + 1) % corners.length]!, k / POINTS),
+    ),
+  );
+}
+
+/** Fills the slices that hold no part, in a straight run between their neighbours. */
+function bridge(edge: Float32Array): void {
+  let last = 0; // the first slice always holds a point
+  for (let i = 1; i < edge.length; i++) {
+    if (!Number.isFinite(edge[i])) continue;
+    for (let k = last + 1; k < i; k++) {
+      edge[k] = THREE.MathUtils.lerp(edge[last]!, edge[i]!, (k - last) / (i - last));
+    }
+    last = i;
+  }
+}
+
+/** Clockwise from straight ahead (-Z), as seen from above. */
+function yawOf({ x, z }: THREE.Vector3): number {
+  return Math.atan2(x, -z);
+}
+
+function pitchOf({ x, y, z }: THREE.Vector3): number {
+  return Math.atan2(y, Math.hypot(x, z));
+}
+
+/** `angle` as a turn of at most half a circle either way. */
+function turn(angle: number): number {
+  return THREE.MathUtils.euclideanModulo(angle + Math.PI, 2 * Math.PI) - Math.PI;
+}
+
+const CORNERS = [
+  [-1, -1],
+  [-1, 1],
+  [1, 1],
+  [1, -1],
+] as const;

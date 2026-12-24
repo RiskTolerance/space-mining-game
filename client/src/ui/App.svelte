@@ -1,23 +1,16 @@
 <script lang="ts">
-  import { voteCall } from "../game/board";
   import { controls } from "../game/crew";
-  import { held } from "../game/dock";
   import Banner from "./Banner.svelte";
   import BoardPanel from "./BoardPanel.svelte";
-  import CrewPanel from "./CrewPanel.svelte";
-  import CutterPanel from "./CutterPanel.svelte";
   import DebugPanel from "./DebugPanel.svelte";
   import HelpPanel from "./HelpPanel.svelte";
   import Markers from "./Markers.svelte";
-  import PilotCues from "./PilotCues.svelte";
   import Reticle from "./Reticle.svelte";
   import ScreenPanel from "./ScreenPanel.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
-  import ShipPanel from "./ShipPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
   import TimeSkip from "./TimeSkip.svelte";
-  import WindowPanel from "./WindowPanel.svelte";
 
   let { ui }: { ui: Ui } = $props();
 
@@ -27,7 +20,6 @@
   const pilot = $derived(me !== null && myShip !== null && controls(myShip, me.id, "pilot"));
   const cutter = $derived(me !== null && myShip !== null && controls(myShip, me.id, "cutter"));
   const seat = $derived(hud.seat ?? me?.seat ?? null);
-  const flying = $derived(myShip !== null && !held(myShip.dock));
   const docked = $derived(myShip?.dock === "docked");
   /** The stop is still on: once the Meridian is leaving, the crew has nothing left to do. */
   const working = $derived(hud.mission?.phase === "onStation");
@@ -39,45 +31,14 @@
 <!-- The whole overlay ignores the pointer so clicks reach the 3D view (they take the mouse). -->
 <div class="pointer-events-none fixed inset-0 overflow-hidden text-[13px] text-ink text-shadow-hud">
   {#if !onScreen}
-    <Markers markers={ui.markers} />
+    {#if !ui.onCab}
+      <Markers markers={ui.markers} />
+    {/if}
     {#if me && !ui.showSettings && !ui.showBoard}
       <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
     {/if}
 
-    {#if hud.mission && working && !ui.showBoard}
-      <WindowPanel
-        board={hud.mission.board}
-        onopen={docked ? () => ui.act({ kind: "openPanel", panel: "board" }) : null}
-      />
-    {/if}
-    {#if !ui.showBoard}
-      <CrewPanel
-        ships={hud.ships}
-        players={hud.players}
-        playerId={hud.playerId}
-        rules={hud.rules}
-      />
-    {/if}
-    {#if me && myShip && working && hud.rules && !ui.showBoard}
-      <ShipPanel
-        {me}
-        ship={myShip}
-        rules={hud.rules}
-        target={hud.target}
-        scan={hud.scan}
-        seat={seat ?? me.seat}
-        speed={hud.speed}
-        dockDistance={hud.dockDistance}
-        call={docked && hud.mission ? voteCall(hud.mission.board, hud.players, hud.playerId) : null}
-      />
-      {#if pilot && flying}
-        <PilotCues ship={myShip} rules={hud.rules} target={hud.target} scan={hud.scan} {cutter} />
-      {/if}
-      {#if cutter && flying}
-        <CutterPanel ship={myShip} scan={hud.scan} hands={seat === "cutter"} />
-      {/if}
-    {/if}
-    {#if !ui.showBoard}
+    {#if ui.showHelp && !ui.showBoard}
       <HelpPanel seat={me ? seat : null} {pilot} {cutter} docked={docked && working} />
     {/if}
   {:else if ui.focus}

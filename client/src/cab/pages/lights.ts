@@ -1,0 +1,26 @@
+import type { CabData } from "../cab-data";
+import { type Drawing, INK, WEIGHT } from "../ink";
+import { SYSTEMS } from "../warnings";
+
+/** The strip of lamps over the Camera screen: the five systems, and MASTER for any warning. */
+export function drawLights(d: Drawing, { lamps }: CabData): void {
+  const names = [...SYSTEMS, "master"] as const;
+  const pitch = d.width / names.length;
+  names.forEach((name, i) => {
+    const level = lamps[name];
+    const [x, y] = [i * pitch + 4, 4];
+    const [w, h] = [pitch - 8, d.height - 8];
+    const box = [x, y, x + w, y, x + w, y + h, x, y + h];
+    // Lit lamps are filled and dark ones only outlined, so colour isn't all that tells.
+    if (level) d.solid(box, level === "warning" ? INK.warning : INK.caution);
+    else d.shape(box, INK.cell, WEIGHT.hair);
+    d.text(name.toUpperCase(), x + w / 2, d.height / 2 + 7.5, {
+      cap: 15,
+      font: "title",
+      spacing: 1.2,
+      align: "center",
+      color: level === "warning" ? "#ffffff" : level === "caution" ? INK.ground : INK.faint,
+      maxWidth: w - 8,
+    });
+  });
+}

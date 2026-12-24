@@ -10,6 +10,8 @@ export default defineConfig({
   // Svelte compiles the UI components; Tailwind generates the utility CSS
   // they use (theme tokens live in src/style.css).
   plugins: [svelte(), tailwindcss()],
+  // A test reads the tug model.
+  assetsInclude: ["**/*.glb"],
   server: {
     port: 5173,
     strictPort: true,

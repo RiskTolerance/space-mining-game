@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Key from "./Key.svelte";
   import type { Seat } from "./state.svelte";
 
   interface Props {
@@ -22,14 +23,20 @@
     action: string;
   }
 
-  const LOOK: Control[] = [{ keys: [], action: "mouse look · click to take the mouse" }];
+  const LOOK: Control[] = [{ keys: ["mouse"], action: "look around · click to take the mouse" }];
   const FLY: Control[] = [
     { keys: ["W A S D", "Q E"], action: "thrust · toward where you look" },
     { keys: ["Shift"], action: "burn" },
     { keys: ["X"], action: "flight assist" },
   ];
+  const CAB: Control[] = [
+    { keys: ["click"], action: "work the switch or screen you look at" },
+    { keys: ["V"], action: "next camera" },
+    { keys: ["N"], action: "cabin lights" },
+  ];
   const LAUNCH: Control = { keys: ["L"], action: "launch from the bay" };
   const BOARD: Control = { keys: ["B"], action: "departure board · wait or leave" };
+  // The Beam screen lists the beam's own keys once the cutter works by hand.
   const CUT: Control[] = [
     { keys: ["F"], action: "scan the rock you look at" },
     { keys: ["1 2 3"], action: "cut a block" },
@@ -38,13 +45,6 @@
     { keys: ["G"], action: "despin the nearest block" },
     { keys: ["⌫"], action: "stop the cut" },
   ];
-  /** The cutter seat's knobs, when cutting by hand. */
-  const KNOBS: Control[] = [
-    { keys: ["W S"], action: "power" },
-    { keys: ["A D"], action: "sweep" },
-    { keys: ["Q E"], action: "spot" },
-    { keys: ["wheel"], action: "focus" },
-  ];
   const SWITCH: Record<Seat, Control> = {
     pilot: { keys: ["Tab"], action: "switch seat · to cut" },
     cutter: { keys: ["Tab"], action: "switch seat · to fly" },
@@ -52,7 +52,7 @@
   const CREW: Control[] = [
     { keys: ["T"], action: "change tug · at the Meridian" },
     { keys: ["Esc"], action: "free the mouse · settings" },
-    { keys: ["`"], action: "debug" },
+    { keys: ["H"], action: "show or hide this list" },
   ];
 
   const list = $derived(
@@ -63,22 +63,22 @@
           ...(pilot && docked ? [LAUNCH] : []),
           ...(docked ? [BOARD] : []),
           ...(pilot && seat === "pilot" ? FLY : []),
-          ...(cutter && seat === "cutter" ? [...CUT, ...KNOBS] : []),
+          ...(cutter && seat === "cutter" ? CUT : []),
+          ...CAB,
           SWITCH[seat],
           ...CREW,
         ],
   );
 </script>
 
-<div
-  class="absolute bottom-4 left-4 flex flex-col gap-1 text-[10px] tracking-[0.14em] text-faint uppercase max-lg:hidden"
+<!-- The backing keeps the list readable over sunlit rock and the giant's rings. -->
+<dl
+  class="absolute bottom-4 left-4 grid grid-cols-[auto_auto] items-baseline gap-x-2.5 gap-y-1 border border-line-strong bg-ground/90 px-3 py-2.5 font-readout text-[11px] text-ink max-lg:hidden"
 >
   {#each list as control (control.action)}
-    <span>
-      {#each control.keys as key (key)}
-        <kbd class="mr-1 border border-faint px-1 font-mono text-[10px] text-dim">{key}</kbd>
-      {/each}
-      {control.action}
-    </span>
+    <dt class="text-right whitespace-nowrap">
+      {#each control.keys as key (key)}<Key label={key} />{/each}
+    </dt>
+    <dd>{control.action}</dd>
   {/each}
-</div>
+</dl>

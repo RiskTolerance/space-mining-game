@@ -7,8 +7,11 @@ import * as THREE from "three";
  */
 export const REACH = 1.8;
 
-const READY_TINT = 0x4fd1ff; // --color-signal
-const BLOCKED_TINT = 0xffb347; // --color-warn
+const READY_TINT = 0xe3edf1; // --color-ink
+const BLOCKED_TINT = 0xffd34d; // --color-caution
+/** How much light goes over an aimed control, and over a screen, which has to stay readable. */
+const CONTROL_LIGHT = 0.16;
+const SCREEN_LIGHT = 0.035;
 
 /** What a part of the cab is, from its name in the tug model. */
 export interface CabPartName {
@@ -73,7 +76,7 @@ export class CabParts {
   private readonly material = new THREE.MeshBasicMaterial({
     color: READY_TINT,
     transparent: true,
-    opacity: 0.22,
+    opacity: CONTROL_LIGHT,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
@@ -102,6 +105,11 @@ export class CabParts {
     this.meshes = [...this.names.keys()] as THREE.Mesh[];
   }
 
+  /** Every part's meshes, by the part's name. */
+  get all(): ReadonlyMap<string, readonly THREE.Mesh[]> {
+    return this.parts;
+  }
+
   get(name: string): readonly THREE.Mesh[] | undefined {
     return this.parts.get(name);
   }
@@ -119,11 +127,13 @@ export class CabParts {
     return hit ? this.names.get(hit.object)! : null;
   }
 
-  /** Lights part `name`, or none: in the signal colour, or amber when `ready` is false. */
+  /** Lights part `name`, or none: in white, or in the caution colour when `ready` is false. */
   light(name: string | null, ready = true): void {
     this.material.color.set(ready ? READY_TINT : BLOCKED_TINT);
     if (name === this.lit) return;
     this.lit = name;
+    const screen = name !== null && parsePartName(name)?.kind === "screen";
+    this.material.opacity = screen ? SCREEN_LIGHT : CONTROL_LIGHT;
     const meshes = (name !== null && this.parts.get(name)) || [];
     while (this.highlight.children.length < meshes.length) this.highlight.add(this.lightMesh());
     this.highlight.children.forEach((child, i) => {

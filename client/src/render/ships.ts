@@ -11,6 +11,7 @@ import type { ShipState } from "../net/protocol/ShipState";
 import { glowSprite, type GlowMaterial, plumeGeometry, plumeMaterial } from "./glow";
 import { driveAnchors, type Model, showTugNumber } from "./models";
 import type { Particles } from "./particles";
+import { Switches } from "./switches";
 
 /**
  * Beyond this, another tug's cabin can't be made out through its glass, so
@@ -77,6 +78,7 @@ interface ShipVisual {
   /** The body's cabin meshes, drawn only up close. */
   interior: THREE.Object3D[];
   controls: THREE.Object3D[];
+  switches: Switches;
   /** One plume and glow per nozzle; the plumes share a material. */
   plumes: THREE.Mesh[];
   nozzleGlows: THREE.Sprite[];
@@ -109,6 +111,16 @@ export class ShipRenderer {
   setModel(model: Model): void {
     this.model = model;
     for (const visual of this.visuals.values()) this.setBody(visual);
+  }
+
+  /** The hull of tug `ship` as the world draws it, which is hidden while the local player sits in that tug. */
+  body(ship: EntityId): THREE.Object3D | undefined {
+    return this.visuals.get(ship)?.body;
+  }
+
+  /** The keys, levers and knobs in tug `ship`, as seen from outside. */
+  switches(ship: EntityId): Switches | undefined {
+    return this.visuals.get(ship)?.switches;
   }
 
   sync(
@@ -144,6 +156,7 @@ export class ShipRenderer {
       const range = ship.position.distanceTo(viewer);
       for (const part of visual.interior) part.visible = range < INTERIOR_RANGE;
       for (const part of visual.controls) part.visible = range < CONTROL_RANGE;
+      visual.switches.update(dt);
 
       this.updatePlume(visual, off ? 0 : ship.throttle, time);
       this.updateSpot(visual, off ? null : (state?.cutting ?? null), targets, dt);
@@ -175,6 +188,7 @@ export class ShipRenderer {
       body: new THREE.Group(),
       interior: [],
       controls: [],
+      switches: new Switches(root),
       tug: -1,
       sparkDebt: 0,
     };
@@ -196,6 +210,7 @@ export class ShipRenderer {
     visual.body = body;
     visual.interior = body.children.filter((child) => INTERIOR_PARTS.test(child.name));
     visual.controls = body.children.filter((child) => CONTROL_PARTS.test(child.name));
+    visual.switches = new Switches(body);
     visual.root.add(body);
 
     for (const glow of visual.nozzleGlows) glow.material.dispose();

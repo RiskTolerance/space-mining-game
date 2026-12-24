@@ -3,7 +3,6 @@ import { Vector3 } from "three";
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { AsteroidField } from "./field";
-import type { Look } from "./look";
 import type { Situation } from "./session";
 
 /** How far off the line of sight (radians) a distant rock can be and still get picked out. */
@@ -40,7 +39,7 @@ export type RockSurface = (rock: EntityId, from: Vector3) => Vector3 | undefined
 export function findTarget(
   { flying, ownShip, myShip, rules, canCut }: Situation,
   field: AsteroidField,
-  look: Look,
+  sight: { forward(): Vector3 },
   surface: RockSurface,
 ): Target | null {
   if (!flying || !ownShip || !myShip || !rules) return null;
@@ -57,7 +56,7 @@ export function findTarget(
   // Hold on to the rock being cut; otherwise follow the line of sight.
   const job = myShip.cutting.mode === "kerf" ? myShip.cutting.target : null;
   if (!canCut && job === null) return null;
-  const target = pickTarget(field, head, look.forward(), laser, job);
+  const target = pickTarget(field, head, sight.forward(), laser, job);
   if (!target || (!canCut && target.asteroid.id !== job)) return null;
   // Measured to the rock as drawn, as the server measures it, not to its
   // bounding sphere: a long rock's side can be well inside that.

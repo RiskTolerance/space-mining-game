@@ -12,8 +12,8 @@ import type { Target } from "./targeting";
 
 /**
  * Where our tug goes to dock (world): the delivery zone's centre, or the
- * tug's own berth once it's alongside. `distance` is to the zone's edge, m
- * (0 inside).
+ * tug's own berth once it's alongside. `distance` is to the berth, m, as the
+ * cab's readouts give it.
  */
 export interface DockPoint {
   phase: DockPhase;
@@ -26,11 +26,12 @@ export function dockPoint({ mothership, rules, myShip, ownShip }: Situation): Do
   const inWorld = (local: Vec3) =>
     new Vector3().fromArray(local).applyQuaternion(mothership.orientation).add(mothership.position);
   const zone = inWorld(rules.dockOffset);
-  const berth = rules.berths[myShip.tug];
+  const local = rules.berths[myShip.tug];
+  const berth = local ? inWorld(local) : zone;
   return {
     phase: myShip.dock,
-    position: myShip.dock === "out" || !berth ? zone : inWorld(berth),
-    distance: Math.max(zone.distanceTo(ownShip.position) - rules.dockRange, 0),
+    position: myShip.dock === "out" ? zone : berth,
+    distance: berth.distanceTo(ownShip.position),
   };
 }
 
@@ -69,8 +70,6 @@ export function markerInput(
             radius: Math.hypot(...blockState.halfExtents),
             resource: blockState.resource,
             mass: blockState.mass,
-            speed: blockEntity.velocity.distanceTo(ownShip.velocity),
-            distance: watched?.distance ?? null,
             check: watched?.check ?? null,
             despinning: cutting?.mode === "despin",
           }
@@ -108,14 +107,8 @@ export function markerInput(
   };
 }
 
-/** The panels' numbers. */
-export function hudState(
-  s: Situation,
-  session: Session,
-  view: View,
-  target: Target | null,
-  dock: DockPoint | null,
-): HudState {
+/** What the page's menus and messages show. */
+export function hudState(s: Situation, session: Session, view: View): HudState {
   return {
     status: session.status,
     full: session.full,
@@ -126,11 +119,7 @@ export function hudState(
     ships: s.ships,
     mission: s.mission,
     outlook: session.outlook,
-    speed: s.ownShip?.velocity.length() ?? 0,
-    target,
     seat: s.me?.seat ?? null,
-    scan: s.scan,
-    dockDistance: dock?.distance ?? null,
     renderSize: view.renderSize,
     nativeSize: view.nativeSize,
     debug: {

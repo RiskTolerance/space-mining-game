@@ -1,6 +1,6 @@
-import type { Blocked, CatchCheck, CutterState, Regime } from "./state.svelte";
+import type { Blocked, CutterState, Regime } from "./state.svelte";
 
-/** The catch cue, and the bracket on a free block, show once it is this close to the deck, m. */
+/** The catch readouts, and the bracket on a free block, show once a block is this close to the deck, m. */
 export const CATCH_NEAR = 40;
 
 /** How a readout should look: fine, needs a hand soon, or nothing to say. */
@@ -47,15 +47,6 @@ export const REGIME: Record<Regime, { word: string; cue: string; tone: Tone }> =
   steam: { word: "Boiling", cue: "▼ Too hot · less power or a faster sweep", tone: "caution" },
 };
 
-/** Why a block can't be caught yet, and what the pilot does about it. */
-export const CATCH: Record<CatchCheck, { text: string; tone: Tone }> = {
-  ready: { text: "Catching", tone: "ok" },
-  noRoom: { text: "Hold too full for it", tone: "caution" },
-  outOfReach: { text: "Bring the deck under it", tone: "idle" },
-  tooFast: { text: "Match its drift", tone: "caution" },
-  tumbling: { text: "Tumbling · G to despin", tone: "caution" },
-};
-
 /** Despin: past this share of the spin along the line of sight, pulses hardly help. */
 const ALONG_BEAM = 0.8;
 
@@ -80,6 +71,11 @@ export function formatSize(m: number): string {
   if (m < 0.01) return `${(m * 1000).toFixed(1)} mm`;
   if (m < 1) return `${(m * 100).toFixed(m < 0.1 ? 1 : 0)} cm`;
   return `${m.toFixed(1)} m`;
+}
+
+/** How fast the beam sweeps along the cut, given in m/s. */
+export function formatSweep(mps: number): string {
+  return `${mps < 10 ? mps.toPrecision(2) : whole.format(mps)} m/s`;
 }
 
 /** Line energy, given in J/m. */

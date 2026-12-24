@@ -1,0 +1,122 @@
+import * as THREE from "three";
+
+import type { Situation } from "../game/session";
+import type { Target } from "../game/targeting";
+import type { Seat } from "../net/protocol/Seat";
+import type { View } from "../render/view";
+import { type CabData, cabDataOf } from "./cab-data";
+import { CameraScreen } from "./camera-screen";
+import { FeedPicker, FEEDS } from "./feeds";
+import { loadCabFonts } from "./fonts";
+import { readoutsOf } from "./readouts";
+import { CabScreens } from "./screens";
+import { Visor } from "./visor";
+import { type CabZone, cabZones, zoneAt } from "./zones";
+
+/** The readouts' numbers change this often at most, ms: any faster and they can't be read. */
+const REFRESH = 100;
+
+/**
+ * Everything the local player's cab shows them: the readouts round the
+ * crosshair, the screens and the cameras' pictures. Works out what the cab
+ * shows ten times a second, and spreads the drawing so that a frame draws one
+ * canvas or one camera's picture, never two.
+ */
+export class CabDisplay {
+  /** What the cab shows; null while the player isn't aboard a tug. */
+  data: CabData | null = null;
+  /** The player looks at part of the cab, not out of the window. */
+  onCab = false;
+
+  private readonly view: View;
+  private readonly visor = new Visor();
+  private readonly screens = new CabScreens();
+  private readonly camera = new CameraScreen();
+  private readonly feeds = new FeedPicker();
+  private zones: Record<Seat, CabZone[]> = { pilot: [], cutter: [] };
+  /** Nothing can be drawn until the typefaces have loaded. */
+  private ready = false;
+  private refreshedAt = -Infinity;
+  private picturedAt = -Infinity;
+  private pictured = "";
+  private readonly frustum = new THREE.Frustum();
+  private readonly matrix = new THREE.Matrix4();
+
+  constructor(view: View) {
+    this.view = view;
+    view.cab.scene.add(this.visor.object);
+    loadCabFonts()
+      .catch((err: unknown) => console.error("Couldn't load the cab's typefaces", err))
+      .finally(() => (this.ready = true));
+  }
+
+  /** Takes the screens of the tug model that `view` has just been given. */
+  setModel(): void {
+    const { parts } = this.view.cab;
+    const eyes = { pilot: this.view.cab.eye("pilot"), cutter: this.view.cab.eye("cutter") };
+    this.screens.setModel(parts, eyes);
+    this.camera.setModel(parts, eyes);
+    this.zones = {
+      pilot: cabZones(parts.all, eyes.pilot),
+      cutter: cabZones(parts.all, eyes.cutter),
+    };
+  }
+
+  /** Whether a line of sight from `seat`'s eye, ship-local, meets part of the cab. */
+  meetsCab(seat: Seat, direction: THREE.Vector3): boolean {
+    return zoneAt(this.zones[seat], direction) !== null;
+  }
+
+  /** Puts the next camera on the player's Camera screen. */
+  nextCamera(): void {
+    if (this.data) this.feeds.next(this.data);
+    this.picturedAt = -Infinity;
+  }
+
+  /**
+   * Once a frame, after `View.sync`. `course` is the way the pilot means to go
+   * (game/course.ts): directions such as right and up are the thrust keys' own.
+   */
+  update(
+    s: Situation,
+    target: Target | null,
+    course: THREE.Quaternion,
+    dt: number,
+    now: number,
+  ): void {
+    const { view } = this;
+    const { camera } = view.cab;
+    const focused = view.focusedScreen()?.name ?? null;
+    this.visor.update(dt, this.onCab || focused !== null);
+    if (!this.ready) return;
+    let drawn = false;
+    if (now - this.refreshedAt >= REFRESH) {
+      this.refreshedAt = now;
+      this.data = cabDataOf(s, target, course, view.cab.bright, this.data);
+      const readouts = this.data && view.cab.hasScreens ? readoutsOf(this.data) : null;
+      drawn = this.visor.show(readouts, view.renderSize, camera.fov);
+    }
+    if (!this.data || drawn) return;
+    const focal = view.renderSize.height / 2 / Math.tan((camera.fov * Math.PI) / 360);
+    if (this.film(focal, now)) return;
+    this.screens.update(this.data, camera, focal, focused, now);
+  }
+
+  /** Has the view draw the chosen camera's picture when the next one is due. */
+  private film(focal: number, now: number): boolean {
+    const { camera } = this.view.cab;
+    this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    if (!this.camera.inView(this.frustum.setFromProjectionMatrix(this.matrix))) return false;
+    const { feed, rate, byHand } = this.feeds.pick(this.data!);
+    if (this.camera.label(feed, byHand)) return true;
+    const due = feed !== this.pictured || now - this.picturedAt >= 1000 / rate;
+    if (!due) return false;
+    const { on, width } = FEEDS[feed];
+    this.camera.prepare(focal);
+    const { target, aspect } = this.camera;
+    if (!this.view.film({ anchor: feed, on, width, aspect, target })) return false;
+    this.pictured = feed;
+    this.picturedAt = now;
+    return true;
+  }
+}

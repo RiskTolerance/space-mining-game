@@ -1,5 +1,4 @@
 import type { Outlook } from "../game/session";
-import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
 import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
@@ -12,6 +11,7 @@ import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { WaitRecord } from "../net/protocol/WaitRecord";
 import { ActionQueue, type PanelName, type UiAction } from "./actions";
+import { KeysList } from "./keys-list";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 
 export type { PanelName, UiAction };
@@ -67,6 +67,11 @@ export class Ui {
   /** Screen-space markers over the 3D view. Refreshed every frame. */
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
+  /** Decides whether the list of keys is up; `showHelp` follows it for the components. */
+  readonly keysList = new KeysList();
+  showHelp = $state(this.keysList.shown);
+  /** The player looks at part of the cab, so marks on the world make way for it. */
+  onCab = $state(false);
   /** The open panels that take the keyboard and mouse, the one in front last. */
   panels = $state.raw<readonly PanelName[]>([]);
   /** Whether the mouse is captured for looking around (a click on the view takes it). */
@@ -144,15 +149,8 @@ export interface HudState {
   mission: MissionState | null;
   /** What waiting and leaving would mean; null until the server first says. */
   outlook: Outlook | null;
-  /** Speed of the tug we're aboard, m/s. */
-  speed: number;
-  target: Target | null;
   /** The seat the local player sits in, if aboard. */
   seat: Seat | null;
-  /** Our tug's last scan. */
-  scan: ScanState | null;
-  /** Metres from our tug to the delivery zone's edge (0 inside). */
-  dockDistance: number | null;
   /** The 3D view as rendered, and the screen's own resolution, in device pixels. */
   renderSize: Size;
   nativeSize: Size;
@@ -177,6 +175,7 @@ export interface MarkerView {
     /** Out of reach, in reach, scanned and ready to cut, or being cut. */
     state: "far" | "ready" | "scanned" | "cutting";
     label: string;
+    /** What to do about the rock, or empty. */
     hint: string;
   } | null;
   /** Bracket on the free block nearest the deck, or the one being despun. */
@@ -189,7 +188,6 @@ export interface MarkerView {
     /** Drifting free, being despun, or calm and close enough to catch. */
     state: "free" | "despin" | "ready";
     label: string;
-    hint: string;
   } | null;
   /** The deck's catch point while a block is near; pinned to the screen edge when off screen. */
   capture: { x: number; y: number; ready: boolean } | null;
@@ -218,11 +216,7 @@ const EMPTY_HUD: HudState = {
   ships: [],
   mission: null,
   outlook: null,
-  speed: 0,
-  target: null,
   seat: null,
-  scan: null,
-  dockDistance: null,
   renderSize: { width: 0, height: 0 },
   nativeSize: { width: 0, height: 0 },
   debug: {

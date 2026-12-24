@@ -1,3 +1,4 @@
+import type { CabDisplay } from "../cab/display";
 import { describe, expect, it } from "vite-plus/test";
 
 import { gameHears, InputFocus } from "../input/focus";
@@ -11,7 +12,7 @@ import type { Ui } from "../ui/state.svelte";
 import { Actions } from "./actions";
 import type { Cab } from "./cab";
 import { Controls } from "./controls";
-import { Look } from "./look";
+import { Course } from "./course";
 import type { Session, Situation } from "./session";
 
 /** The keys, their owner and the actions, as main.ts wires them, with a server that only listens. */
@@ -24,8 +25,8 @@ function game() {
   const focus = new InputFocus<PanelName>();
   const target = new EventTarget();
   const keys = new Keyboard(target as Window, (code) => gameHears(focus.state, code));
-  const controls = new Controls(keys, new Look(), session);
-  const actions = new Actions(session, {} as Ui, focus, {} as Pointer, {} as Cab);
+  const controls = new Controls(keys, new Course(), session);
+  const actions = new Actions(session, {} as Ui, focus, {} as Pointer, {} as Cab, {} as CabDisplay);
   let s = {} as Situation;
   return {
     sent,

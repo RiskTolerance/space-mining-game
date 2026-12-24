@@ -4,7 +4,7 @@ import { boostHeld, firingHeld, type Keyboard, movementAxes } from "../input/key
 import type { Vec3 } from "../net/protocol/Vec3";
 import type { UiAction } from "../ui/actions";
 import { CutterInput, type CutterSettings, settingsChanged } from "./cutter";
-import type { Look } from "./look";
+import type { Course } from "./course";
 import type { Session, Situation } from "./session";
 
 interface SentInput {
@@ -43,6 +43,9 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   KeyC: { kind: "autoCutter" },
   Backspace: { kind: "stopCut" },
   KeyG: { kind: "despin" },
+  KeyV: { kind: "nextCamera" },
+  KeyN: { kind: "cabinLights" },
+  KeyH: { kind: "help" },
 };
 
 /**
@@ -53,7 +56,7 @@ export class Controls {
   readonly intent: Intent = { thrust: new Vector3(), aim: new Vector3() };
 
   private readonly keys: Keyboard;
-  private readonly look: Look;
+  private readonly course: Course;
   private readonly session: Session;
   private readonly cutter = new CutterInput();
 
@@ -64,9 +67,9 @@ export class Controls {
   private lastCutter: CutterSettings | null = null;
   private lastCutterAt = -Infinity;
 
-  constructor(keys: Keyboard, look: Look, session: Session) {
+  constructor(keys: Keyboard, course: Course, session: Session) {
     this.keys = keys;
-    this.look = look;
+    this.course = course;
     this.session = session;
   }
 
@@ -119,12 +122,13 @@ export class Controls {
     const { thrust, aim } = this.intent;
     const fly = flying && flies;
     // Thrust is relative to where you look, not to the tug: W burns toward
-    // your line of sight, and the nose swings round onto it.
-    if (fly) movementAxes(this.keys, thrust).applyQuaternion(this.look.gaze);
+    // your line of sight, and the nose swings round onto it. A look at the
+    // cab's screens doesn't count (see Course).
+    if (fly) movementAxes(this.keys, thrust).applyQuaternion(this.course.direction);
     else thrust.set(0, 0, 0);
     // The nose follows the aim only while thrusting, so leave it out otherwise:
     // looking around shouldn't send anything.
-    if (thrust.lengthSq() > 0) this.look.forward(aim);
+    if (thrust.lengthSq() > 0) this.course.forward(aim);
     else aim.set(0, 0, 0);
 
     const seatKey = me ? `${me.ship}:${me.seat}:${canPilot}:${canCut}` : "";
@@ -167,7 +171,7 @@ export class Controls {
     this.cutter.firing = firingHeld(this.keys);
     const block =
       cutting.mode === "despin" ? s.frame?.entities.find((e) => e.id === cutting.target) : null;
-    if (block) this.cutter.aimAlong(eye, this.look.forward(_aim), _block.copy(block.position));
+    if (block) this.cutter.aimAlong(eye, this.course.forward(_aim), _block.copy(block.position));
     this.sendCutter(now);
   }
 

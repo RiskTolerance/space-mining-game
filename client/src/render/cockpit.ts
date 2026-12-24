@@ -9,6 +9,7 @@ import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
 import { type Rect, rectOnView, screenPlane } from "./screen-plane";
 import { softShadowPars } from "./shadow-filter";
+import { Switches } from "./switches";
 
 /** Near and far planes for the tug: it's drawn in its own pass, so it can sit right at the eye. */
 const NEAR = 0.02;
@@ -34,6 +35,11 @@ const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
   pilot: new THREE.Vector3(-5.5, 1.17, -6.1),
   cutter: new THREE.Vector3(-3.6, 1.17, -6.1),
 };
+
+/** The cabin light's strength, cd, with the lights up and down, and how fast it changes, cd/s. */
+const LIGHTS_UP = 1.5;
+const LIGHTS_DOWN = 0.25;
+const LIGHTS_FADE = 5;
 
 /** A cab screen the camera is square on, or easing onto. */
 export interface FocusedScreen {
@@ -67,6 +73,10 @@ export class Cockpit implements CabPass {
   readonly camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
   /** The switches and screens the player can aim at. */
   readonly parts = new CabParts();
+  /** The cabin light is up. */
+  bright = true;
+
+  private moving: Switches | null = null;
 
   private readonly focus = new FocusCamera();
   /** The name of the screen the camera is on or heading to. */
@@ -113,7 +123,7 @@ export class Cockpit implements CabPass {
     // As little fill as the world gets, plus a dim cabin light so the
     // shadowed side of the cab isn't black.
     const fill = new THREE.HemisphereLight(0x6f7f9f, 0x15110d, 0.12);
-    this.cabinLight = new THREE.PointLight(0xffe8d0, 1.5, 8, 2);
+    this.cabinLight = new THREE.PointLight(0xffe8d0, LIGHTS_UP, 8, 2);
 
     this.sun = new THREE.DirectionalLight(sunColor, sunIntensity);
     this.sun.castShadow = true;
@@ -165,6 +175,7 @@ export class Cockpit implements CabPass {
     this.scene.add(this.tug);
     this.leaveScreen(true); // measured on the model before
     this.parts.setModel(this.tug);
+    this.moving = new Switches(this.tug);
     this.eyes = {
       pilot: model.anchors.get("EyePilot") ?? DEFAULT_EYES.pilot,
       cutter: model.anchors.get("EyeCutter") ?? DEFAULT_EYES.cutter,
@@ -174,6 +185,25 @@ export class Cockpit implements CabPass {
     else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
     new THREE.Box3().setFromObject(this.tug).getBoundingSphere(this.bounds);
     this.fitShadows();
+  }
+
+  /** The tug's keys, levers and knobs; null until the model loads. */
+  get switches(): Switches | null {
+    return this.moving;
+  }
+
+  /** The tug has screens to read, so what they show needn't be anywhere else. */
+  get hasScreens(): boolean {
+    return this.parts.get("Screen · Pilot · Main") !== undefined;
+  }
+
+  /**
+   * The line of sight through a point of the view, ship-local: `x` and `y` go
+   * from -1 to 1, right and up. It holds in focus mode too, when the camera
+   * is away from the seat.
+   */
+  sight(x: number, y: number, out: THREE.Vector3): THREE.Vector3 {
+    return out.set(x, y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
   }
 
   /** Shows tug `tug`'s hull number (tug 0 is 01). */
@@ -274,6 +304,11 @@ export class Cockpit implements CabPass {
     dt: number,
   ): void {
     this.focus.place(this.camera, this.eye(seat), head, dt);
+    this.camera.updateMatrixWorld();
+    this.moving?.update(dt);
+    const light = this.bright ? LIGHTS_UP : LIGHTS_DOWN;
+    const change = THREE.MathUtils.clamp(light - this.cabinLight.intensity, -1, 1);
+    this.cabinLight.intensity += change * Math.min(LIGHTS_FADE * dt, 1);
 
     this.inverse.copy(attitude).invert();
     const toSun = this.toSun.copy(sunDirection).applyQuaternion(this.inverse);

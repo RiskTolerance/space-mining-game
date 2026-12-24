@@ -6,7 +6,7 @@ export const RESOURCES: readonly Resource[] = ["ice", "iron", "platinum"];
 /** How each resource is named and coloured in the UI and effects. */
 export const RESOURCE_INFO: Record<Resource, { name: string; short: string; color: string }> = {
   ice: { name: "Water ice", short: "ICE", color: "#9fd6ff" },
-  iron: { name: "Nickel-iron", short: "NiFe", color: "#d9925b" },
+  iron: { name: "Nickel-iron", short: "NiFe", color: "#b39a74" },
   platinum: { name: "Platinum", short: "PGM", color: "#d9cffc" },
 };
 

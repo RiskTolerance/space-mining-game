@@ -15,6 +15,8 @@ export const INK = {
   line: "#5b6f7c",
   /** An empty bar or cell. */
   cell: "#1d262c",
+  /** The part of a scale to stay in. */
+  band: "#1f5a4b",
   accent: "#ff7a2e",
   nominal: "#5fe0b4",
   caution: "#ffd34d",
@@ -22,18 +24,45 @@ export const INK = {
   crew: "#9eb0ff",
 } as const;
 
-/** The typefaces, each as a CSS weight and family: `text` for words, `number` for every number, `title` for titles and markings. */
+/**
+ * The typefaces, each as a CSS weight and family: `text` for words, `number`
+ * for every number, `title` for titles and markings. B612's digits are all as
+ * wide as B612 Mono's, so numbers hold still as they change, and its point
+ * leaves no gap in 18.0.
+ */
 export const FONTS = {
   text: { weight: 400, family: '"B612"' },
-  bold: { weight: 700, family: '"B612"' },
-  number: { weight: 700, family: '"B612 Mono"' },
-  small: { weight: 400, family: '"B612 Mono"' },
+  number: { weight: 700, family: '"B612"' },
   title: { weight: 600, family: '"Sofia Sans Extra Condensed"' },
 } as const;
 export type Font = keyof typeof FONTS;
 
-/** Line weights. On a cab screen they're millimetres: about 1, 1.5, 2 and 3 pixels at 1080p. */
+/** Line weights. On a cab screen they're about millimetres: 1, 1.5, 2 and 3 pixels at 1080p. */
 export const WEIGHT = { hair: 1.5, thin: 2.5, mid: 3.5, bold: 5 } as const;
+
+/**
+ * The least height of a capital on a band's page: 0.4° from the seat's eye on
+ * the faces the pages were designed for, 1.5 m away, and with a tenth to
+ * spare for a smaller or a further one.
+ */
+export const LEAST_CAP = 12;
+
+/** What a page draws with: an `Ink`, or a `Sketch` that remembers the strokes. */
+export type Drawing = Pick<
+  Ink,
+  | "width"
+  | "height"
+  | "text"
+  | "number"
+  | "measure"
+  | "fill"
+  | "line"
+  | "shape"
+  | "solid"
+  | "circle"
+  | "diamond"
+  | "bar"
+>;
 
 export type Align = "left" | "center" | "right";
 
@@ -57,7 +86,7 @@ const capRatios = new Map<Font, number>();
  * the top left, x to the right and y down. Text is placed by its baseline and
  * sized by the height of its capitals, which is what legibility is judged by.
  */
-export class Ink {
+export class Ink implements Drawing {
   readonly width: number;
   readonly height: number;
   readonly ctx: CanvasRenderingContext2D;
@@ -257,4 +286,95 @@ export class Ink {
     ctx.stroke();
     ctx.lineCap = cap;
   }
+}
+
+type Stroke =
+  | "text"
+  | "number"
+  | "fill"
+  | "line"
+  | "shape"
+  | "solid"
+  | "circle"
+  | "diamond"
+  | "bar";
+
+/**
+ * Remembers a page's strokes rather than drawing them. A screen compares the
+ * strokes with the last ones it drew, so it draws, and uploads its canvas to
+ * the GPU, only when something on the page has changed.
+ */
+export class Sketch implements Drawing {
+  readonly width: number;
+  readonly height: number;
+  readonly strokes: { stroke: Stroke; args: unknown[] }[] = [];
+
+  constructor(width: number, height: number) {
+    this.width = width;
+    this.height = height;
+  }
+
+  /** The same for two sketches that look the same. */
+  get key(): string {
+    return JSON.stringify(this.strokes);
+  }
+
+  drawOn(ink: Ink): void {
+    for (const { stroke, args } of this.strokes) {
+      (ink[stroke] as (...args: unknown[]) => unknown)(...args);
+    }
+  }
+
+  text(...args: Parameters<Ink["text"]>): number {
+    this.add("text", args);
+    const [body, , , { cap = 12, font, spacing, maxWidth = Infinity } = {}] = args;
+    return Math.min(this.measure(body, cap, font, spacing), maxWidth);
+  }
+
+  number(...args: Parameters<Ink["number"]>): number {
+    this.add("number", args);
+    const [value, unit, , , { cap = 24 } = {}] = args;
+    const unitCap = Math.max(cap * 0.45, Math.min(cap, 11));
+    const small = unit ? cap * 0.22 + this.measure(unit, unitCap) : 0;
+    return this.measure(value, cap, "number") + small;
+  }
+
+  measure(body: string, cap: number, font: Font = "text", spacing = 0): number {
+    ruler ??= typeof document === "undefined" ? null : newRuler();
+    // Without a canvas, as in tests: about what the typefaces come to.
+    if (!ruler) return body.length * (cap * (font === "title" ? 0.55 : 0.88) + spacing);
+    return ruler.measure(body, cap, font, spacing);
+  }
+
+  fill(...args: Parameters<Ink["fill"]>): void {
+    this.add("fill", args);
+  }
+  line(...args: Parameters<Ink["line"]>): void {
+    this.add("line", args);
+  }
+  shape(...args: Parameters<Ink["shape"]>): void {
+    this.add("shape", args);
+  }
+  solid(...args: Parameters<Ink["solid"]>): void {
+    this.add("solid", args);
+  }
+  circle(...args: Parameters<Ink["circle"]>): void {
+    this.add("circle", args);
+  }
+  diamond(...args: Parameters<Ink["diamond"]>): void {
+    this.add("diamond", args);
+  }
+  bar(...args: Parameters<Ink["bar"]>): void {
+    this.add("bar", args);
+  }
+
+  private add(stroke: Stroke, args: unknown[]): void {
+    this.strokes.push({ stroke, args });
+  }
+}
+
+/** Measures text for sketches, which have no canvas of their own. */
+let ruler: Ink | null | undefined;
+function newRuler(): Ink {
+  return new Ink(document.createElement("canvas").getContext("2d")!, 1, 1, 1);
 }

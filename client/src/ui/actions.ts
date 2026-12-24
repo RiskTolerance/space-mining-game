@@ -1,3 +1,4 @@
+import type { SystemName } from "../cab/warnings";
 import type { Settings } from "./settings";
 
 /**
@@ -41,7 +42,15 @@ export type UiAction =
   | { kind: "autoCutter"; on?: boolean }
   | { kind: "stopCut" }
   /** Despin the free block nearest the deck. */
-  | { kind: "despin" };
+  | { kind: "despin" }
+  /** Put the next camera on the cab's Camera screen. */
+  | { kind: "nextCamera" }
+  /** The cabin's lights up or down. */
+  | { kind: "cabinLights" }
+  /** Ease the view onto the repair panel for `system` in the player's own seat. */
+  | { kind: "openSystem"; system: SystemName }
+  /** Show or hide the list of keys. */
+  | { kind: "help" };
 
 /** Panels over the whole view, which a component or key can open. */
 export type MenuName = "settings" | "board";

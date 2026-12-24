@@ -1,4 +1,6 @@
 import type { InputFocus } from "../input/focus";
+import type { EntityId } from "../net/protocol/EntityId";
+import type { Switches } from "../render/switches";
 import type { View } from "../render/view";
 import type { PanelName, UiAction } from "../ui/actions";
 import type { AimedControl, FocusView, Ui } from "../ui/state.svelte";
@@ -40,6 +42,16 @@ export class Cab {
   /** A click while the mouse is captured: works the control under the reticle, if any. */
   click(): void {
     if (this.ui.aimed) this.ui.act({ kind: "control", name: this.ui.aimed.name });
+  }
+
+  /** The moving switches of tug `ship`. */
+  switches(ship: EntityId): Switches[] {
+    return this.view.switches(ship);
+  }
+
+  /** Turns the cabin's lights up or down. */
+  toggleLights(): void {
+    this.view.cab.bright = !this.view.cab.bright;
   }
 
   /** What working control `name` asks for; null if the control does nothing now. */
