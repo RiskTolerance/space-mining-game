@@ -9,6 +9,15 @@ const NEAR = 0.02;
 const FAR = 60;
 const SHADOW_MAP_SIZE = 2048;
 /**
+ * How far round the seat's eye the fine shadow map reaches (half its width),
+ * m. The tug's own map spreads 2048 texels over the whole tug, about 1.4 cm
+ * each, which shows as steps along the frames' shadows on the dash; this one
+ * is about 3 mm, and the cab's materials read it near the eye.
+ */
+const NEAR_SHADOW_REACH = 3;
+/** Where the fine map hands over to the coarse one: this fraction of the way to its edge. */
+const NEAR_SHADOW_FADE = 0.8;
+/**
  * A layer only the cab's lights are on. Drawing the scene through a camera
  * that sees just this layer draws no meshes but still updates the sun's
  * shadow map (see updateShadow).
@@ -47,10 +56,16 @@ export class Cockpit implements CabPass {
   private tugNumber = 0;
   private eyes = DEFAULT_EYES;
   private readonly sun: THREE.DirectionalLight;
+  /**
+   * Lights nothing (no intensity) but carries the fine shadow map round the
+   * eye, which the cab's materials read in place of the sun's (withNearShadow).
+   */
+  private readonly nearSun: THREE.DirectionalLight;
   private readonly cabinLight: THREE.PointLight;
   /** The tug's bounding sphere: what the sun's shadows cover. */
   private readonly bounds = new THREE.Sphere(new THREE.Vector3(), 12);
   private readonly inverse = new THREE.Quaternion();
+  private readonly toSun = new THREE.Vector3();
   /** Sees only the lights: see updateShadow. */
   private readonly lightsCamera = new THREE.Camera();
   /** Somewhere for that empty draw to go. */
@@ -75,17 +90,38 @@ export class Cockpit implements CabPass {
     this.sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.02;
-    this.scene.add(fill, this.cabinLight, this.sun, this.sun.target);
+    // After the sun, so it's the second directional light the materials see.
+    this.nearSun = new THREE.DirectionalLight(sunColor, 0);
+    this.nearSun.castShadow = true;
+    this.nearSun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+    this.nearSun.shadow.bias = -0.0005;
+    this.nearSun.shadow.normalBias = 0.005;
+    const near = this.nearSun.shadow.camera;
+    near.left = near.bottom = -NEAR_SHADOW_REACH;
+    near.right = near.top = NEAR_SHADOW_REACH;
+    near.updateProjectionMatrix();
+    this.scene.add(
+      fill,
+      this.cabinLight,
+      this.sun,
+      this.sun.target,
+      this.nearSun,
+      this.nearSun.target,
+    );
     this.fitShadows();
 
     // See updateShadow. Every light is on the extra layer, so both draws
     // see the same lights and the materials keep their shader programs.
-    this.sun.shadow.autoUpdate = false;
-    for (const light of [fill, this.cabinLight, this.sun]) light.layers.enable(LIGHTS_ONLY);
+    for (const light of [fill, this.cabinLight, this.sun, this.nearSun]) {
+      light.layers.enable(LIGHTS_ONLY);
+    }
     this.lightsCamera.layers.set(LIGHTS_ONLY);
-    // A shadow camera with layers of its own draws what's on them, not
-    // what the viewing camera sees: here, the whole tug.
-    this.sun.shadow.camera.layers.enableAll();
+    for (const shadow of [this.sun.shadow, this.nearSun.shadow]) {
+      shadow.autoUpdate = false;
+      // A shadow camera with layers of its own draws what's on them, not
+      // what the viewing camera sees: here, the whole tug.
+      shadow.camera.layers.enableAll();
+    }
   }
 
   /** Draws `model` as the tug, with the seats' eyes and the cabin light at its anchors. */
@@ -114,8 +150,9 @@ export class Cockpit implements CabPass {
     if (this.tug) showTugNumber(this.tug, tug);
   }
 
+  /** The fine map: it's centred on the eye, where the sun is looked for. */
   get sunShadow(): THREE.LightShadow {
-    return this.sun.shadow;
+    return this.nearSun.shadow;
   }
 
   /**
@@ -126,6 +163,7 @@ export class Cockpit implements CabPass {
   updateShadow(renderer: THREE.WebGLRenderer): void {
     const target = renderer.getRenderTarget();
     this.sun.shadow.needsUpdate = true;
+    this.nearSun.shadow.needsUpdate = true;
     renderer.setRenderTarget(this.lightsTarget);
     renderer.render(this.scene, this.lightsCamera);
     renderer.setRenderTarget(target);
@@ -152,11 +190,13 @@ export class Cockpit implements CabPass {
     this.camera.updateMatrixWorld();
 
     this.inverse.copy(attitude).invert();
-    this.sun.position
-      .copy(sunDirection)
-      .applyQuaternion(this.inverse)
-      .multiplyScalar(2 * this.bounds.radius)
-      .add(this.bounds.center);
+    const toSun = this.toSun.copy(sunDirection).applyQuaternion(this.inverse);
+    const reach = 2 * this.bounds.radius;
+    this.sun.position.copy(toSun).multiplyScalar(reach).add(this.bounds.center);
+    // The fine map looks down the sun's rays at the eye, from outside the
+    // tug, so whatever of it stands sunward of the cab still casts.
+    this.nearSun.target.position.copy(this.camera.position);
+    this.nearSun.position.copy(toSun).multiplyScalar(reach).add(this.camera.position);
     this.scene.environmentRotation.setFromQuaternion(this.inverse);
   }
 
@@ -187,6 +227,11 @@ export class Cockpit implements CabPass {
     cam.far = 4 * r;
     cam.updateProjectionMatrix();
     this.sun.target.position.copy(this.bounds.center);
+    // The fine map reaches as deep: its camera stands as far from the eye.
+    const near = this.nearSun.shadow.camera;
+    near.near = 0.1;
+    near.far = 4 * r;
+    near.updateProjectionMatrix();
   }
 }
 
@@ -203,10 +248,68 @@ function withOwnMaterials(root: THREE.Object3D, glare: GlareUniforms): THREE.Mat
     let copy = copies.get(original);
     if (!copy) {
       copy = original.clone();
-      if (copy instanceof THREE.MeshStandardMaterial) addGlare(copy, glare);
+      if (copy instanceof THREE.MeshStandardMaterial) {
+        addGlare(copy, glare);
+        withNearShadow(copy);
+      }
       copies.set(original, copy);
     }
     obj.material = copy;
   });
   return [...copies.values()];
+}
+
+/**
+ * The sun's shadow line in three's light loop, as of three r187. The cab's
+ * materials swap it for the fine map near the eye (withNearShadow).
+ */
+const SUN_SHADOW_LINE =
+  "directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;";
+
+/**
+ * The light loop with the sun (directional light 0) shadowed by the fine map
+ * (light 1, the near sun) where that covers, fading to the tug's own map
+ * towards its edge. Light 1 adds nothing: it only carries the map.
+ */
+const NEAR_SHADOW_LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(
+  SUN_SHADOW_LINE,
+  /* glsl */ `
+  #if UNROLLED_LOOP_INDEX == 0 && NUM_DIR_LIGHT_SHADOWS > 1
+  {
+    vec4 nearCoord = vDirectionalShadowCoord[ 1 ];
+    vec2 fromCentre = abs( nearCoord.xy / nearCoord.w - 0.5 ) * 2.0;
+    float coarse = smoothstep( ${NEAR_SHADOW_FADE.toFixed(2)}, 1.0, max( fromCentre.x, fromCentre.y ) );
+    float lit = 1.0;
+    if ( coarse < 1.0 ) {
+      DirectionalLightShadow fine = directionalLightShadows[ 1 ];
+      lit = getShadow( directionalShadowMap[ 1 ], fine.shadowMapSize, fine.shadowIntensity, fine.shadowBias, fine.shadowRadius, nearCoord );
+    }
+    if ( coarse > 0.0 ) {
+      DirectionalLightShadow whole = directionalLightShadows[ 0 ];
+      lit = mix( lit, getShadow( directionalShadowMap[ 0 ], whole.shadowMapSize, whole.shadowIntensity, whole.shadowBias, whole.shadowRadius, vDirectionalShadowCoord[ 0 ] ), coarse );
+    }
+    directLight.color *= ( directLight.visible && receiveShadow ) ? lit : 1.0;
+  }
+  #elif UNROLLED_LOOP_INDEX == 1 && NUM_DIR_LIGHT_SHADOWS > 1
+  directLight.color = vec3( 0.0 );
+  #else
+  ${SUN_SHADOW_LINE}
+  #endif`,
+);
+if (NEAR_SHADOW_LIGHTS === THREE.ShaderChunk.lights_fragment_begin) {
+  console.error("cockpit: three's light loop changed; the cab falls back to the coarse shadow");
+}
+
+/** Has `material` shadow the sun with the fine map near the eye (see NEAR_SHADOW_LIGHTS). */
+function withNearShadow(material: THREE.MeshStandardMaterial): void {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <lights_fragment_begin>",
+      NEAR_SHADOW_LIGHTS,
+    );
+  };
+  material.customProgramCacheKey = () => `${key}+near-shadow`;
 }

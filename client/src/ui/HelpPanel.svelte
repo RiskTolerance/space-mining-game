@@ -2,7 +2,11 @@
   import type { Seat } from "./state.svelte";
 
   interface Props {
-    /** The seat the player sits in, if aboard. */
+    /**
+     * The seat the player sits in, if aboard. It decides what's listed: the
+     * flight keys in the pilot's seat, the cutter's in the cutter's. (Solo,
+     * the cutter's job keys work from the pilot's seat too, unlisted.)
+     */
     seat: Seat | null;
     /** Which of the tug's controls are theirs (both when solo). */
     pilot: boolean;
@@ -37,8 +41,11 @@
     { keys: ["Q E"], action: "spot" },
     { keys: ["wheel"], action: "focus" },
   ];
+  const SWITCH: Record<Seat, Control> = {
+    pilot: { keys: ["Tab"], action: "switch seat · to cut" },
+    cutter: { keys: ["Tab"], action: "switch seat · to fly" },
+  };
   const CREW: Control[] = [
-    { keys: ["Tab"], action: "switch seat" },
     { keys: ["T"], action: "change tug · at the Meridian" },
     { keys: ["Esc"], action: "free the mouse · settings" },
     { keys: ["`"], action: "debug" },
@@ -50,8 +57,8 @@
       : [
           ...LOOK,
           ...(pilot && seat === "pilot" ? FLY : []),
-          ...(cutter && seat === "cutter" ? KNOBS : []),
-          ...(cutter ? CUT : []),
+          ...(cutter && seat === "cutter" ? [...CUT, ...KNOBS] : []),
+          SWITCH[seat],
           ...CREW,
         ],
   );
