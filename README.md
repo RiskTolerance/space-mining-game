@@ -154,7 +154,7 @@ Modelled in Blender and exported as glTF binary to `client/public/models/`: metr
 
 - **Tug: the Sidecar** (`assets/tug/build.py` → `tug.glb`, about 25k triangles), picked from the concept rounds in `docs/design/craft-concepts.md`; see `docs/design/sidecar-tug.md`. A crew module along the port side with the cab at its nose, an open cargo deck to starboard on the thrust axis, and twin drives under a radiator housing. Rebuild it in the live Blender (MCP) with `import runpy; runpy.run_path("<repo>/assets/tug/build.py", run_name="tug")["main"]()`, or headless with `Blender -b --factory-startup --python assets/tug/build.py`. Its materials are flat colours until the model is final.
 - **Meridian: the Foundry layout** (`assets/meridian/build.py` → `meridian.glb`, about 121k triangles in 23 meshes), picked from the Meridian layout studies; see `docs/design/meridian.md`. 437 m long and 176 m across its radiators: the habitat and lander shoulders forward, the tank rig and radiators amidships, the drive aft, and the flight deck hung under the thrust axis, where the tugs berth nose down in a bay that opens downward. The build takes its geometry from the study's scene (`assets/concepts/meridian-layouts/meridian-layouts.blend`), so it needs that file; it runs headless only: `Blender -b --factory-startup --python assets/meridian/build.py`. Its materials are the study's flat colours.
-- **Harvester drone:** the Clamshell design, not modelled yet.
+- **Harvester drone:** `clamshell.glb`, built by `assets/clamshell/build.py` ([docs/design/clamshell.md](docs/design/clamshell.md)). The game doesn't draw the drone yet.
 
 The client relies on these names:
 
