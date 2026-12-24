@@ -7,11 +7,12 @@ import type { Spare } from "./Spare";
  */
 export type SpareOffer = { spare: Spare, price: Array<LineAmount>, 
 /**
- * How much of the price the stock can't cover. It is added to the next
- * stop's target.
+ * How much of the price goes on a stop's targets: in the shop what the
+ * stock can't cover, on the next stop's; at a stop all of it, on that stop's.
  */
 owed: Array<LineAmount>, 
 /**
- * How many the Meridian can still give up on this voyage.
+ * How many the Meridian can give up now. With none in the stores there is
+ * always one; at a stop that is the only time there is any.
  */
 left: number, };

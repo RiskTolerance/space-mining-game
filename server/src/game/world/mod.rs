@@ -20,6 +20,7 @@
 //! - `window.rs`: the burn window: the stores, the board, waits and leaving,
 //!   with the places later systems plug into them;
 //! - `outfit.rs`: what the campaign's upgrades make of a tug;
+//! - `shop.rs`: the shop between stops, the research queue and the votes there;
 //! - `upkeep.rs`: the tugs' systems, their repairs, and who is told about them.
 //!
 //! A system adds its state as a field of `World` (or of `Ship`, one per tug),
@@ -40,6 +41,7 @@ mod outfit;
 #[cfg(test)]
 mod pacing;
 mod ship;
+mod shop;
 #[cfg(test)]
 mod test_support;
 mod upkeep;
@@ -53,12 +55,13 @@ use glam::{DQuat, DVec3};
 
 use super::ballot::Ballot;
 use super::burn_window::BurnWindow;
-use super::campaign::Campaign;
+use super::campaign::{Campaign, Phase};
 use super::cutter::{self, Head};
 use super::field;
 use super::maintenance::Director;
 use super::meridian::LAYOUT;
 use super::rocks::{self, Rocks};
+use super::saves::Save;
 use crate::protocol::{
     BlockState, CutterLimits, EntityId, EntityKind, EntityState, LandmarkCrater, LandmarkCut, LandmarkLobe,
     LandmarkShape, LandmarkState, MiningEvent, PlayerId, PlayerState, Rules, ServerMsg, ShipScan,
@@ -70,6 +73,7 @@ use flight::{MIN_THRUST_TO_TURN, TURN_RATE};
 use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
 use mission::Mission;
 use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
+pub use shop::catalogue;
 use upkeep::Private;
 
 /// Two seats in each tug.
@@ -88,6 +92,8 @@ pub struct World {
     next_entity_id: u32,
     seed: u64,
     quota_scale: f64,
+    /// The scale the next expedition starts with. One from a save keeps its own.
+    next_quota_scale: f64,
     mothership: Mothership,
     // BTreeMaps so snapshots list things in a stable order.
     players: BTreeMap<PlayerId, Player>,
@@ -106,8 +112,13 @@ pub struct World {
     /// The voyage: what the expedition carries and owes between stops.
     campaign: Campaign,
     mission: Mission,
-    /// The vote to give the expedition up for a new one. No message casts it yet.
+    /// The vote to start the next stop, from the shop.
+    start_vote: Ballot,
+    /// The vote to give the expedition up for a new one.
     renew_vote: Ballot,
+    /// The campaign changed, for the clients and for the save.
+    campaign_due: bool,
+    save_due: bool,
     /// The faults a drill plants, in place of the random director.
     drill: Option<Director>,
     /// Messages for one player each.
@@ -135,7 +146,37 @@ impl Mothership {
 }
 
 impl World {
+    /// A new expedition, at its first stop.
     pub fn new(config: WorldConfig) -> Self {
+        let mut world = Self::bare(config);
+        world.start_stop();
+        world
+    }
+
+    /// The saved expedition: in the shop as it was, or back at the start of
+    /// the stop it was at, with the same belt and the plan the stop began on.
+    pub fn resume(config: WorldConfig, save: Save) -> Self {
+        let mut world = Self::bare(config);
+        world.quota_scale = save.quota_scale;
+        world.seed = save.belt_seed;
+        world.campaign = save.campaign;
+        match world.campaign.phase() {
+            Phase::Stage => {
+                let plan = world.campaign.restart_stage().expect("a stop is under way");
+                world.set_up_stop(plan);
+            }
+            Phase::Shop => world.open_shop(),
+            // The voyage is over.
+            _ => {
+                world.quota_scale = world.next_quota_scale;
+                world.start_stop();
+            }
+        }
+        world
+    }
+
+    /// The Meridian and her tugs, with nothing yet around them.
+    fn bare(config: WorldConfig) -> Self {
         let mut campaign = window::new_expedition();
         campaign.visit(window::STOP);
         let window = BurnWindow::new(window::begin_stop(&mut campaign, config.quota_scale));
@@ -144,6 +185,7 @@ impl World {
             next_entity_id: 0,
             seed: config.seed,
             quota_scale: config.quota_scale,
+            next_quota_scale: config.quota_scale,
             mothership: Mothership {
                 id: EntityId(0),
                 position: DVec3::ZERO,
@@ -160,7 +202,10 @@ impl World {
             scans_changed: BTreeSet::new(),
             campaign,
             mission: Mission::new(window),
+            start_vote: Ballot::default(),
             renew_vote: Ballot::default(),
+            campaign_due: false,
+            save_due: false,
             outlook_in: 0.0,
             drill: None,
             private: Private::default(),
@@ -172,7 +217,6 @@ impl World {
             let id = world.allocate_id();
             world.ships.insert(id, Ship::new(tug));
         }
-        world.start_stop();
         world
     }
 
@@ -215,8 +259,10 @@ impl World {
         self.changed.clear();
         self.events.clear();
 
+        if self.keep_time(dt) {
+            return;
+        }
         self.watch_for_idle(dt);
-        self.keep_time(dt);
         self.work_berths(dt);
         self.fly_ships(dt);
         self.cut(dt);

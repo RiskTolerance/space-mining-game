@@ -9,7 +9,7 @@ use super::mining::CUTTING_HEAD;
 use super::ship::Ship;
 use super::{Controls, World, WorldConfig};
 use crate::game::cutter::Job;
-use crate::protocol::{CutterJob, DockPhase, EntityId, PlayerId, Resource, Seat, Tonnes, Vec3};
+use crate::protocol::{CutterJob, DockPhase, EntityId, MissionPhase, PlayerId, Resource, Seat, Tonnes, Vec3};
 
 pub const DT: f64 = 1.0 / 30.0;
 pub const P1: PlayerId = PlayerId(1);
@@ -99,6 +99,18 @@ pub fn step_until(world: &mut World, seconds: f64, done: impl Fn(&World) -> bool
         }
     }
     false
+}
+
+/// From a departure to the start of the next stop: through the burn and the
+/// summary to the shop, which everyone connected votes to leave.
+pub fn fly_on(world: &mut World) {
+    assert!(step_until(world, 60.0, |w| w.mission.phase == MissionPhase::Shop), "the shop never opened");
+    let crew: Vec<PlayerId> = world.players.keys().copied().collect();
+    for player in crew {
+        assert!(world.vote_start(player, true));
+    }
+    world.step(DT);
+    assert!(world.mission.on_station(), "the crew agreed to start");
 }
 
 /// The rock of `resource` nearest the mothership.

@@ -643,8 +643,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Cutter400,
         name: "Cutter 400 kW",
         part: Part::Tug,
-        summary: "Faster cuts on metal and tumbling rock.",
-        trade_off: "2.7 times the waste heat per second: the stock sink fills in about one nickel-iron block, not one and a half.",
+        summary: "A stronger laser cuts every material faster and stops a tumbling rock sooner.",
+        trade_off: "The laser sheds 2.7 times the waste heat, so the stock heat sink lasts about one nickel-iron block instead of one and a half.",
         cost: Cost {
             lines: Lines { nickel_iron: 160.0, pgm_ore: 35.0, ..Lines::ZERO },
             spares: Spares { electronics: 1, ..Spares::NONE },
@@ -657,8 +657,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Cutter1000,
         name: "Cutter 1 MW",
         part: Part::Tug,
-        summary: "Cuts cold, brittle metal; the fastest cutter.",
-        trade_off: "1.2 MW of waste heat: a stock sink can't finish one nickel-iron block, so it needs the heat sink and radiators.",
+        summary: "The strongest laser cuts everything fastest, cold metal included.",
+        trade_off: "The laser sheds 1.2 MW of waste heat, more than a stock heat sink can take for one nickel-iron block.",
         cost: Cost {
             lines: Lines { nickel_iron: 240.0, pgm_ore: 70.0, ..Lines::ZERO },
             spares: Spares { electronics: 2, ..Spares::NONE },
@@ -671,8 +671,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Head2um,
         name: "2 µm head",
         part: Part::Tug,
-        summary: "Ice absorbs this light more than twice as well, so the tug cuts it in under half the time and frees whole blocks instead of shattering them. The tug fits the stock head again for metal by itself.",
-        trade_off: "A 2 µm laser wastes more of its power: 2.3 W of heat for each watt of beam, against 1.2 W. It also takes one of the few laser crystals.",
+        summary: "Ice absorbs 2 µm light more than twice as well, so ice blocks come free sooner and whole. The tug still cuts metal with its stock head, and swaps heads by itself.",
+        trade_off: "The 2 µm laser turns more of its power into waste heat, and the head uses up a laser crystal.",
         cost: Cost {
             lines: Lines { nickel_iron: 50.0, pgm_ore: 45.0, ..Lines::ZERO },
             spares: Spares { laser_crystals: 1, ..Spares::NONE },
@@ -699,8 +699,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Optics,
         name: "Optics package",
         part: Part::Tug,
-        summary: "Dust shutters, cover slides and self-cleaning windows: optics foul at 40% of the rate.",
-        trade_off: "The shutters close on every burst: 10% less beam time.",
+        summary: "Shutters and self-cleaning windows keep the laser's optics clear for longer.",
+        trade_off: "The shutters close for part of every second, so a cut takes about a tenth longer.",
         cost: Cost { lines: Lines { nickel_iron: 40.0, pgm_ore: 35.0, ..Lines::ZERO }, spares: Spares::NONE },
         requires: &[],
         research: &[],
@@ -710,8 +710,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::HeatSink,
         name: "Heat sink and radiators",
         part: Part::Tug,
-        summary: "Three times the stock sink and three times the radiator area: a stock cutter keeps up with nickel-iron, and a 1 MW head frees about three blocks per sink.",
-        trade_off: "6 t heavier per tug, and the radiator wings take debris hits.",
+        summary: "A bigger heat sink and bigger radiators let a tug cut for much longer before its laser has to rest.",
+        trade_off: "Each tug is 6 t heavier, so it accelerates more slowly.",
         cost: Cost { lines: Lines { nickel_iron: 180.0, pgm_ore: 15.0, ..Lines::ZERO }, spares: Spares::NONE },
         requires: &[],
         research: &[ResearchId::Machining],
@@ -721,8 +721,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::CatchNet,
         name: "Catch cone and net",
         part: Part::Tug,
-        summary: "Catches freed blocks at up to 1 m/s.",
-        trade_off: "2 t heavier per tug.",
+        summary: "A wider cone and a net catch freed blocks that drift twice as fast.",
+        trade_off: "Each tug is 2 t heavier, so it accelerates a little more slowly.",
         cost: Cost { lines: Lines { nickel_iron: 90.0, ..Lines::ZERO }, spares: Spares::NONE },
         requires: &[],
         research: &[],
@@ -743,8 +743,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Floodlights,
         name: "Lidar and floodlights",
         part: Part::Tug,
-        summary: "Lidar and laser-spark assay read a rock's face from 600 m, so the crew can choose one without flying to it. The lamps are for the dark stops farther out.",
-        trade_off: "The lidar takes an electronics spare that a repair may need. The lamps stay off in the mid belt's sunlight; lit, they draw 40 kW from the cutter.",
+        summary: "Lidar reads a rock's face from 600 m, so the crew can choose a rock without flying to it. The floodlights stay off in the mid belt's sunlight.",
+        trade_off: "The lidar uses up an electronics spare that a repair may need later.",
         cost: Cost {
             lines: Lines { nickel_iron: 40.0, pgm_ore: 20.0, ..Lines::ZERO },
             spares: Spares { electronics: 1, ..Spares::NONE },
@@ -768,8 +768,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::TugTankage,
         name: "Tug tankage and engine",
         part: Part::Tug,
-        summary: "Tanks from 18 to 26 t of propellant and a longer nozzle (exhaust 4.4 → 4.6 km/s): longer hauls as the swarm spreads.",
-        trade_off: "1.5 t more hull and 8 t more propellant to carry: a fuelled tug is about a fifth heavier and slower off the mark.",
+        summary: "Bigger tanks and a longer nozzle take a tug farther on one fill as the belt spreads.",
+        trade_off: "A fuelled tug is about a fifth heavier, so it accelerates more slowly.",
         cost: Cost { lines: Lines { nickel_iron: 100.0, pgm_ore: 20.0, ..Lines::ZERO }, spares: Spares::NONE },
         requires: &[],
         research: &[ResearchId::Machining],
@@ -903,8 +903,8 @@ const RESEARCH: [Research; 6] = [
     Research {
         id: ResearchId::Machining,
         name: "Machining",
-        summary: "Fabrication tier 1: the crew learns to machine tug and refinery parts from belt metal.",
-        trade_off: "Does nothing by itself; it unlocks parts.",
+        summary: "The crew learns to machine tug parts from belt metal.",
+        trade_off: "Machining changes nothing by itself: it unlocks parts in the shop.",
         days: 90.0,
         requires: &[],
         effects: &[Effect::FabricationTier(1)],
@@ -912,8 +912,8 @@ const RESEARCH: [Research; 6] = [
     Research {
         id: ResearchId::Carbonyl,
         name: "Carbonyl chemistry",
-        summary: "Fabrication tier 2: nickel and iron refined through their carbonyls, with CO made from carbon, for fine parts.",
-        trade_off: "Does nothing by itself; it unlocks parts.",
+        summary: "The crew learns to refine nickel and iron through their carbonyls, for the finest parts.",
+        trade_off: "Carbonyl chemistry changes nothing by itself: it unlocks parts in the shop.",
         days: 300.0,
         requires: &[ResearchId::Machining],
         effects: &[Effect::FabricationTier(2)],
@@ -930,8 +930,8 @@ const RESEARCH: [Research; 6] = [
     Research {
         id: ResearchId::PulsedMode,
         name: "Pulsed mode",
-        summary: "Pulse shaping for the laser driver: the gaps between pulses stop melt, so the charge window is half as wide again.",
-        trade_off: "Pulses push metal about twice as hard: freed nickel-iron blocks fly off faster, and the catch is harder.",
+        summary: "The laser fires in pulses, and metal cools between them, so the charge window is half as wide again.",
+        trade_off: "Pulses push metal about twice as hard, so freed nickel-iron blocks fly off faster and are harder to catch.",
         days: 150.0,
         requires: &[],
         effects: &[Effect::Pulsed],
@@ -939,8 +939,8 @@ const RESEARCH: [Research; 6] = [
     Research {
         id: ResearchId::AdaptiveFocus,
         name: "Adaptive focus",
-        summary: "Wavefront control for the existing mirror keeps the spot focused as the range changes: metal's ±1.4 m focal band stops binding.",
-        trade_off: "It focuses on the nearest surface, so a spatter burst or dust halo throws it off for a moment.",
+        summary: "The mirror keeps the spot in focus while the tug drifts, so the range to the face matters far less.",
+        trade_off: "Adaptive focus steadies the spot only: a cut takes as long as before.",
         days: 150.0,
         requires: &[],
         effects: &[Effect::AdaptiveFocus],
@@ -948,8 +948,8 @@ const RESEARCH: [Research; 6] = [
     Research {
         id: ResearchId::DriveTuning,
         name: "Drive tuning",
-        summary: "The drive retuned for a faster, thinner exhaust: 100 → 120 km/s, about 17% less water on every leg.",
-        trade_off: "Same power, less thrust: burns take longer, so every window closes 10% sooner.",
+        summary: "The Meridian's drive runs a faster, thinner exhaust, so every leg needs 17% less water.",
+        trade_off: "The drive pushes more gently, so every burn window closes 10% sooner.",
         days: 750.0,
         requires: &[],
         effects: &[Effect::WaterPerLeg(0.83), Effect::Window(0.9)],
@@ -1507,6 +1507,9 @@ pub enum CampaignError {
     /// The call doesn't fit the campaign's phase.
     WrongPhase,
     Owned(UpgradeId),
+    /// The shop doesn't deal in it: nothing in today's game would show it.
+    NotSold(UpgradeId),
+    NotTaught(ResearchId),
     Requires(UpgradeId),
     /// An upgrade needs this research known; a project needs it known or
     /// queued ahead of it.
@@ -1553,6 +1556,9 @@ struct Leg {
 struct Arrival {
     lab: Lab,
     spares: Spares,
+    salvaged: Spares,
+    /// Before anything stripped out of the Meridian during the stop.
+    owed: Lines,
 }
 
 /// A departure waiting for the crew's failure choice.
@@ -1816,7 +1822,12 @@ impl Campaign {
             hurry_days: 0.0,
         });
         self.active = Some(plan.clone());
-        self.arrival = Some(Arrival { lab: self.lab.clone(), spares: self.ledger.spares });
+        self.arrival = Some(Arrival {
+            lab: self.lab.clone(),
+            spares: self.ledger.spares,
+            salvaged: self.ledger.salvaged,
+            owed: plan.owed,
+        });
         self.phase = Phase::Stage;
         Ok(plan)
     }
@@ -1824,13 +1835,16 @@ impl Campaign {
     /// Puts the campaign back to the start of the current stage, for a stop
     /// that begins again from its stored plan: the server restarted, and with
     /// it the belt, the tugs and the window. The days waited so far and the
-    /// spares used are given back, so nothing counts twice. The crew's
+    /// spares used and stripped out are given back, so nothing counts twice. The crew's
     /// research queue stands, with any project finished during the stop back
     /// at its front.
     pub fn restart_stage(&mut self) -> Result<StagePlan, CampaignError> {
         self.require(Phase::Stage)?;
-        let plan = self.active.clone().expect("a stage in progress has a plan");
+        let mut plan = self.active.clone().expect("a stage in progress has a plan");
         if let Some(arrival) = self.arrival.clone() {
+            plan.owed = arrival.owed;
+            self.active = Some(plan.clone());
+            self.ledger.salvaged = arrival.salvaged;
             let undone = self.lab.known.iter().filter(|order| !arrival.lab.knows(order.research));
             let queue = undone.chain(&self.lab.queue).copied().collect();
             self.lab = Lab { queue, ..arrival.lab };
@@ -2083,31 +2097,53 @@ impl Campaign {
         Ok(())
     }
 
-    /// How many more of `spare` the Meridian can strip out of her own equipment.
+    /// How many of `spare` the Meridian can strip out of her own equipment
+    /// now. In the shop, whatever is left of `SALVAGE`. With none in the
+    /// stores there is always one more, at a stop too: a cutter dead for want
+    /// of a part is never dead for good.
     pub fn salvage_left(&self, spare: Spare) -> u32 {
-        SALVAGE[spare] - self.ledger.salvaged[spare].min(SALVAGE[spare])
+        let last_resort = u32::from(SALVAGE[spare] > 0 && self.ledger.spares[spare] == 0);
+        match self.phase {
+            Phase::Shop => SALVAGE[spare].saturating_sub(self.ledger.salvaged[spare]).max(last_resort),
+            Phase::Stage => last_resort,
+            _ => 0,
+        }
     }
 
-    /// The part of `price` the banked stock can't cover, which `salvage` puts
-    /// on the next stop's targets.
+    /// The part of `price` that `salvage` would put on a stop's targets: in
+    /// the shop what the banked stock can't cover, on the next stop's; at a
+    /// stop all of it, on that stop's.
     pub fn salvage_debt(&self, price: Lines) -> Lines {
-        (price - self.ledger.stock).positive()
+        if self.phase == Phase::Shop { (price - self.ledger.stock).positive() } else { price }
     }
 
     /// Strips a spare out of the Meridian for `price`. A crew whose cutters
-    /// are both dead has often banked nothing, so the stock pays what it can
-    /// and the rest is owed at the next stop: a gap like any other, which
-    /// degrades what an open gap degrades until a stop makes it up. Water
-    /// can't be owed this way, so `price` holds none.
+    /// are both dead has often banked nothing, so what the stock can't pay is
+    /// owed (`salvage_debt`). At a stop it raises the targets, never the
+    /// floors, and the world adds it to its copy of the plan. In the shop it
+    /// is a gap like any other, which degrades what an open gap degrades until
+    /// a stop makes it up. Water can't be owed this way, so `price` holds none.
     pub fn salvage(&mut self, spare: Spare, price: Lines) -> Result<(), CampaignError> {
-        self.require(Phase::Shop)?;
         if self.salvage_left(spare) == 0 {
             return Err(CampaignError::NoSpare(spare));
         }
-        self.ledger.gaps += self.salvage_debt(price);
-        self.ledger.stock = (self.ledger.stock - price).positive();
+        let debt = self.salvage_debt(price);
+        match &mut self.active {
+            Some(plan) if self.phase == Phase::Stage => plan.owed += debt,
+            _ => {
+                self.ledger.gaps += debt;
+                self.ledger.stock = (self.ledger.stock - price).positive();
+            }
+        }
         self.ledger.salvaged[spare] += 1;
         self.ledger.spares[spare] += 1;
+        Ok(())
+    }
+
+    /// Spends banked nickel-iron on the tugs' repairs, in the shop.
+    pub fn spend_iron(&mut self, tonnes: f64) -> Result<(), CampaignError> {
+        self.require(Phase::Shop)?;
+        self.ledger.stock.nickel_iron = (self.ledger.stock.nickel_iron - tonnes).max(0.0);
         Ok(())
     }
 
@@ -3179,6 +3215,102 @@ mod tests {
         c.abort().unwrap();
         assert_eq!(c.phase(), Phase::Ended(EndReason::Aborted));
         assert_eq!(c.abort(), Err(CampaignError::WrongPhase));
+    }
+
+    #[test]
+    fn refusals_list_everything_that_stops_a_purchase_and_nothing_once_owned() {
+        let mut c = Campaign::new();
+        let list = UpgradeId::Head3um.info().cost;
+        assert_eq!(
+            c.refusals(UpgradeId::Head3um, list),
+            [
+                CampaignError::Requires(UpgradeId::Head2um),
+                CampaignError::NeedsResearch(ResearchId::GlassFibre),
+                CampaignError::Short(Line::NickelIron),
+                CampaignError::Short(Line::PgmOre),
+            ],
+            "it starts with crystals enough"
+        );
+        c.ledger.spares = Spares::NONE;
+        c.ledger.stock = Lines { nickel_iron: 60.0, pgm_ore: 60.0, ..Lines::ZERO };
+        c.owned.insert(UpgradeId::Head2um);
+        learn(&mut c, &[ResearchId::GlassFibre]);
+        assert_eq!(c.refusals(UpgradeId::Head3um, list), [CampaignError::NoSpare(Spare::LaserCrystal)]);
+        c.ledger.spares.laser_crystals = 2;
+        assert_eq!(c.refusals(UpgradeId::Head3um, list), []);
+        assert_eq!(c.can_buy_at(UpgradeId::Head3um, list), Ok(()));
+        c.begin_stage().unwrap();
+        assert_eq!(c.refusals(UpgradeId::Head3um, list)[0], CampaignError::WrongPhase);
+        assert_eq!(c.refusals(UpgradeId::Head2um, list), [CampaignError::Owned(UpgradeId::Head2um)]);
+    }
+
+    #[test]
+    fn salvage_is_paid_from_the_stock_and_the_rest_is_owed() {
+        let price = Lines { nickel_iron: 30.0, pgm_ore: 20.0, ..Lines::ZERO };
+        let mut c = Campaign::new();
+        c.ledger.stock = Lines { nickel_iron: 100.0, pgm_ore: 5.0, ..Lines::ZERO };
+        assert_eq!(c.salvage_debt(price), Lines { pgm_ore: 15.0, ..Lines::ZERO });
+        c.salvage(Spare::LaserCrystal, price).unwrap();
+        assert_eq!(c.ledger.spares.laser_crystals, STARTING_SPARES.laser_crystals + 1);
+        assert_eq!(c.ledger.stock, Lines { nickel_iron: 70.0, ..Lines::ZERO });
+        assert_eq!(c.ledger.gaps, Lines { pgm_ore: 15.0, ..Lines::ZERO });
+        assert_eq!(c.plan().unwrap().owed.pgm_ore, 15.0, "the next stop asks for it");
+        assert_eq!(c.salvage(Spare::Superconductor, Lines::ZERO), Err(CampaignError::NoSpare(Spare::Superconductor)));
+
+        // A stop's stores may run out; the plan it settles on grows by the price.
+        let plan = c.begin_stage().unwrap();
+        assert_eq!(c.salvage(Spare::LaserCrystal, price), Err(CampaignError::NoSpare(Spare::LaserCrystal)));
+        while c.use_spare(Spare::LaserCrystal).is_ok() {}
+        c.salvage(Spare::LaserCrystal, price).unwrap();
+        assert_eq!(c.plan().unwrap().owed, plan.owed + price);
+        assert_eq!(c.plan().unwrap().floor(Line::NickelIron, 0.0), plan.floor(Line::NickelIron, 0.0));
+    }
+
+    #[test]
+    fn a_crew_with_none_of_a_spare_can_always_have_one() {
+        let mut c = Campaign::new();
+        for _ in 0..SALVAGE.laser_crystals {
+            assert!(c.salvage_left(Spare::LaserCrystal) > 0);
+            c.salvage(Spare::LaserCrystal, Lines::ZERO).unwrap();
+        }
+        assert_eq!(c.salvage_left(Spare::LaserCrystal), 0, "no hoarding");
+        for _ in 0..20 {
+            while c.use_spare(Spare::LaserCrystal).is_ok() {}
+            assert_eq!(c.salvage_left(Spare::LaserCrystal), 1);
+            c.salvage(Spare::LaserCrystal, Lines::ZERO).unwrap();
+            assert_eq!(c.salvage_left(Spare::LaserCrystal), 0);
+        }
+    }
+
+    #[test]
+    fn a_restarted_stage_is_the_one_that_began() {
+        let mut c = Campaign::starting_at(StageId::MidBelt);
+        assert_eq!(c.restart_stage(), Err(CampaignError::WrongPhase), "nothing to restart in the shop");
+        c.queue_research(ResearchId::DriveTuning, P1).unwrap();
+        c.lab.advance(100.0);
+        let plan = c.begin_stage().unwrap();
+        let began = c.clone();
+
+        c.move_research(ResearchId::DriveTuning, 0).unwrap();
+        c.queue_research(ResearchId::Machining, P1).unwrap();
+        c.move_research(ResearchId::Machining, 0).unwrap();
+        c.queue_research(ResearchId::PulsedMode, P1).unwrap();
+        c.research_days(50.0).unwrap();
+        assert!(c.known(ResearchId::Machining));
+        while c.use_spare(Spare::LaserCrystal).is_ok() {}
+        c.salvage(Spare::LaserCrystal, Lines { nickel_iron: 9.0, ..Lines::ZERO }).unwrap();
+
+        assert_eq!(c.restart_stage().unwrap(), plan);
+        assert_eq!(c.plan().unwrap(), plan);
+        assert_eq!(c.ledger, began.ledger, "the spares, the salvage and the history as they were");
+        let queue: Vec<ResearchId> = c.research_queue().iter().map(|o| o.research).collect();
+        assert_eq!(queue, [ResearchId::Machining, ResearchId::DriveTuning, ResearchId::PulsedMode]);
+        assert_eq!(c.lab.progress, began.lab.progress, "only the days before the stop");
+        assert!(c.lab.known.is_empty());
+        // Restarting twice changes nothing more.
+        let once = c.clone();
+        c.restart_stage().unwrap();
+        assert_eq!(c, once);
     }
 
     #[test]

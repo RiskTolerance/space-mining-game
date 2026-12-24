@@ -109,8 +109,9 @@ pub enum ClientMsg {
     /// Buy an upgrade for the expedition from its banked stock. Anyone may.
     /// Refused while [`UpgradeState::blocked`] lists anything.
     BuyUpgrade { upgrade: UpgradeId },
-    /// Have the Meridian's workshop strip a spare out of her own equipment.
-    /// Refused while [`SpareOffer::left`] is 0, and outside the shop.
+    /// Have the Meridian's workshop strip a spare out of her own equipment, in
+    /// the shop or with the player's tug docked at a stop. Refused while
+    /// [`SpareOffer::left`] is 0.
     BuySpare { spare: Spare },
     /// Put a project at the end of the research queue. Anyone may, in the shop
     /// or during a stop. Refused while [`ResearchState::needs`] names a project.
@@ -1358,10 +1359,11 @@ pub enum BuyBlock {
 pub struct SpareOffer {
     pub spare: Spare,
     pub price: Vec<LineAmount>,
-    /// How much of the price the stock can't cover. It is added to the next
-    /// stop's target.
+    /// How much of the price goes on a stop's targets: in the shop what the
+    /// stock can't cover, on the next stop's; at a stop all of it, on that stop's.
     pub owed: Vec<LineAmount>,
-    /// How many the Meridian can still give up on this voyage.
+    /// How many the Meridian can give up now. With none in the stores there is
+    /// always one; at a stop that is the only time there is any.
     pub left: u32,
 }
 

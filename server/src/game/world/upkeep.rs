@@ -27,8 +27,8 @@ use crate::game::campaign::Spare;
 use crate::game::cutter::{Conditions, Contaminant, Event};
 use crate::game::maintenance::{Crew, Director, Effects, Inputs, Reply, ShipSystems};
 use crate::protocol::{
-    BoardNote, Deposit, DockPhase, EntityId, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction, SystemEvent,
-    SystemRefusal, SystemsState, TugSystem,
+    BoardNote, Deposit, DockPhase, EntityId, MissionPhase, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction,
+    SystemEvent, SystemRefusal, SystemsState, TugSystem,
 };
 
 const SYSTEMS_SALT: u64 = 0x7475_6773;
@@ -244,12 +244,15 @@ impl World {
                     caution: true,
                 });
             } else if short > 0 {
-                notes.push(BoardNote {
-                    label,
-                    value: "repairs on hold".into(),
-                    detail: "the stores are short of parts; R shows which".into(),
-                    caution: true,
-                });
+                let lacks = |part: fn(RepairStock) -> u32| held.iter().any(|job| part(job.needs) > part(stock));
+                let detail = if lacks(|s| s.laser_crystals) {
+                    "the stores lack a laser crystal; the shop can strip one out of the Meridian"
+                } else if lacks(|s| s.electronics) {
+                    "the stores lack electronics; the shop can strip some out of the Meridian"
+                } else {
+                    "the stores are short of nickel-iron"
+                };
+                notes.push(BoardNote { label, value: "repairs on hold".into(), detail: detail.into(), caution: true });
             } else if ship.overhauled {
                 notes.push(BoardNote {
                     label,
@@ -336,23 +339,34 @@ impl World {
         self.tell_crews();
     }
 
-    /// What the Meridian may spend on repairs: the board's nickel-iron and the
-    /// campaign's spares, or nothing once she is departing.
+    /// What the Meridian may spend on repairs: the board's nickel-iron, or in
+    /// the shop the banked stock's, and the campaign's spares. Nothing while
+    /// she is departing.
     fn stock(&self) -> RepairStock {
-        if self.mission.on_station() {
-            let spares = self.campaign.ledger().spares;
-            RepairStock {
-                nickel_iron: self.held().nickel_iron,
-                laser_crystals: spares.laser_crystals,
-                electronics: spares.electronics,
-            }
-        } else {
-            RepairStock::NONE
+        let ledger = self.campaign.ledger();
+        let nickel_iron = match self.mission.phase {
+            MissionPhase::OnStation => self.held().nickel_iron,
+            MissionPhase::Shop => ledger.stock.nickel_iron,
+            MissionPhase::Departing | MissionPhase::Complete => return RepairStock::NONE,
+        };
+        RepairStock {
+            nickel_iron,
+            laser_crystals: ledger.spares.laser_crystals,
+            electronics: ledger.spares.electronics,
         }
     }
 
     fn spend(&mut self, spent: RepairStock) {
+        if spent == RepairStock::NONE {
+            return;
+        }
         self.mission.repair_iron += spent.nickel_iron;
+        // Iron spent at a stop is on the board, which every snapshot carries.
+        let in_shop = self.mission.phase == MissionPhase::Shop;
+        if in_shop {
+            self.campaign.spend_iron(spent.nickel_iron).expect("the shop is open");
+        }
+        self.campaign_due |= in_shop || spent.laser_crystals + spent.electronics > 0;
         for (spare, count) in [(Spare::LaserCrystal, spent.laser_crystals), (Spare::Electronics, spent.electronics)] {
             for _ in 0..count {
                 self.campaign.use_spare(spare).expect("the bay spends only what is in stock");

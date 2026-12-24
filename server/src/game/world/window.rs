@@ -23,9 +23,8 @@ use crate::game::cutter::Material;
 use crate::game::mid_belt;
 use crate::game::rocks::RockEvent;
 use crate::protocol::{
-    BoardLine, BoardNote, BoardState, CrewVotes, DepartureLine, DepartureState, DockPhase, Hold, LeaveReason, Line,
-    MissionPhase, MissionState, PlayerId, Resource, ServerMsg, Standing, Tonnes, WaitChange, WaitLine, WaitPreview,
-    WaitRecord,
+    BoardLine, BoardNote, BoardState, DepartureLine, DepartureState, DockPhase, Hold, LeaveReason, Line, MissionPhase,
+    MissionState, PlayerId, Resource, ServerMsg, Standing, Tonnes, WaitChange, WaitLine, WaitPreview, WaitRecord,
 };
 
 /// The stop an expedition starts at, and goes round until the stops after it
@@ -64,21 +63,10 @@ pub(super) fn begin_stop(campaign: &mut Campaign, scale: f64) -> StagePlan {
 }
 
 /// The next stop as it would begin now, from the shop.
-#[allow(dead_code)] // For the shop's briefing, which is not built yet.
 pub(super) fn next_stop(campaign: &Campaign, scale: f64) -> StagePlan {
     let mut plan = campaign.plan().expect("the shop is open");
     mid_belt::adjust(&mut plan, scale);
     plan
-}
-
-/// Sends the Meridian on to the stop the game goes round. Water short of the
-/// leg is settled first (`choose_for_the_crew`), if a save caught the campaign there.
-pub(super) fn go_on(campaign: &mut Campaign) {
-    if campaign.phase() == Phase::Choosing {
-        let loan = campaign.choose(FailureChoice::ShieldLoan);
-        loan.or_else(|_| campaign.choose(FailureChoice::LongWayRound)).expect("one of the two was offered");
-    }
-    campaign.visit(STOP);
 }
 
 /// The projects `after` knows and `before` didn't, in the order they finished.
@@ -134,7 +122,7 @@ impl World {
     /// Puts a wait of `days` on the board, as `player`'s vote for it. Returns
     /// the days it would run, or `None` if refused.
     pub fn propose_wait(&mut self, player: PlayerId, days: f64) -> Option<f64> {
-        if !self.players.contains_key(&player) {
+        if !self.players.contains_key(&player) || !self.mission.on_station() {
             return None;
         }
         self.touch(player);
@@ -148,7 +136,8 @@ impl World {
     /// Votes for the wait on the board, or withdraws. Returns whether anything changed.
     pub fn vote_wait(&mut self, player: PlayerId, yes: bool) -> bool {
         self.touch(player);
-        let changed = self.players.contains_key(&player) && self.mission.window.vote_wait(player, yes);
+        let open = self.players.contains_key(&player) && self.mission.on_station();
+        let changed = open && self.mission.window.vote_wait(player, yes);
         if changed && yes {
             self.renew_vote.vote(player, false);
         }
@@ -158,7 +147,8 @@ impl World {
     /// Votes to leave, or withdraws. Returns whether anything changed.
     pub fn vote_leave(&mut self, player: PlayerId, yes: bool) -> bool {
         self.touch(player);
-        let changed = self.players.contains_key(&player) && self.mission.window.vote_leave(player, yes);
+        let open = self.players.contains_key(&player) && self.mission.on_station();
+        let changed = open && self.mission.window.vote_leave(player, yes);
         if changed && yes {
             self.renew_vote.vote(player, false);
         }
@@ -220,6 +210,9 @@ impl World {
 
     /// HOOK. Rows under the board's lines. A system adds its own here.
     fn board_notes(&self) -> Vec<BoardNote> {
+        if self.mission.phase == MissionPhase::Shop {
+            return self.repair_notes();
+        }
         let mut notes = Vec::new();
         let mut note = |label: &str, value: String, detail: &str, caution: bool| {
             notes.push(BoardNote { label: label.into(), value, detail: detail.into(), caution });
@@ -243,6 +236,9 @@ impl World {
         let loan = plan.owed.water * TONNES_PER_KILOTONNE;
         if loan > 0.0 {
             note("Shield loan", format!("{loan:.0} t"), "borrowed water, added to today's water target", false);
+        }
+        if self.campaign.research_queue().is_empty() {
+            note("Research", "nothing queued".into(), "waits and the leg ahead pass without research; press U", true);
         }
         notes.extend(self.repair_notes());
         notes
@@ -291,6 +287,7 @@ impl World {
             mid_belt::loose_ice(self.mission.window.plan(), self.quota_scale, skip.from_day, skip.days);
         self.spread_belt(skip.spread);
         let researched = self.campaign.research_days(skip.days).expect("a stop is under way");
+        self.campaign_changed();
 
         let (after, plan) = (self.held(), self.mission.window.plan());
         let rise = |line| plan.target(line, skip.from_day + skip.days) - plan.target(line, skip.from_day);
@@ -347,28 +344,20 @@ impl World {
     fn leave(&mut self, outcome: &Outcome) {
         self.stow_tugs();
         self.mission.departure = Some(settle(&mut self.campaign, outcome));
-        go_on(&mut self.campaign);
-        self.fit_out();
+        self.campaign.visit(STOP);
+        self.campaign_changed();
         self.start_departure();
+    }
+
+    /// Everyone connected, and those of them who are idle.
+    pub(super) fn roll_call(&self) -> (Vec<PlayerId>, Vec<PlayerId>) {
+        let idle = self.players.iter().filter(|(_, p)| p.is_idle()).map(|(&id, _)| id).collect();
+        (self.players.keys().copied().collect(), idle)
     }
 
     /// Water the tugs' propellant takes out of the tanks, kt. `QUOTA_SCALE`
     /// scales it like the rest of the water line, so a quick game keeps the
     /// same shape.
-    /// Everyone connected, and those of them who are idle.
-    fn roll_call(&self) -> (Vec<PlayerId>, Vec<PlayerId>) {
-        let idle = self.players.iter().filter(|(_, p)| p.is_idle()).map(|(&id, _)| id).collect();
-        (self.players.keys().copied().collect(), idle)
-    }
-
-    fn crew_votes(&self) -> CrewVotes {
-        CrewVotes {
-            start: Vec::new(),
-            new_expedition: self.renew_vote.votes(),
-            count_held: self.renew_vote.count_held(),
-        }
-    }
-
     fn propellant_water(&self, propellant: f64) -> f64 {
         propellant * self.quota_scale / TONNES_PER_KILOTONNE
     }
@@ -791,7 +780,7 @@ mod tests {
         assert!(left.lines.iter().all(|l| l.standing == Standing::BetweenFloorAndTarget && l.surplus == 0.0));
         assert!((left.lines[1].owed - 30.0).abs() < 1e-9);
 
-        step_until(&mut world, 60.0, |w| w.mission.on_station());
+        fly_on(&mut world);
         world.step(DT);
         let board = world.board_state();
         assert!((board.lines[0].target - 375.0).abs() < 1e-2 && (board.lines[1].target - 150.0).abs() < 1e-9);
@@ -809,7 +798,7 @@ mod tests {
         world.vote_leave(P2, true);
         world.step(DT);
         assert!((world.mission.departure.as_ref().unwrap().lines[1].surplus - 40.0).abs() < 1e-9);
-        step_until(&mut world, 60.0, |w| w.mission.on_station());
+        fly_on(&mut world);
         assert!((held(&world, Line::NickelIron) - 40.0).abs() < 1e-9);
         assert_eq!(world.board_state().day, 0.0, "on time");
     }
@@ -846,7 +835,7 @@ mod tests {
         let left = world.mission.departure.clone().unwrap();
         assert!((left.late_days - 32.5).abs() < 0.1, "{left:?}");
         assert!((left.shield_loan - 119.0).abs() < 0.1, "the loan tops the tanks up to the day-0 water");
-        step_until(&mut world, 60.0, |w| w.mission.on_station());
+        fly_on(&mut world);
         let board = world.board_state();
         assert!((board.day - left.late_days).abs() < 1e-3 && board.spread > 1.9);
         let nearest = world.rocks.parents().map(|(_, r)| r.position.length()).fold(f64::INFINITY, f64::min);

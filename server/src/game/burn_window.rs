@@ -217,6 +217,11 @@ impl BurnWindow {
         &self.plan
     }
 
+    /// Adds `lines` to what this stop owes: its targets rise, its floors don't.
+    pub fn owe(&mut self, lines: Lines) {
+        self.plan.owed += lines;
+    }
+
     pub fn day(&self) -> f64 {
         self.day
     }

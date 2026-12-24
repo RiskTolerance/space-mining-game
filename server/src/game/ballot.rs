@@ -2,7 +2,6 @@
 //! (burn_window.rs): everyone who isn't idle has to agree, a solo player
 //! decides alone, nothing passes while the whole crew is idle, and nothing
 //! passes for a few seconds after a player drops out of a vote.
-#![allow(dead_code)] // The shop that reads the rest isn't built yet.
 
 use std::collections::BTreeSet;
 

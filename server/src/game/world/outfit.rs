@@ -5,7 +5,6 @@
 //!
 //! [`effects`] words the difference between two loadouts for the shop's cards,
 //! from the same numbers the tug flies on.
-#![allow(dead_code)] // The shop that reads the rest isn't built yet.
 
 use super::World;
 use super::flight::{EXHAUST_SPEED, MAIN_THRUST};
@@ -176,4 +175,57 @@ pub(super) fn effects(without: &Loadout, with: &Loadout) -> Vec<EffectRow> {
             cost: (after.value > before.value) == after.lower,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::campaign::{Campaign, ResearchId, UpgradeId};
+
+    /// What `id`'s card says for a stock expedition: label, before, after, and
+    /// whether it is a price paid.
+    fn rows(id: UpgradeId) -> Vec<(String, String, String, bool)> {
+        let (without, with) = Campaign::new().compare_upgrade(id);
+        effects(&without, &with).into_iter().map(|r| (r.label, r.from, r.to, r.cost)).collect()
+    }
+
+    fn row(id: UpgradeId, label: &str) -> (String, String, bool) {
+        let row = rows(id).into_iter().find(|r| r.0 == label);
+        let (_, from, to, cost) = row.unwrap_or_else(|| panic!("{id:?} says nothing of {label:?}: {:?}", rows(id)));
+        (from, to, cost)
+    }
+
+    #[test]
+    fn a_card_shows_the_numbers_the_tug_flies_on() {
+        let shown = |from: &str, to: &str, cost| (from.to_string(), to.to_string(), cost);
+        assert_eq!(row(UpgradeId::Cutter400, "Beam power"), shown("150", "400 kW", false));
+        assert_eq!(row(UpgradeId::Cutter400, "Tug, tanks empty"), shown("27.0", "28.5 t", true));
+        assert_eq!(row(UpgradeId::Cutter1000, "Beam power"), shown("400", "1000 kW", false));
+        assert_eq!(row(UpgradeId::Head2um, "Ice kept from each block"), shown("85", "100%", false));
+        assert_eq!(row(UpgradeId::Optics, "Laser window fouls at"), shown("100", "40% of stock", false));
+        assert_eq!(row(UpgradeId::Optics, "Beam time"), shown("100", "90%", true));
+        assert_eq!(row(UpgradeId::Floodlights, "Scans a rock from"), shown("100", "600 m", false));
+        assert_eq!(row(UpgradeId::TugTankage, "Tug propellant"), shown("18", "26 t", false));
+        assert!(row(UpgradeId::TugTankage, "Acceleration, tanks full").2, "a heavier tug is slower");
+        assert!(!rows(UpgradeId::Head2um).iter().any(|r| r.0.contains("nickel-iron")), "the stock head cuts metal");
+    }
+
+    #[test]
+    fn know_how_that_only_unlocks_parts_shows_no_numbers() {
+        let campaign = Campaign::new();
+        for (id, does_something) in
+            [(ResearchId::Machining, false), (ResearchId::PulsedMode, true), (ResearchId::DriveTuning, true)]
+        {
+            let (without, with) = campaign.compare_research(id);
+            assert_eq!(!effects(&without, &with).is_empty(), does_something, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn an_open_metal_gap_takes_a_third_of_the_radiators() {
+        let mut loadout = Loadout::stock();
+        let whole = systems_fit(&loadout).radiator_rejection;
+        loadout.radiator_panels_down = 1;
+        assert!((systems_fit(&loadout).radiator_rejection / whole - 2.0 / 3.0).abs() < 1e-9);
+    }
 }

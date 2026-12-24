@@ -163,6 +163,7 @@ Server environment variables:
 | `RUST_LOG`        | `server=debug,tower_http=info` | Log filter                                                                                                                               |
 | `FIELD_SEED`      | the clock                      | Seed for the first asteroid belt (each new stop adds one)                                                                                |
 | `QUOTA_SCALE`     | `1`                            | Multiplies every amount on the departure board. Try `0.05` for a quick solo run                                                          |
+| `CAMPAIGN_SAVE`   | `saves/campaign.json`          | The file the expedition is saved in. A saved expedition keeps the `QUOTA_SCALE` it began with                                            |
 | `FAULT_DRILL`     | none                           | Faults to plant in each tug one after another, in place of the random ones: `film,short:sensors,leak:1:5` (`Director::drill` lists them) |
 | `ALLOWED_ORIGINS` | none                           | Comma-separated page origins allowed to open the WebSocket besides the server's own host and loopback (for a client hosted elsewhere)    |
 

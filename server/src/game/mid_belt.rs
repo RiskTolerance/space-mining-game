@@ -11,7 +11,6 @@
 //! stop runs on the campaign's own plan. Every other number (the window's
 //! length, the swarm's drift, how water's target rises) is already the
 //! campaign's.
-#![allow(dead_code)] // The shop that reads the rest isn't built yet.
 
 use super::burn_window::TONNES_PER_KILOTONNE;
 use super::campaign::{Cost, Line, Lines, ResearchId, Spare, StageId, StagePlan, UpgradeId};

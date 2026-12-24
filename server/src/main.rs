@@ -19,7 +19,7 @@ use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
-use crate::game::{Director, GameHandle, WorldConfig};
+use crate::game::{Director, GameHandle, WorldConfig, saves};
 use crate::protocol::PlayerId;
 
 #[derive(Clone)]
@@ -47,6 +47,9 @@ struct Config {
     seed: u64,
     /// `QUOTA_SCALE`, default 1. Multiplies every amount on the departure board.
     quota_scale: f64,
+    /// `CAMPAIGN_SAVE`, default `saves/campaign.json`. The file the expedition
+    /// is saved in.
+    save: PathBuf,
     /// `FAULT_DRILL`, default none. Plants these faults in each tug, one after
     /// another, in place of the random ones: see `Director::drill`.
     drill: Option<Director>,
@@ -60,6 +63,7 @@ impl Config {
     fn from_env() -> anyhow::Result<Self> {
         let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
         let static_dir = std::env::var("STATIC_DIR").unwrap_or_else(|_| "client/dist".into());
+        let save = std::env::var("CAMPAIGN_SAVE").unwrap_or_else(|_| "saves/campaign.json".into());
         let seed = match std::env::var("FIELD_SEED") {
             Ok(seed) => seed.parse().with_context(|| format!("invalid FIELD_SEED {seed:?}"))?,
             Err(_) => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
@@ -83,6 +87,7 @@ impl Config {
             allowed_origins,
             addr: addr.parse().with_context(|| format!("invalid BIND_ADDR {addr:?}"))?,
             static_dir: static_dir.into(),
+            save: save.into(),
             seed,
             quota_scale,
             drill,
@@ -97,8 +102,12 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env()?;
-    let (game, game_task) =
-        game::spawn(WorldConfig { seed: config.seed, quota_scale: config.quota_scale }, config.drill);
+    // Before the save is touched: a second server on the same port stops here.
+    let listener = TcpListener::bind(config.addr).await.with_context(|| format!("binding {}", config.addr))?;
+    let (saved, saving) = saves::open(config.save);
+    let (saver, writer) = saving.unzip();
+    let world = WorldConfig { seed: config.seed, quota_scale: config.quota_scale };
+    let (game, mut game_task) = game::spawn(world, config.drill, saved, saver);
     let state = AppState {
         game,
         next_player_id: Arc::new(AtomicU32::new(1)),
@@ -113,7 +122,6 @@ async fn main() -> anyhow::Result<()> {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let listener = TcpListener::bind(config.addr).await.with_context(|| format!("binding {}", config.addr))?;
     info!("listening on http://{} (serving client from {})", listener.local_addr()?, config.static_dir.display());
 
     // Snapshots are smaller than a TCP segment; without TCP_NODELAY one can
@@ -124,13 +132,22 @@ async fn main() -> anyhow::Result<()> {
         }
     });
     let server = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
-    tokio::select! {
-        result = server.into_future() => result?,
+    let result = tokio::select! {
+        result = server.into_future() => result.map_err(anyhow::Error::from),
         // The loop never returns on its own, so this means it panicked. Exit
         // rather than keep accepting players into a world that's gone.
-        result = game_task => anyhow::bail!("game loop stopped: {result:?}"),
+        result = &mut game_task => Err(anyhow::anyhow!("game loop stopped: {result:?}")),
+    };
+    // The loop holds the save writer's queue, so it has to go before the
+    // writer finishes what it was handed.
+    game_task.abort();
+    if !game_task.is_finished() {
+        let _ = game_task.await;
     }
-    Ok(())
+    if let Some(writer) = writer {
+        writer.finish();
+    }
+    result
 }
 
 async fn shutdown_signal() {

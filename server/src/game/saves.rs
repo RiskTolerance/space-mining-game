@@ -194,8 +194,10 @@ mod tests {
         let folder = folder("unreadable");
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join("campaign.json");
-        let old_version = sample(1).to_json().replace("\"version\": ", "\"version\": 9");
-        for (i, text) in ["{ half a sa", "", "null", old_version.as_str()].into_iter().enumerate() {
+        let version = |n: u32| sample(1).to_json().replace("\"version\": 4", &format!("\"version\": {n}"));
+        let (older, newer) = (version(3), version(5));
+        assert!(older != newer);
+        for (i, text) in ["{ half a sa", "", "null", &older, &newer].into_iter().enumerate() {
             fs::write(&path, text).unwrap();
             let (loaded, saving) = open(path.clone());
             assert_eq!(loaded, None, "{text:?}");
