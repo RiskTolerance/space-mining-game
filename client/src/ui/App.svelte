@@ -71,8 +71,8 @@
       settings={ui.settings}
       renderSize={hud.renderSize}
       nativeSize={hud.nativeSize}
-      onchange={(change) => ui.updateSettings(change)}
-      onclose={() => (ui.showSettings = false)}
+      onchange={(change) => ui.act({ kind: "settings", change })}
+      onclose={() => ui.act({ kind: "closePanel", panel: "settings" })}
     />
   {/if}
 </div>

@@ -17,6 +17,10 @@ export default defineConfig({
       "/ws": { target: GAME_SERVER, ws: true },
     },
   },
+  // Tests cover pure logic only; they run in Node, with no DOM or WebGL.
+  test: {
+    include: ["src/**/*.test.ts"],
+  },
   build: {
     // three.js alone is ~550 kB minified; don't warn about it.
     chunkSizeWarningLimit: 1000,

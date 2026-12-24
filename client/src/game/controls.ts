@@ -1,13 +1,11 @@
 import { Vector3 } from "three";
 
 import { boostHeld, firingHeld, type Keyboard, movementAxes } from "../input/keyboard";
-import type { CutterJob } from "../net/protocol/CutterJob";
 import type { Vec3 } from "../net/protocol/Vec3";
-import { holder, otherSeat, SEATS } from "./crew";
+import type { UiAction } from "../ui/actions";
 import { CutterInput, type CutterSettings, settingsChanged } from "./cutter";
 import type { Look } from "./look";
 import type { Session, Situation } from "./session";
-import type { Target } from "./targeting";
 
 interface SentInput {
   thrust: Vec3;
@@ -26,22 +24,28 @@ export interface Intent {
   readonly aim: Vector3;
 }
 
-/** The keys pressed since the last frame that ask for something once. */
-export interface Presses {
-  switchSeat: boolean;
-  changeTug: boolean;
-  toggleAssist: boolean;
-  scan: boolean;
-  /** Which scanned block was picked, or -1. */
-  pick: number;
-  toggleAuto: boolean;
-  stop: boolean;
-  despin: boolean;
-}
+/**
+ * Keys that ask for something once per press. Held keys (thrust, burn, the
+ * beam's trigger and knobs) are read in `fly` and `cut`.
+ */
+const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
+  Escape: { kind: "back" },
+  Backquote: { kind: "toggleDebug" },
+  Tab: { kind: "switchSeat" },
+  KeyT: { kind: "changeTug" },
+  KeyX: { kind: "assist" },
+  KeyF: { kind: "scan" },
+  Digit1: { kind: "cutBlock", block: 0 },
+  Digit2: { kind: "cutBlock", block: 1 },
+  Digit3: { kind: "cutBlock", block: 2 },
+  KeyC: { kind: "autoCutter" },
+  Backspace: { kind: "stopCut" },
+  KeyG: { kind: "despin" },
+};
 
 /**
- * Turns keys and the seat they're pressed in into messages for the server:
- * flight input, the cutter's settings and jobs, and seat changes.
+ * Turns the keys and the seat they're pressed in into flight input and the
+ * cutter's settings for the server, and presses into actions.
  */
 export class Controls {
   readonly intent: Intent = { thrust: new Vector3(), aim: new Vector3() };
@@ -72,48 +76,35 @@ export class Controls {
   }
 
   /**
-   * Lets go of every control at once and tells the server straight away. Used
-   * when the tab loses focus or is hidden: the frame loop that normally sends
-   * input stops in a hidden tab, which would leave the tug burning.
+   * Lets go of every control at once, the beam's trigger included, and tells
+   * the server straight away. Used when a panel or text field takes the
+   * keyboard, and when the tab loses focus or is hidden: the frame loop that
+   * normally sends input stops in a hidden tab, which would leave the tug
+   * burning.
    */
   release(): void {
     this.keys.releaseAll();
+    const now = performance.now();
     if (this.session.send({ type: "input", ...NO_INPUT })) {
       this.lastInput = NO_INPUT;
-      this.lastInputAt = performance.now();
+      this.lastInputAt = now;
+    }
+    this.cutter.firing = false;
+    if (this.lastCutter?.firing) {
+      const settings = { ...this.lastCutter, firing: false };
+      if (this.session.send({ type: "cutter", ...settings })) {
+        this.lastCutter = settings;
+        this.lastCutterAt = now;
+      }
     }
   }
 
-  /** Read every frame, so a press can't linger until the next time it's allowed. */
-  takePresses(): Presses {
-    const pressed = (code: string) => this.keys.wasPressed(code);
-    return {
-      switchSeat: pressed("Tab"),
-      changeTug: pressed("KeyT"),
-      toggleAssist: pressed("KeyX"),
-      scan: pressed("KeyF"),
-      pick: ["Digit1", "Digit2", "Digit3"].findIndex(pressed),
-      toggleAuto: pressed("KeyC"),
-      stop: pressed("Backspace"),
-      despin: pressed("KeyG"),
-    };
-  }
-
-  /** Flight assist and seat changes. */
-  crew(presses: Presses, { me, myShip, ships, canPilot }: Situation): void {
-    if (presses.toggleAssist && canPilot && myShip) {
-      // The tug holds the setting, so this works from whatever is in force now.
-      this.session.send({ type: "assist", on: !myShip.assist });
-    }
-    if (me && presses.switchSeat) {
-      this.session.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
-    }
-    if (me && presses.changeTug) {
-      // The server refuses unless both tugs are at the Meridian.
-      const other = ships.find((s) => s.id !== me.ship);
-      const seat = other && SEATS.find((s) => holder(other, s) === null);
-      if (other && seat) this.session.send({ type: "takeSeat", ship: other.id, seat });
-    }
+  /**
+   * What the keys pressed since the last frame ask for. Read every frame, so
+   * a press can't linger until the next time it's allowed.
+   */
+  takeActions(): UiAction[] {
+    return this.keys.takePressed().flatMap((code) => KEY_ACTIONS[code] ?? []);
   }
 
   /**
@@ -157,36 +148,18 @@ export class Controls {
   }
 
   /**
-   * The cutter: scan, pick a block, and run the beam (or hand it to the
-   * auto-cutter). `notches` is how far the wheel turned since the last frame,
-   * and `eye` where the player looks from (world).
+   * Runs the beam by hand while the auto-cutter doesn't have it. `notches` is
+   * how far the wheel turned since the last frame, and `eye` where the player
+   * looks from (world).
    */
-  cut(
-    now: number,
-    dt: number,
-    presses: Presses,
-    notches: number,
-    s: Situation,
-    target: Target | null,
-    eye: Vector3,
-  ): void {
-    const { myShip, rules, scan } = s;
+  cut(now: number, dt: number, notches: number, s: Situation, eye: Vector3): void {
+    const { myShip, rules } = s;
     if (myShip) this.cutter.follow(myShip.cutting);
     if (!s.flying || !s.canCut || !myShip || !rules) {
       this.lastCutter = null;
       return;
     }
     const cutting = myShip.cutting;
-    const job = (j: CutterJob) => this.session.send({ type: "cutterJob", job: j });
-    if (presses.scan && target?.inRange && target.inArc) {
-      job({ kind: "scan", rock: target.asteroid.id });
-    }
-    const plan = presses.pick >= 0 ? scan?.blocks[presses.pick] : undefined;
-    if (plan && scan) job({ kind: "kerf", rock: scan.rock, block: presses.pick });
-    if (presses.toggleAuto) job({ kind: "auto", on: !cutting.auto });
-    if (presses.stop && cutting.mode !== "idle") job({ kind: "stop" });
-    if (presses.despin && myShip.catch) job({ kind: "despin", block: myShip.catch.block });
-
     if (cutting.auto) return;
     if (s.me?.seat === "cutter") this.cutter.adjust(this.keys, dt, notches, rules.cutter);
     this.cutter.firing = firingHeld(this.keys);

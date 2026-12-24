@@ -52,15 +52,15 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 
 ## Commands
 
-|                           |                                                                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `bun run dev`             | Server + client with hot reload (client only; restart the server for Rust changes)                                                   |
-| `bun run check`           | Rust format check, tests and clippy, `vp check` (format, lint, type check), svelte-check, and that the rock surface table is current |
-| `bunx vp check --fix`     | Auto-fix formatting and fixable lint issues                                                                                          |
-| `bun run gen:protocol`    | Regenerate the TypeScript protocol types from Rust                                                                                   |
-| `bun run gen:rock-shapes` | Regenerate the server's table of asteroid surfaces from the client's rock shapes                                                     |
-| `bun run build`           | Release server binary + client bundle in `client/dist`                                                                               |
-| `bun run start`           | Run the release server; it serves `client/dist` at http://localhost:3000                                                             |
+|                           |                                                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run dev`             | Server + client with hot reload (client only; restart the server for Rust changes)                                                                       |
+| `bun run check`           | Rust format check, tests and clippy, `vp check` (format, lint, type check), svelte-check, the client's tests, and that the rock surface table is current |
+| `bunx vp check --fix`     | Auto-fix formatting and fixable lint issues                                                                                                              |
+| `bun run gen:protocol`    | Regenerate the TypeScript protocol types from Rust                                                                                                       |
+| `bun run gen:rock-shapes` | Regenerate the server's table of asteroid surfaces from the client's rock shapes                                                                         |
+| `bun run build`           | Release server binary + client bundle in `client/dist`                                                                                                   |
+| `bun run start`           | Run the release server; it serves `client/dist` at http://localhost:3000                                                                                 |
 
 ## Toolchain
 

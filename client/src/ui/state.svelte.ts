@@ -8,7 +8,10 @@ import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
+import { ActionQueue, type PanelName, type UiAction } from "./actions";
 import { loadSettings, saveSettings, type Settings } from "./settings";
+
+export type { PanelName, UiAction };
 
 // The protocol types the components read, so they import game state from
 // here and nowhere in net/.
@@ -31,8 +34,9 @@ export type { MissionState, PlayerId, PlayerState, Rules, ScanState, Seat, ShipS
  * game never touches the DOM. Fields are `$state.raw`: they're replaced
  * wholesale rather than mutated, which keeps updates cheap (no deep proxies).
  *
- * `settings` runs the other way: the settings panel changes it (through a
- * callback from `App`) and the game reads it each frame.
+ * `act` runs the other way: a component asks the game for something with a
+ * `UiAction`, and the game loop carries it out on its next frame
+ * (game/actions.ts).
  */
 export class Ui {
   /** Game state for the panels. Refreshed ~10 times a second so numbers are readable. */
@@ -40,12 +44,29 @@ export class Ui {
   /** Screen-space markers over the 3D view. Refreshed every frame. */
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
-  showSettings = $state(false);
+  /** The open panels that take the keyboard and mouse, the one in front last. */
+  panels = $state.raw<readonly PanelName[]>([]);
   /** Whether the mouse is captured for looking around (a click on the view takes it). */
   pointerLocked = $state(false);
   settings = $state.raw<Settings>(loadSettings());
 
-  /** Applies a change and saves it, so it survives a reload. */
+  private readonly actions = new ActionQueue<UiAction>();
+
+  /** Asks the game for `action`. */
+  act(action: UiAction): void {
+    this.actions.push(action);
+  }
+
+  /** For the game loop: the actions asked for since the last call. */
+  takeActions(): readonly UiAction[] {
+    return this.actions.take();
+  }
+
+  get showSettings(): boolean {
+    return this.panels.includes("settings");
+  }
+
+  /** Applies a change and saves it, so it survives a reload. The game loop calls this. */
   updateSettings(change: Partial<Settings>): void {
     this.settings = { ...this.settings, ...change };
     saveSettings(this.settings);

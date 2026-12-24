@@ -2,11 +2,13 @@ import "./style.css";
 
 import { mount } from "svelte";
 
+import { Actions } from "./game/actions";
 import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, hudState, markerInput } from "./game/hud";
 import { Session } from "./game/session";
 import { findTarget } from "./game/targeting";
+import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
 import { loadModel } from "./render/models";
@@ -14,7 +16,7 @@ import { View } from "./render/view";
 import App from "./ui/App.svelte";
 import { buildMarkers } from "./ui/markers";
 import { bloomLevel, renderPixels } from "./ui/settings";
-import { Ui } from "./ui/state.svelte";
+import { type PanelName, Ui } from "./ui/state.svelte";
 
 /** HUD numbers refresh this often so they're readable; markers track every frame. */
 const HUD_REFRESH_MS = 100;
@@ -44,9 +46,21 @@ loadModel("meridian")
 const ui = new Ui();
 mount(App, { target: element("ui"), props: { ui } });
 
-const keys = new Keyboard(window);
-// The mouse is for looking; while a menu is open it's for the menu.
-const pointer = new Pointer(view.canvas, () => !ui.showSettings);
+// Who has the keyboard and mouse. Whatever takes them from flying also lets
+// go of the tug's controls.
+const focus = new InputFocus<PanelName>((was) => {
+  ui.panels = focus.panels;
+  if (was === "flying" && focus.state !== "flying") {
+    controls.release();
+    pointer.suspend();
+  } else if (was !== "flying" && focus.state === "flying") {
+    pointer.resume();
+  }
+});
+document.addEventListener("focusin", () => syncTyping(focus));
+const keys = new Keyboard(window, (code) => gameHears(focus.state, code));
+const pointer = new Pointer(view.canvas, () => focus.state === "flying");
+
 const head = new Head();
 const session = new Session(serverUrl(), (rules) => {
   view.setRules(rules);
@@ -54,6 +68,7 @@ const session = new Session(serverUrl(), (rules) => {
   head.reset();
 });
 const controls = new Controls(keys, head.look, session);
+const actions = new Actions(session, ui, focus, pointer);
 session.connect();
 
 window.addEventListener("blur", () => controls.release());
@@ -65,26 +80,25 @@ document.addEventListener("visibilitychange", () => {
 if (import.meta.env.DEV) {
   const { field, snapshots } = session;
   const { look, attitude } = head;
-  Object.assign(window, { game: { view, field, snapshots, keys, look, attitude, session, ui } });
+  Object.assign(window, {
+    game: { view, field, snapshots, keys, look, attitude, session, ui, focus, pointer },
+  });
 }
 
 let lastHudAt = -Infinity;
 
 view.start((dt, now) => {
-  if (keys.wasPressed("Backquote")) ui.showDebug = !ui.showDebug;
-  if (keys.wasPressed("Escape")) ui.showSettings = !ui.showSettings;
-  if (ui.showSettings) pointer.release();
+  syncTyping(focus);
+  // The browser can grant the mouse late, after a panel has taken it.
+  if (focus.state !== "flying") pointer.release();
   if (ui.pointerLocked !== pointer.locked) ui.pointerLocked = pointer.locked;
   view.setMaxRenderPixels(renderPixels(ui.settings.resolution));
   const bloom = bloomLevel(ui.settings.bloom);
   view.setBloom(bloom.strength, bloom.glare);
   view.setLighting(ui.settings.lighting);
-  const presses = controls.takePresses();
-  const notches = pointer.takeNotches();
 
   const s = session.situation(now);
   const { me, ownShip } = s;
-  controls.crew(presses, s);
   head.update(dt, s, session, controls.intent, pointer.take());
 
   view.sync(
@@ -107,8 +121,12 @@ view.start((dt, now) => {
   const target = findTarget(s, session.field, head.look, (rock, from) =>
     view.rock(rock)?.surface(from),
   );
+  for (const action of [...controls.takeActions(), ...ui.takeActions()]) {
+    actions.perform(action, s, target);
+  }
   controls.fly(now, s);
-  controls.cut(now, dt, presses, notches, s, target, view.cameraWorld());
+  const notches = pointer.takeNotches();
+  controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.cameraWorld());
 
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);
