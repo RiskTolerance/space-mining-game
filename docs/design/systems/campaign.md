@@ -98,7 +98,7 @@ An empty server never resets the campaign. The world runs on for a minute, so a 
 
 ### The shop's screen
 
-`client/src/ui/shop/ShopPanel.svelte` puts `ShopView.svelte` over the view, and the wording and arithmetic are in `client/src/game/shop.ts`. The upgrades are one table, with what the Meridian has in its first row and the prices under it; amounts the crew can't cover are yellow. The panel below says what the chosen upgrade or project makes better and worse, its price, and each reason it can't be bought. Beside the table stand the research queue, the spares, the next stop and the vote. **↑ ↓** choose, **E** buys or queues, **G** votes to start, and **U** closes and opens the screen. **U** on the departure board opens the screen too, and closing the screen returns to the board. Everything fits 1280 × 720 without scrolling.
+`client/src/ui/shop/ShopPanel.svelte` puts `ShopView.svelte` over the view, and the wording and arithmetic are in `client/src/game/shop.ts`. The upgrades are one table, with what the Meridian has in its first row and the prices under it; amounts the crew can't cover are yellow. The panel below says what the chosen upgrade or project makes better and worse, its price, and each reason it can't be bought. Beside the table stand the research queue, the spares, the next stop and the vote. **↑ ↓** choose, **E** buys or queues, **G** votes to start, and **U** closes and opens the screen. **U** on the departure board opens the screen too, and closing the screen returns to the board. Everything fits 1280 × 720 without scrolling, except when the vote for a new expedition is open while both tugs wait for repairs.
 
 ## What it models
 
