@@ -35,9 +35,9 @@
         <thead class="label text-dim">
           <tr class="[&>th]:pb-1 [&>th]:font-normal">
             <th class="w-[24%] text-left" scope="col">Ice faces</th>
-            <th scope="col">Loose</th>
-            <th scope="col">Away</th>
-            <th scope="col">Ice left</th>
+            <th class="w-[13%]" scope="col">Loose</th>
+            <th class="w-[13%]" scope="col">Away</th>
+            <th class="w-[14%] pr-5" scope="col">Ice left</th>
             {#if preview}
               <th class="border-l border-line text-accent" scope="col">
                 Gives in {dayCount(preview.days)}
@@ -52,7 +52,7 @@
               <th class="text-left font-normal text-(--res)" scope="row">F{face.number}</th>
               <td>{Math.round(face.loose * 100)}%</td>
               <td>{formatDistance(face.distance)}</td>
-              <td>{formatIce(face.left)}</td>
+              <td class="pr-5">{formatIce(face.left)}</td>
               {#if preview}
                 <td class="border-l border-line">{formatIce(preview.faces[i] ?? 0)}</td>
               {/if}
