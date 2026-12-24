@@ -110,6 +110,8 @@ export interface Shot {
   /** How wide the picture is, in degrees, and its width ÷ height. */
   width: number;
   aspect: number;
+  /** How far the picture is turned up from where the anchor points, in degrees. */
+  tilt: number;
   /** Where the picture goes, in linear light. */
   target: THREE.WebGLRenderTarget;
 }
@@ -617,6 +619,7 @@ export class View {
     camera.position.copy(at.position).applyQuaternion(from.orientation);
     camera.position.add(from.position).sub(this.origin);
     camera.quaternion.copy(from.orientation).multiply(at.quaternion);
+    camera.rotateX(THREE.MathUtils.degToRad(shot.tilt));
     camera.updateMatrixWorld();
 
     const body = this.ownTug && this.ships.body(this.ownTug.id);

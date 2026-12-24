@@ -146,10 +146,10 @@ export class CabDisplay {
     if (this.camera.label(feed, byHand)) return true;
     const due = feed !== this.pictured || now - this.picturedAt >= 1000 / rate;
     if (!due) return false;
-    const { on, width } = FEEDS[feed];
+    const { on, width, tilt = 0 } = FEEDS[feed];
     this.camera.prepare(focal, focused);
     const { target, aspect } = this.camera;
-    if (!this.view.film({ anchor: feed, on, width, aspect, target })) return false;
+    if (!this.view.film({ anchor: feed, on, width, tilt, aspect, target })) return false;
     this.pictured = feed;
     this.picturedAt = now;
     return true;

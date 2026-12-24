@@ -10,12 +10,15 @@ export interface Feed {
   on: "tug" | "meridian";
   /** How wide the picture is, in degrees. */
   width: number;
+  /** How far the picture is turned up from where the anchor points, in degrees; not at all if left out. */
+  tilt?: number;
 }
 
 export const FEEDS: Record<FeedName, Feed> = {
   CamDock: { title: "DOCKING CAMERA", on: "tug", width: 70 },
-  // As wide as it takes to hold the capture point over the deck with both stow places.
-  CamDeck: { title: "DECK CAMERA", on: "tug", width: 91 },
+  // Turned up until the capture point is in the middle, and wide enough for both stow places and a
+  // block that comes in from 40 m to starboard.
+  CamDeck: { title: "DECK CAMERA", on: "tug", width: 116, tilt: 24 },
   CamHead: { title: "HEAD CAMERA", on: "tug", width: 40 },
   CamBay: { title: "MERIDIAN · BAY", on: "meridian", width: 80 },
   CamMouth: { title: "MERIDIAN · BAY MOUTH", on: "meridian", width: 80 },

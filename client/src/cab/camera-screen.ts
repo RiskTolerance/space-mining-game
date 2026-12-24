@@ -120,7 +120,7 @@ export class CameraScreen {
       });
     }
     const [x, y, arm] = [width / 2, height / 2, 16];
-    if (feed === "CamDock" || feed === "CamHead") {
+    if (feed === "CamDock" || feed === "CamHead" || feed === "CamDeck") {
       for (const side of [-1, 1]) {
         ink.line([x + side * 8, y, x + side * (8 + arm), y], INK.ink, WEIGHT.thin);
         ink.line([x, y + side * 8, x, y + side * (8 + arm)], INK.ink, WEIGHT.thin);
