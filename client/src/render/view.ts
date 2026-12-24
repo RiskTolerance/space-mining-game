@@ -402,7 +402,8 @@ export class View {
     );
     this.bay.sync(mothership, ships, this.camera, this.origin);
     this.asteroids.sync(state.field, frame?.tick ?? 0, state.tickSeconds);
-    this.decks.sync(this.renderer, ships, states, own ? own.id : null, dt);
+    const eye = this.cameraWorld(new THREE.Vector3());
+    this.decks.sync(this.renderer, ships, states, own ? own.id : null, eye, dt);
     this.blocks.sync(blocks, frame?.blocks ?? []);
     this.gravel.sync(state.field);
     this.landmarks.sync(state.field);

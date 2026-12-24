@@ -51,6 +51,8 @@ interface Pose {
 /** A block on its way to its place, in it, or on its way off. */
 interface Riding {
   mesh: THREE.Mesh;
+  /** The mesh's shape up close, which the straps are laid over. */
+  shape: THREE.BufferGeometry;
   box: DeckBox;
   from: Pose;
   to: Pose;
@@ -104,13 +106,15 @@ export class DeckRenderer {
 
   /**
    * Call before `BlockRenderer.sync`, which drops the blocks that are no
-   * longer adrift: a caught one is taken over from there.
+   * longer adrift: a caught one is taken over from there. `eye` is the
+   * camera's place in the world.
    */
   sync(
     renderer: THREE.WebGLRenderer,
     ships: readonly EntityFrame[],
     states: ReadonlyMap<EntityId, ShipState>,
     ownShip: EntityId | null,
+    eye: THREE.Vector3,
     dt: number,
   ): void {
     if (!this.warm) this.warmUp(renderer);
@@ -134,6 +138,8 @@ export class DeckRenderer {
       deck.root.userData.position.copy(ship.position);
       deck.root.userData.quaternion.copy(ship.orientation);
       if (own) continue; // the cockpit's scene is the tug's own frame
+      const away = eye.distanceTo(ship.position);
+      for (const { mesh } of deck.riding.values()) this.rocks.detailChunk(mesh, away);
       deck.root.position.copy(ship.position);
       deck.root.quaternion.copy(ship.orientation);
     }
@@ -216,6 +222,7 @@ export class DeckRenderer {
     };
     deck.riding.set(block.id, {
       mesh,
+      shape: mesh.geometry,
       box: { centre, half: [half.x, half.y, half.z] },
       from: from ?? to,
       to,
@@ -253,9 +260,9 @@ export class DeckRenderer {
 
     const under: Point[][] = LASHING_AT.map(() => []);
     const p = new THREE.Vector3();
-    for (const [, { mesh }] of down) {
+    for (const [, { mesh, shape }] of down) {
       mesh.updateMatrix();
-      const at = mesh.geometry.getAttribute("position");
+      const at = shape.getAttribute("position");
       for (let i = 0; i < at.count; i++) {
         p.fromBufferAttribute(at, i).applyMatrix4(mesh.matrix);
         for (const [n, z] of LASHING_AT.entries()) {
