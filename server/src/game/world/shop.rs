@@ -328,7 +328,7 @@ impl World {
             id,
             price: amounts(cost.lines),
             spares: cost.spares,
-            effects: effects(&without, &with),
+            effects: effects(&without, &with, self.quota_scale),
             bought_by: campaign.buyer(id),
             blocked: (closed && !owned).then_some(BuyBlock::Closed).into_iter().chain(blocked).collect(),
         }
@@ -346,7 +346,7 @@ impl World {
                 Err(CampaignError::NeedsResearch(missing)) => Some(missing),
                 _ => None,
             },
-            effects: effects(&without, &with),
+            effects: effects(&without, &with, self.quota_scale),
         }
     }
 
@@ -503,8 +503,8 @@ mod tests {
         assert_eq!(refused, Err(CampaignError::Requires(UpgradeId::Cutter400)));
         assert_eq!(world.buy_upgrade(P1, UpgradeId::CatchNet), Err(CampaignError::Short(Line::NickelIron)));
         assert_eq!(
-            world.buy_upgrade(P1, UpgradeId::Refinery1),
-            Err(CampaignError::NotSold(UpgradeId::Refinery1)),
+            world.buy_upgrade(P1, UpgradeId::VolatilesStill),
+            Err(CampaignError::NotSold(UpgradeId::VolatilesStill)),
             "an upgrade nobody would notice isn't sold"
         );
         assert_eq!(world.buy_upgrade(P3, UpgradeId::CatchNet), Err(CampaignError::WrongPhase), "not in the crew");

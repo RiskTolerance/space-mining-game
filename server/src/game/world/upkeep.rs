@@ -104,8 +104,7 @@ impl Ship {
         Conditions {
             transmission: e.transmission,
             loop_heat: e.loop_heat,
-            // The optics' shutters close on part of every second.
-            power_cap: e.cutter_power * self.outfit.beam_duty,
+            power_cap: e.cutter_power,
             ..Conditions::clean(self.head(), target)
         }
     }

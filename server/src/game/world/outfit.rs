@@ -9,9 +9,12 @@
 use super::World;
 use super::flight::{EXHAUST_SPEED, MAIN_THRUST};
 use super::ship::{DRY_MASS, PROPELLANT_CAPACITY, Ship};
+use crate::game::burn_window::TONNES_PER_KILOTONNE;
 use crate::game::campaign::{Loadout, StageId};
 use crate::game::cutter::{self, Head, Laser, Material};
+use crate::game::harvesters::HarvestConfig;
 use crate::game::maintenance::Fit;
+use crate::game::mid_belt;
 use crate::protocol::{EffectRow, TugFit};
 
 /// The block the cards time a cut on, t: about the middle of what a scan offers.
@@ -32,8 +35,6 @@ pub(super) struct Outfit {
     pub(super) catch_speed: f64,
     /// How far the cutter reads a face with the sensors on full, m.
     pub(super) scan_range: f64,
-    /// Share of the time the beam can fire.
-    pub(super) beam_duty: f64,
 }
 
 impl Outfit {
@@ -44,7 +45,6 @@ impl Outfit {
             exhaust_speed: EXHAUST_SPEED * loadout.exhaust_scale,
             catch_speed: loadout.catch_speed,
             scan_range: loadout.scan_range,
-            beam_duty: loadout.beam_duty,
         }
     }
 
@@ -54,10 +54,17 @@ impl Outfit {
     }
 }
 
+/// The most the beam can carry, kW. The optics' shutters close on part of
+/// every second, so everything that goes by the beam goes by this: the cut,
+/// its reach, its heat, and the panels that show them.
+fn beam_kw(loadout: &Loadout) -> f64 {
+    loadout.cutter_power_kw * loadout.beam_duty
+}
+
 /// The stock head as `loadout` powers and steadies it.
 pub(super) fn stock_head(loadout: &Loadout) -> Head {
     Head {
-        power: loadout.cutter_power_kw / 1000.0,
+        power: beam_kw(loadout) / 1000.0,
         pulsed: loadout.pulsed,
         focus_tracking: if loadout.adaptive_focus { cutter::ADAPTIVE_FOCUS } else { 0.0 },
         ..Head::STOCK
@@ -75,7 +82,7 @@ pub(super) fn systems_fit(loadout: &Loadout) -> Fit {
     let panels = (RADIATOR_PANELS - f64::from(loadout.radiator_panels_down)).max(0.0) / RADIATOR_PANELS;
     Fit {
         fouling_scale: loadout.fouling_scale,
-        rated_beam: loadout.cutter_power_kw * 1000.0,
+        rated_beam: beam_kw(loadout) * 1000.0,
         ..Fit::STOCK.scaled(loadout.sink_scale, loadout.radiator_scale * panels)
     }
 }
@@ -83,7 +90,7 @@ pub(super) fn systems_fit(loadout: &Loadout) -> Fit {
 pub(super) fn tug_fit(loadout: &Loadout) -> TugFit {
     let outfit = Outfit::of(loadout);
     TugFit {
-        cutter_power: loadout.cutter_power_kw / 1000.0,
+        cutter_power: beam_kw(loadout) / 1000.0,
         propellant_capacity: outfit.propellant_capacity,
         catch_speed: outfit.catch_speed,
         scan_range: outfit.scan_range,
@@ -124,17 +131,16 @@ struct Fact {
     lower: bool,
 }
 
-/// Every number a card may show, in the order it shows them.
-fn facts(loadout: &Loadout) -> Vec<Fact> {
+/// Every number a card may show, in the order it shows them. `scale` is the
+/// expedition's `QUOTA_SCALE`.
+fn facts(loadout: &Loadout, scale: f64) -> Vec<Fact> {
     let outfit = Outfit::of(loadout);
-    // The optics' shutters hold the beam to a share of the head's rating, and
-    // the cutting goes by the beam.
-    let beam = Loadout { cutter_power_kw: loadout.cutter_power_kw * loadout.beam_duty, ..*loadout };
     let mut laser = cutter::Cutter::new(Head::STOCK);
-    laser.fit_out(stock_head(&beam), rack(&beam));
+    laser.fit_out(stock_head(loadout), rack(loadout));
     let (metal, ice) = (laser.head_for(Material::NickelIron), laser.head_for(Material::Ice));
     let fit = systems_fit(loadout);
-    let watts = beam.cutter_power_kw;
+    let line = HarvestConfig::fitted(loadout, scale);
+    let watts = beam_kw(loadout);
     let fact = |label, value, unit, decimals| Fact { label, value, unit, decimals, lower: false };
     let cost = |label, value, unit, decimals| Fact { label, value, unit, decimals, lower: true };
     vec![
@@ -157,6 +163,10 @@ fn facts(loadout: &Loadout) -> Vec<Fact> {
         fact("Tug Δv, tanks full", outfit.delta_v(), "m/s", 0),
         cost("Tug, tanks empty", outfit.dry_mass, "t", 1),
         fact("Acceleration, tanks full", MAIN_THRUST / (outfit.dry_mass + outfit.propellant_capacity), "m/s²", 1),
+        fact("Refinery makes", line.refinery_rate * TONNES_PER_KILOTONNE, "t of water a day", 0),
+        fact("Ice drones", f64::from(line.drones), "", 0),
+        fact("Drones feed the refinery from up to", line.keeps_up_to(), "m", 0),
+        cost("Platinum ore to leave on target", mid_belt::pgm_ore_target(loadout, scale), "t", 0),
         cost("Water for each leg", loadout.water_per_leg_scale * 100.0, "% of stock", 0),
         fact("Burn window", StageId::MidBelt.info().window_days * loadout.window_scale, "days", 0),
     ]
@@ -164,16 +174,16 @@ fn facts(loadout: &Loadout) -> Vec<Fact> {
 
 /// What changes from loadout `without` to loadout `with`, for a card: each
 /// number that reads differently.
-pub(super) fn effects(without: &Loadout, with: &Loadout) -> Vec<EffectRow> {
+pub(super) fn effects(without: &Loadout, with: &Loadout, scale: f64) -> Vec<EffectRow> {
     let shown = |fact: &Fact| format!("{:.*}", fact.decimals, fact.value);
-    facts(without)
+    facts(without, scale)
         .iter()
-        .zip(facts(with))
+        .zip(facts(with, scale))
         .filter(|(before, after)| shown(before) != shown(after))
         .map(|(before, after)| EffectRow {
             label: after.label.into(),
             from: shown(before),
-            to: format!("{} {}", shown(&after), after.unit).replace(" %", "%"),
+            to: format!("{} {}", shown(&after), after.unit).replace(" %", "%").trim_end().into(),
             cost: (after.value > before.value) == after.lower,
         })
         .collect()
@@ -188,7 +198,7 @@ mod tests {
     /// whether it is a price paid.
     fn rows(id: UpgradeId) -> Vec<(String, String, String, bool)> {
         let (without, with) = Campaign::new().compare_upgrade(id);
-        effects(&without, &with).into_iter().map(|r| (r.label, r.from, r.to, r.cost)).collect()
+        effects(&without, &with, 1.0).into_iter().map(|r| (r.label, r.from, r.to, r.cost)).collect()
     }
 
     fn row(id: UpgradeId, label: &str) -> (String, String, bool) {
@@ -227,7 +237,7 @@ mod tests {
             [(ResearchId::Machining, false), (ResearchId::PulsedMode, true), (ResearchId::DriveTuning, true)]
         {
             let (without, with) = campaign.compare_research(id);
-            assert_eq!(!effects(&without, &with).is_empty(), does_something, "{id:?}");
+            assert_eq!(!effects(&without, &with, 1.0).is_empty(), does_something, "{id:?}");
         }
     }
 

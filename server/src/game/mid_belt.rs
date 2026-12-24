@@ -8,7 +8,7 @@
 //! and ore by hand with a stock tug. The arithmetic is in
 //! docs/design/systems/burn-window.md, "In the game".
 
-use super::campaign::{Cost, Line, Lines, ResearchId, Spare, StageId, StagePlan, UpgradeId};
+use super::campaign::{Cost, Line, Lines, Loadout, ResearchId, Spare, StageId, StagePlan, UpgradeId};
 
 /// Water in the tanks on arrival, kt: the abort reserve. The stage table
 /// leaves it to the stop.
@@ -38,7 +38,7 @@ const ELECTRONICS_PRICE: Lines = Lines { nickel_iron: 75.0, pgm_ore: 35.0, ..Lin
 
 /// The upgrades that do something in today's game, in shop order. The note
 /// lists the others, and what each waits for.
-pub const UPGRADES: [UpgradeId; 8] = [
+pub const UPGRADES: [UpgradeId; 11] = [
     UpgradeId::Cutter400,
     UpgradeId::Cutter1000,
     UpgradeId::Head2um,
@@ -47,6 +47,9 @@ pub const UPGRADES: [UpgradeId; 8] = [
     UpgradeId::CatchNet,
     UpgradeId::Floodlights,
     UpgradeId::TugTankage,
+    UpgradeId::DroneFlight,
+    UpgradeId::Refinery1,
+    UpgradeId::Refinery2,
 ];
 
 /// The projects that do something in today's game, or unlock an upgrade that does.
@@ -86,6 +89,12 @@ fn priced(list: Lines, scale: f64) -> Lines {
     lines
 }
 
+/// Platinum ore to leave this stop on target, t: the refinery's extra
+/// melters wear out more catalyst.
+pub fn pgm_ore_target(loadout: &Loadout, scale: f64) -> f64 {
+    PGM_ORE * loadout.pgm_target_scale * scale
+}
+
 /// Puts the stop's numbers into the mid belt's `plan`. `scale` is the
 /// server's `QUOTA_SCALE`: it multiplies every amount.
 pub fn adjust(plan: &mut StagePlan, scale: f64) {
@@ -93,7 +102,7 @@ pub fn adjust(plan: &mut StagePlan, scale: f64) {
     plan.shield_lendable *= scale;
     plan.carried.water += WATER_ABOARD * scale;
     plan.base_targets.nickel_iron = NICKEL_IRON * scale;
-    plan.base_targets.pgm_ore = PGM_ORE * scale;
+    plan.base_targets.pgm_ore = pgm_ore_target(&plan.loadout, scale);
     // Leaving d days in arrives d(1 + d/2L) days late: solved for d.
     let (leg, late) = (plan.next_leg_days, plan.window_days - DAYS_LEFT_BY_LONG_WAY);
     plan.long_way_until = leg * ((1.0 + 2.0 * late / leg).sqrt() - 1.0);
