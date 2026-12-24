@@ -117,16 +117,19 @@ impl World {
         if !self.players.contains_key(&player) {
             return None;
         }
+        self.touch(player);
         self.mission.window.propose_wait(player, days)
     }
 
     /// Votes for the wait on the board, or withdraws. Returns whether anything changed.
     pub fn vote_wait(&mut self, player: PlayerId, yes: bool) -> bool {
+        self.touch(player);
         self.players.contains_key(&player) && self.mission.window.vote_wait(player, yes)
     }
 
     /// Votes to leave, or withdraws. Returns whether anything changed.
     pub fn vote_leave(&mut self, player: PlayerId, yes: bool) -> bool {
+        self.touch(player);
         self.players.contains_key(&player) && self.mission.window.vote_leave(player, yes)
     }
 
@@ -151,11 +154,13 @@ impl World {
             return;
         }
         let crew: Vec<PlayerId> = self.players.keys().copied().collect();
+        let idle: Vec<PlayerId> = self.players.iter().filter(|(_, p)| p.is_idle()).map(|(&id, _)| id).collect();
         let input = Inputs {
             dt,
             held: self.held(),
             in_holds: self.in_holds(),
             crew: &crew,
+            idle: &idle,
             docked: self.tugs_away().is_empty(),
             blocked: !self.departure_blocks().is_empty(),
         };
@@ -544,6 +549,24 @@ mod tests {
         world.step(DT);
         assert!((world.board_state().day - 5.0).abs() < 1e-3, "P2 came round");
         assert!(world.board_state().wait.is_none() && world.board_state().leave_votes.is_empty());
+    }
+
+    #[test]
+    fn a_player_idle_for_two_minutes_no_longer_holds_up_a_vote() {
+        let mut world = pair();
+        // Nobody touches anything for a minute, then P1 asks for a wait.
+        steps(&mut world, 60.0);
+        world.propose_wait(P1, 5.0);
+        steps(&mut world, 55.0);
+        assert!(world.board_state().day < 0.01, "P2 may only be thinking it over");
+        steps(&mut world, 10.0);
+        assert!((world.board_state().day - 5.0).abs() < 0.01, "P2 has been away for two minutes");
+
+        // Back at the keys, P2 has a say again.
+        world.touch(P2);
+        world.propose_wait(P1, 5.0);
+        steps(&mut world, 60.0);
+        assert!(world.board_state().day < 5.01, "P2 is back and hasn't agreed");
     }
 
     #[test]

@@ -5,14 +5,40 @@ use super::ship::Ship;
 use super::{MAX_PLAYERS, World};
 use crate::protocol::{DockPhase, EntityId, PlayerId, Seat};
 
+/// A player who hasn't touched the game for this long is idle, and the crew's
+/// votes pass without them, s.
+const IDLE_AFTER: f64 = 120.0;
+
 #[derive(Clone, Copy)]
 pub(super) struct Player {
     pub(super) slot: u32,
     pub(super) ship: EntityId,
     pub(super) seat: Seat,
+    /// Seconds since the player last touched the game.
+    untouched: f64,
+}
+
+impl Player {
+    pub(super) fn is_idle(&self) -> bool {
+        self.untouched >= IDLE_AFTER
+    }
 }
 
 impl World {
+    /// Notes that `player` is at the keys: they aren't idle.
+    pub fn touch(&mut self, player: PlayerId) {
+        if let Some(p) = self.players.get_mut(&player) {
+            p.untouched = 0.0;
+        }
+    }
+
+    /// Counts how long each player has left the game alone.
+    pub(super) fn watch_for_idle(&mut self, dt: f64) {
+        for player in self.players.values_mut() {
+            player.untouched += dt;
+        }
+    }
+
     pub fn player_count(&self) -> usize {
         self.players.len()
     }
@@ -34,7 +60,7 @@ impl World {
             .find_map(|(&id, s)| free_seat(s).map(|seat| (id, seat)))?;
 
         self.board(player, ship, seat);
-        self.players.insert(player, Player { slot, ship, seat });
+        self.players.insert(player, Player { slot, ship, seat, untouched: 0.0 });
         self.empty_for = None;
         Some(ship)
     }

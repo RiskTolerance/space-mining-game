@@ -257,6 +257,7 @@ mod tests {
             held: Lines::ZERO,
             in_holds: Lines::ZERO,
             crew: &[P1, P2],
+            idle: &[],
             docked: false,
             blocked: false,
         });
