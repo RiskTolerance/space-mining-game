@@ -60,7 +60,13 @@ The cab is the interface: a crew flies, cuts and docks by looking at the ship, a
 
 **The crew** (`render/crew.ts`). Each player aboard sits in their seat, and their head turns with where they look. A client reports its player's gaze with `Look` (`game/look-report.ts`), and `PlayerState.head` carries the gaze to the others.
 
-**The screens' light** (`render/screen-spill.ts`). The screens light the cab's own materials softly, in six groups measured from the model's faces.
+**The cab's light** (`render/cab-light.ts`). With the sun behind the tug, the cab's own light is all there is to see the cab by:
+
+- **The reading lamps**, one outboard of each Camera screen, rake down the panels. Hoods, keys and side faces turned to a lamp are lit and the rest stay dark, which shows the panels' depth. The lamps' light stops behind the row of panels, so the gaps between the panels stay dark.
+- **The screens** light the crew, the seats and the controls softly, and some of that light bounces round the cabin.
+- **The softkeys** glow from behind (`KEY_GLOW` in `render/cockpit.ts`), so a player who turns the lamps down with **N** can still find the keys.
+
+The light is a term in the materials of the cabin's own parts (`Cockpit.dressInside`). The glass and the tug's outside don't have the term, so the lamps change nothing that is seen through the windows. In the model, a part whose name starts with `Exterior`, `Glass` or `Numeral` is outside. The whole term costs about 0.2 ms of graphics time a frame at the default settings, the lamps about 0.07 ms of that (M3 Pro, 1080p).
 
 **The list of keys** (`ui/keys-list.ts`) is up for a newcomer's first four minutes of play, and on **H** after that. The list makes way for the repair panels, the systems page and the departure board.
 

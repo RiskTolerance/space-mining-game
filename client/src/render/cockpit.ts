@@ -5,6 +5,7 @@ import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { BayLights } from "./bay-lights";
+import { CabLight } from "./cab-light";
 import { CabParts } from "./cab-parts";
 import { Crew } from "./crew";
 import { FocusCamera } from "./focus-camera";
@@ -20,7 +21,6 @@ import {
   type ScreenPlane,
   screenPlane,
 } from "./screen-plane";
-import { ScreenSpill } from "./screen-spill";
 import { softShadowPars } from "./shadow-filter";
 import { Switches } from "./switches";
 
@@ -52,9 +52,10 @@ const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
 /** The cabin light's strength, cd, with the lights up and down, and how fast it changes, cd/s. */
 const LIGHTS_UP = 2.2;
 const LIGHTS_DOWN = 0.25;
-/** How much of the light bouncing round the cabin is left with the lights down. */
-const BOUNCE_DOWN = 0.35;
 const LIGHTS_FADE = 5;
+/** The keys under each Main screen, and the light behind them. */
+const SOFTKEY = /^Control · \w+ · Softkey \d$/;
+const KEY_GLOW = new THREE.Color(0x9fc4cc).multiplyScalar(0.09);
 
 /** A cab screen the camera is square on, or easing onto. */
 export interface FocusedScreen {
@@ -122,7 +123,7 @@ export class Cockpit implements CabPass {
   private materials: THREE.Material[] = [];
   private readonly glare: GlareUniforms;
   private readonly bay: BayLights;
-  private readonly spill = new ScreenSpill();
+  private readonly light = new CabLight();
   /** The crew in this tug's seats; null until both models load. */
   private crew: Crew | null = null;
   private crewModel: THREE.Object3D | null = null;
@@ -210,7 +211,10 @@ export class Cockpit implements CabPass {
     if (this.tug) this.scene.remove(this.tug);
     for (const material of this.materials) material.dispose();
     this.tug = model.scene.clone();
-    this.materials = withOwnMaterials(this.tug, (material) => this.dress(material));
+    lightKeys(this.tug);
+    this.materials = withOwnMaterials(this.tug, (material, outside) =>
+      outside ? this.dress(material) : this.dressInside(material),
+    );
     showTugNumber(this.tug, this.tugNumber);
     this.scene.add(this.tug);
     this.leaveScreen(true); // measured on the model before
@@ -221,9 +225,9 @@ export class Cockpit implements CabPass {
       cutter: model.anchors.get("EyeCutter") ?? DEFAULT_EYES.cutter,
     };
     this.panels = panelsOf(this.parts, this.eyes);
-    this.spill.setModel(this.parts, this.eyes);
-    const light = model.anchors.get("CabinLight");
-    if (light) this.cabinLight.position.copy(light);
+    this.light.setModel(this.parts, this.eyes);
+    const overhead = model.anchors.get("CabinLight");
+    if (overhead) this.cabinLight.position.copy(overhead);
     else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
     new THREE.Box3().setFromObject(this.tug).getBoundingSphere(this.bounds);
     this.fitShadows();
@@ -233,7 +237,7 @@ export class Cockpit implements CabPass {
   /** Draws `model` in the tug's taken seats. */
   setCrewModel(model: Model): void {
     this.crewModel = model.scene.clone();
-    withOwnMaterials(this.crewModel, (material) => this.dress(material));
+    withOwnMaterials(this.crewModel, (material) => this.dressInside(material));
     this.seatCrew();
   }
 
@@ -270,15 +274,20 @@ export class Cockpit implements CabPass {
   }
 
   /**
-   * Has `material` take the sun's glare, the sun's shadows, the bay's lamps
-   * and the light of the cab's screens, as the tug's own materials do.
-   * Anything lit that joins `scene` needs them all.
+   * Has `material` take the sun's glare, the sun's shadows and the bay's
+   * lamps, as the tug's outside does. Anything lit that joins `scene` needs
+   * them all.
    */
   dress(material: THREE.MeshStandardMaterial): void {
     addGlare(material, this.glare);
     withSunShadows(material, this.worldShade);
     this.bay.lightMaterial(material, true);
-    this.spill.lightMaterial(material);
+  }
+
+  /** Has `material` take the cab's own light too, as everything in the cabin does. */
+  private dressInside(material: THREE.MeshStandardMaterial): void {
+    this.dress(material);
+    this.light.lightMaterial(material);
   }
 
   /** Shows tug `tug`'s hull number (tug 0 is 01). */
@@ -389,9 +398,8 @@ export class Cockpit implements CabPass {
     const light = this.bright ? LIGHTS_UP : LIGHTS_DOWN;
     const change = THREE.MathUtils.clamp(light - this.cabinLight.intensity, -1, 1);
     this.cabinLight.intensity += change * Math.min(LIGHTS_FADE * dt, 1);
-    const up = (this.cabinLight.intensity - LIGHTS_DOWN) / (LIGHTS_UP - LIGHTS_DOWN);
-    this.spill.bounce = THREE.MathUtils.lerp(BOUNCE_DOWN, 1, up);
-    this.spill.sync(this.camera);
+    this.light.lamps = (this.cabinLight.intensity - LIGHTS_DOWN) / (LIGHTS_UP - LIGHTS_DOWN);
+    this.light.sync(this.camera);
 
     this.inverse.copy(attitude).invert();
     const toSun = this.toSun.copy(sunDirection).applyQuaternion(this.inverse);
@@ -445,28 +453,51 @@ export class Cockpit implements CabPass {
   }
 }
 
+/** Lights the keys under the Main screens from behind, whether or not the cabin's lamps are up. */
+function lightKeys(tug: THREE.Object3D): void {
+  const lit = new Map<THREE.Material, THREE.Material>();
+  tug.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !SOFTKEY.test(obj.userData.name)) return;
+    const plain = obj.material as THREE.MeshStandardMaterial;
+    let key = lit.get(plain);
+    if (!key) {
+      key = plain.clone();
+      (key as THREE.MeshStandardMaterial).emissive.copy(KEY_GLOW);
+      lit.set(plain, key);
+    }
+    obj.material = key;
+  });
+}
+
+/** The parts of the tug outside the cabin, and the glass, by their names in the model. */
+const OUTSIDE = /^(Exterior|Glass|Numeral)/;
+
 /**
- * Gives `root`'s meshes their own copies of their materials (shared ones
- * stay shared between its meshes), with `dress` run on the lit ones. The
- * originals are the world's tugs' too, which mustn't change with them.
+ * Gives `root`'s meshes their own copies of their materials, with `dress` run
+ * on the lit ones. Meshes that share a material share the copy, but the tug's
+ * `outside` has copies of its own. The originals are the world's tugs' too,
+ * which mustn't change with them.
  */
 function withOwnMaterials(
   root: THREE.Object3D,
-  dress: (material: THREE.MeshStandardMaterial) => void,
+  dress: (material: THREE.MeshStandardMaterial, outside: boolean) => void,
 ): THREE.Material[] {
-  const copies = new Map<THREE.Material, THREE.Material>();
+  const inside = new Map<THREE.Material, THREE.Material>();
+  const outside = new Map<THREE.Material, THREE.Material>();
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     const original = obj.material as THREE.Material;
+    const out = OUTSIDE.test(obj.userData.name);
+    const copies = out ? outside : inside;
     let copy = copies.get(original);
     if (!copy) {
       copy = original.clone();
-      if (copy instanceof THREE.MeshStandardMaterial) dress(copy);
+      if (copy instanceof THREE.MeshStandardMaterial) dress(copy, out);
       copies.set(original, copy);
     }
     obj.material = copy;
   });
-  return [...copies.values()];
+  return [...inside.values(), ...outside.values()];
 }
 
 /**
