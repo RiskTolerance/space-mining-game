@@ -29,7 +29,7 @@ KEYS = {f"{seat} · Softkey": seat for seat in PANEL_SCREENS}  # who presses eac
 
 FOV, ASPECT = radians(100), 16 / 9  # the game's camera
 CLEAR_SHARE = {"Pilot": 0.58, "Cutter": 0.55}  # of the frame looking ahead
-GLASS_ANGLE, GLASS_SLACK = 18.9, {"above": 0.5, "below": 1.2}  # degrees of glass from straight ahead; Main's hood takes some below
+GLASS_ANGLES, GLASS_SLACK = {"above": 18.5, "below": 18.0}, 0.4  # degrees of glass either side of straight ahead
 AISLE = 1.05  # metres between the seats
 LEGS, MIDDLE = 1.0, 0.86  # metres clear in front of a seat's cushion: any way a leg swings, and straight ahead of the aisle
 HEADROOM = 1.75  # metres above the deck, under whatever hangs from the roof
@@ -40,12 +40,17 @@ SEAT_PIECES = ("Seat", "Strap slot", "Head rest", "Shoulder strap", "Lap belt", 
                "Translation", "Beam trigger")
 COPLANAR = 0.0004  # surfaces closer than this flicker or tear
 TOUCHING, WORKING_GAP = 0.0015, 0.0030  # metres between parts that count as joined, and round a control
-# What a strap or a stowed thing may touch: its own holders. Everything else must stay clear of it.
+# What a strap, a stowed thing, a cable or a hanger may touch: its own holders. Everything else must stay clear of it.
 HOLDERS = {
     "Shoulder strap": ("Strap slot", "Shoulder strap slider"), "Shoulder strap slider": ("Shoulder strap",),
     "Lap belt": ("Lap belt anchor", "Harness buckle", "Lap belt"), "Lap belt anchor": ("Lap belt", "Seat pan"), "Crotch strap": ("Strap slot", "Harness buckle", "Lap belt"),
     "Tablet": ("Tablet", "Sill cap"), "Lens case": ("Lens case", "Sill cap"),
     "Torch": ("Torch", "Spring clip"), "Driver": ("Driver", "Spring clip"), "Drink bulb": ("Drink bulb", "Cup clip"),
+    "Main cable": ("Main cable", "Connector", "Frame socket"), "Frame cable": ("Frame",), "Camera cable": ("Camera cable", "Connector", "Roof socket", "Pressure skin"),
+    "Roof cable": ("Roof", "Pressure skin"), "Footwell cable": ("Footwell", "Frame body"),
+    "Overhead foot": ("Overhead hanger", "Camera yoke arm", "Fastener", "Pressure skin"),
+    "Overhead hanger": ("Overhead foot", "Mask locker case", "Reading lamp case", "Pressure skin"),
+    "Camera yoke arm": ("Camera yoke", "Overhead foot", "Camera case", "Pressure skin"),
 }
 STOWED = ("Tablet", "Lens case", "Drink bulb", "Cup clip", "Sill")  # on the sills, outboard of where a leg goes
 # The instruments and what's near them: none may touch another of a different name.
@@ -154,7 +159,7 @@ def sown(piece, step):
     return np.array(spots), np.array(ways), np.array(shares)
 
 
-def uncovered(tree, eye, piece, step, view=None, ignore=None):
+def uncovered(tree, eye, piece, step, view=None):
     """The share of a piece's surface facing `eye` that nothing covers, and how much of it faces the eye at all.
 
     `tree` holds everything else. With a `close_view`, only what's in its picture counts.
@@ -260,7 +265,7 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
         if share < CLEAR_SHARE[seat]:
             faults.append(f"only {share:.1%} of the {seat}'s frame is clear")
         for side, angle in (("above", above), ("below", below)):
-            if abs(angle - GLASS_ANGLE) > GLASS_SLACK[side]:
+            if abs(angle - GLASS_ANGLES[side]) > GLASS_SLACK:
                 faults.append(f"the {seat}'s glass runs {angle:.1f}° {side} the crosshair")
 
     # The screens: size, place, facing, and nothing in front of them.
@@ -311,12 +316,11 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
                 faults.append(f"{title!r} is {reach:.2f} m from its seat's eye")
         others, _ = joined([p for p in solid if p not in own and p.near(own[0], 1.7)])
         hands = [eye + Vector((side * SHOULDER[0], *SHOULDER[1:])) for side in (-1, 1)]
-        for whom, spots in (("eye", [eye]), ("hand", [min(hands, key=lambda at: (at - pivot).length)])):
-            for spot in spots:
-                rows = [uncovered(others, spot, p, 0.01) for p in own]
-                share = sum(a * b for a, b in rows) / sum(b for _, b in rows)
-                if share < 0.7:
-                    faults.append(f"only {share:.0%} of {title!r} is open to the {seat}'s {whom}")
+        for whom, spot in (("eye", eye), ("hand", min(hands, key=lambda at: (at - pivot).length))):
+            rows = [uncovered(others, spot, p, 0.01) for p in own]
+            share = sum(a * b for a, b in rows) / sum(b for _, b in rows)
+            if share < 0.7:
+                faults.append(f"only {share:.0%} of {title!r} is open to the {seat}'s {whom}")
 
     # The way in: between the seats, in front of them, and the floor round them.
     cab_pieces = [p for p in pieces if p.name in cab_names]
@@ -496,17 +500,21 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
             if not any(within(q, end) for q in pieces if q is not p and (q.lo <= end).all() and (end <= q.hi).all()):
                 faults.append(f"{p.name!r} ends in the open at {np.round(end - np.array(cab(0, 0, 0)), 2)}")
 
-    # Each strut meets something at both its ends.
+    # Each strut meets something at both its ends, and joins two things.
     for p in own:
         if not re.match(STRUTS, p.name):
             continue
         spots = sown(p, 0.006)[0]
         along = spots @ np.linalg.svd(p.v - p.v.mean(0), full_matrices=False)[2][0]
         around = [q for q in pieces if q is not p and p.near(q, 0.004) and base_name(q.name) != base_name(p.name)]
-        tree, _ = joined(around or [p])
-        for end in (spots[along < along.min() + 0.035], spots[along > along.max() - 0.035]):
-            if not around or not any(tree.find_nearest(Vector(spot), 0.004)[0] for spot in end):
+        tip, met = min(0.035, 0.3 * np.ptp(along)), set()
+        for end in (spots[along < along.min() + tip], spots[along > along.max() - tip]):
+            here = {q.name for q in around if any(q.tree().find_nearest(Vector(spot), 0.004)[0] for spot in end)}
+            met |= here
+            if not here:
                 faults.append(f"{p.name!r} ends in the open at {np.round(end.mean(0) - base, 2)}")
+        if len(met) == 1:
+            faults.append(f"{p.name!r} joins nothing to {met.pop()!r}")
 
     # The instruments stand clear of one another.
     units = [p for p in own if base_name(p.name) in APART]
@@ -516,7 +524,7 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
             if not any({a, b} <= one for one in OF_ONE) and p.near(q, WORKING_GAP) and gap(p, q, WORKING_GAP) <= WORKING_GAP:
                 faults.append(f"{p.name!r} touches {q.name!r}")
 
-    # Straps and stowed things touch only what holds them, and small details stand clear of their surroundings.
+    # Straps, stowed things, cables and hangers touch only what holds them, and small details stand clear of their surroundings.
     for p in own:
         holder = next((HOLDERS[start] for start in sorted(HOLDERS, key=len, reverse=True) if p.name.startswith(start)), None)
         for k in np.flatnonzero((p.lo <= hi).all(1) & (lo <= p.hi).all(1)):
@@ -528,8 +536,12 @@ def check(cab, seats, eye_height, controls, cab_names, harnesses, two_sided):
         if p.name.startswith(APPLIED):
             around, _ = joined([pieces[k] for k in np.flatnonzero((p.lo <= hi).all(1) & (lo <= p.hi).all(1)) if pieces[k] is not p] or [p])
             spots, ways, shares = sown(p, 0.006)
-            shut = sum(area for spot, way, area in zip(spots, ways, shares)
-                       if around.ray_cast(Vector(spot + way * 1e-5), Vector(way), 0.004)[0] is not None)
+            shut = 0.0
+            for spot, way, area in zip(spots, ways, shares):
+                _, facing, _, off = around.ray_cast(Vector(spot + way * 1e-5), Vector(way), 0.1)
+                # Something is right over the spot, or the spot looks at the inside of whatever it's sunk in.
+                if facing is not None and (off < 0.004 or facing.dot(Vector(way)) > 0):
+                    shut += area
             if shut > 0.65 * shares.sum():
                 faults.append(f"{p.name!r} is {shut / shares.sum():.0%} buried")
 

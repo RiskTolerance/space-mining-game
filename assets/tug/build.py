@@ -1311,24 +1311,22 @@ def overhead_instruments():
 def cab_cables():
     """The cable runs along the roof's sides and the foot of the frame, and the light there."""
     for i in (-1, 1):
-        # Each run goes from one junction box to the other, which take it behind the liner.
+        # Each run goes from one junction box to the other, which take it behind the liner. The front box is short of the camera's yoke.
         for k, r in ((0.0, 0.010), (0.024, 0.008), (0.044, 0.008)):
-            tube("Roof cable", [cab(i * (u + k), d, cab_roof(d) - r - 0.004) for u, d in ((1.382, 1.90), (1.382, 1.60), (1.350, 1.24), (1.350, -0.72))],
-                 r, "Gasket", bend=0.05, fine=False)
-        for u, d, long in ((1.372, -0.745, 0.090), (1.404, 1.900, 0.050)):
-            face = roof_face(i * u, d)
-            face.box("Roof junction box", 0, 0, 0.118, long, 0.036, "Hull graphite", z=-0.004, bevel=0.005)
-            if d < 0:
-                face.box("Roof junction box lid", 0, 0, 0.096, 0.068, 0.004, "Slate", z=0.032, bevel=0.0015)
-                face.screws(*((x * 0.038, y * 0.024) for x in (-1, 1) for y in (-1, 1)), mat="Hull graphite", z=0.036)
-        for d in (1.05, 0.45, -0.15):
+            tube("Roof cable", [cab(i * (1.350 + k), d, cab_roof(d) - r - 0.004) for d in (1.20, -0.72)], r, "Gasket")
+        for d in (-0.745, 1.225):
+            face = roof_face(i * 1.372, d)
+            face.box("Roof junction box", 0, 0, 0.118, 0.090, 0.036, "Hull graphite", z=-0.004, bevel=0.005)
+            face.box("Roof junction box lid", 0, 0, 0.096, 0.068, 0.004, "Slate", z=0.032, bevel=0.0015)
+            face.screws(*((x * 0.038, y * 0.024) for x in (-1, 1) for y in (-1, 1)), mat="Hull graphite", z=0.036)
+        for d in (0.82, 0.24, -0.34):
             roof_face(i * 1.374, d).box("Roof cable clip", 0, 0, 0.100, 0.022, 0.026, "Slate", bevel=0.004)
-        # Along the frame body's foot, into a box at each end.
-        box("Footwell cable box", (0.070, 0.090, 0.130), cab(i * 1.640, 1.655, 0.211), "Hull graphite", bevel=0.005)
-        for u in (0.12, 0.62, 1.12):
+        # Along the frame body's foot, into a box behind each Main: any farther out, the sun on the cables shows in the pilot's view.
+        box("Footwell cable box", (0.070, 0.090, 0.130), cab(i * 1.200, 1.655, 0.211), "Hull graphite", bevel=0.005)
+        for u in (0.12, 0.62):
             box("Footwell cable clip", (0.026, 0.030, 0.110), cab(i * u, 1.639, 0.212), "Slate", rot=(-0.57, 0, 0), bevel=0)
     for k in range(3):
-        tube("Footwell cable", [cab(u, 1.620 + 0.022 * k, 0.245 - 0.034 * k) for u in (-1.640, 1.640)], 0.009, "Gasket")
+        tube("Footwell cable", [cab(u, 1.620 + 0.022 * k, 0.245 - 0.034 * k) for u in (-1.200, 1.200)], 0.009, "Gasket")
 
 
 def sill(side):
