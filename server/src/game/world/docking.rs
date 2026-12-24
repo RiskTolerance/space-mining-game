@@ -28,8 +28,12 @@ pub(super) const BERTH_SPEED: f64 = 5.0;
 /// Speed of the push that launches a tug, m/s.
 const LAUNCH_SPEED: f64 = 4.0;
 /// A launched tug drifts on its push until its flight computer stops it this
-/// far from its berth, just clear of the bay's mouth, m.
-const LAUNCH_RUN: f64 = 30.0;
+/// far from its berth, m: its tail is past the guide booms that reach 15 m out
+/// of the bay's mouth, so it can turn and fly off any way.
+const LAUNCH_RUN: f64 = 46.0;
+/// A launched tug closing on its berth faster than this has turned back, so
+/// the berth may catch it again, m/s.
+const TURNED_BACK: f64 = 0.5;
 /// How far into the margin round the Meridian's hull a berth takes a tug, m:
 /// on the way in where it can, and on launch until the tug is clear of the
 /// hull (see `Ship::hull_slack`). The margin is 1.1 m, so the hulls don't meet.
@@ -59,7 +63,7 @@ pub(super) enum Dock {
     /// Flying. The tug's berth catches it if it comes in near and slow enough.
     Free,
     /// Flying, launched but not yet out of its berth's reach: the berth
-    /// doesn't catch it again.
+    /// doesn't catch it again unless its pilot turns back.
     Leaving,
     /// Caught: the berth is drawing the tug in. Nobody flies it.
     Berthing(Box<Berthing>),
@@ -225,13 +229,15 @@ impl World {
         let ms = &self.mothership;
         let to_local = ms.orientation.inverse();
         for ship in self.ships.values_mut() {
-            let away = ship.position.distance(ms.berth(ship.tug).0);
+            let out = ship.position - ms.berth(ship.tug).0;
+            let away = out.length();
             if away > LAUNCH_RUN {
                 ship.drift = None;
             }
             let velocity = ship.velocity - ms.velocity;
+            let turned_back = velocity.dot(out.normalize_or_zero()) < -TURNED_BACK;
             match ship.dock {
-                Dock::Leaving if away > BERTH_RANGE => ship.dock = Dock::Free,
+                Dock::Leaving if away > BERTH_RANGE || turned_back => ship.dock = Dock::Free,
                 Dock::Free if ship.is_crewed() && away <= BERTH_RANGE && velocity.length() < BERTH_SPEED => {
                     let from = Pose {
                         position: to_local * (ship.position - ms.position),
@@ -304,9 +310,49 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::world::WorldConfig;
     use crate::game::world::test_support::*;
     use crate::protocol::{MissionPhase, Tonnes, Vec3};
+
+    /// Launches P1's or P2's tug, lets it drift for `drift` seconds, then has
+    /// its pilot look and thrust along `way` for ten more. Returns how far the
+    /// tug got in those ten seconds, m, and how squarely its nose points along
+    /// `way`, 1 for dead on.
+    fn launch_and_head(player: PlayerId, drift: f64, way: DVec3) -> (f64, f64) {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        let other = other_tug(&world, P1);
+        assert!(world.take_seat(P2, other, Seat::Pilot));
+        assert!(world.launch(player));
+        steps(&mut world, drift);
+        let start = ship(&world, player).position;
+        world.set_input(player, aimed(way, way));
+        steps(&mut world, 10.0);
+        let ship = ship(&world, player);
+        (ship.position.distance(start), (ship.orientation * DVec3::NEG_Z).dot(way))
+    }
+
+    #[test]
+    fn a_launched_tug_left_to_stop_can_fly_off_any_way() {
+        for player in [P1, P2] {
+            for way in [DVec3::X, DVec3::NEG_X, DVec3::Z, DVec3::NEG_Z, DVec3::NEG_Y] {
+                let (gone, facing) = launch_and_head(player, 20.0, way);
+                assert!(gone > 60.0 && facing > 0.95, "{player:?} along {way}: {gone:.1} m away, facing {facing:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tug_turning_for_the_belt_on_its_way_out_of_the_bay_never_jams() {
+        // The turn swings the tug's tail into the bay's floor or a guide boom.
+        // The tug has to fly on until its tail is clear, then finish the turn.
+        for player in [P1, P2] {
+            for drift in [3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0] {
+                let (gone, facing) = launch_and_head(player, drift, DVec3::X);
+                assert!(gone > 60.0 && facing > 0.95, "{player:?} at {drift} s: {gone:.1} m away, facing {facing:.2}");
+            }
+        }
+    }
 
     #[test]
     fn an_empty_tug_alongside_is_stowed_and_its_hold_unloads() {
@@ -350,22 +396,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tug_flown_into_the_bay_unloads_and_docks_when_recalled() {
-        let mut world = World::new(WorldConfig { seed: 1, quota_scale: 0.01 });
+    fn a_tug_flown_into_the_bay_unloads_and_docks() {
+        let mut world = world();
         world.add_player(P1);
-        let required = world.mission.required;
-        load(&mut world, P1, required);
+        load(&mut world, P1, Tonnes { ice: 12.0, iron: 0.0, platinum: 0.0 });
         let (berth, _) = world.mothership.berth(ship(&world, P1).tug);
         fly_out(&mut world, P1);
         ship_mut(&mut world, P1).position = berth;
-        steps(&mut world, 2.0);
-        assert!(world.mission.delivered.total() > 0.0, "the hold unloads in the bay");
-        assert!(world.mission.phase != MissionPhase::Mining, "the quotas are met");
-        assert_eq!(dock_phase(&world, P1), DockPhase::Docked, "a recalled tug docks in the bay");
+        assert!(step_until(&mut world, 10.0, |w| dock_phase(w, P1) == DockPhase::Docked));
+        assert_eq!(world.mission.delivered.ice, 12.0, "the hold unloads in the bay");
     }
 
     #[test]
-    fn cargo_unloads_at_the_dock_and_counts_toward_the_quota() {
+    fn cargo_unloads_at_the_dock_in_standard_tonnes() {
         let mut world = world();
         world.add_player(P1);
         // A rich ice block counts for more than its mass.
@@ -381,7 +424,6 @@ mod tests {
         assert_eq!(s.haul.total(), 0.0);
         assert!((s.delivered.ice - 25.0).abs() < 1e-9 && (s.delivered.iron - 10.0).abs() < 1e-9);
         assert_eq!(world.mission.delivered, s.delivered);
-        assert_eq!(world.mission.phase, MissionPhase::Mining);
     }
 
     #[test]
@@ -446,7 +488,7 @@ mod tests {
         assert_eq!(dock_phase(&world, P1), DockPhase::Docked);
         assert!(from.distance(berth) < 1e-6 && turned.angle_between(facing) < 1e-6);
         steps(&mut world, 20.0);
-        assert_eq!(dock_phase(&world, P1), DockPhase::Docked, "it stays docked while the level goes on");
+        assert_eq!(dock_phase(&world, P1), DockPhase::Docked, "it stays docked while the stop goes on");
     }
 
     #[test]
@@ -533,6 +575,21 @@ mod tests {
     }
 
     #[test]
+    fn a_launched_tug_that_turns_back_inside_its_berths_reach_is_caught() {
+        let mut world = world();
+        world.add_player(P1);
+        let (berth, facing) = world.mothership.berth(0);
+        let out = facing * DVec3::NEG_Z;
+        assert!(world.launch(P1));
+        steps(&mut world, 1.5);
+        let away = ship(&world, P1).position.distance(berth);
+        assert!((3.0..BERTH_RANGE).contains(&away), "still within reach: {away}");
+        world.set_input(P1, aimed(-out * 0.1, out));
+        assert!(step_until(&mut world, 5.0, |w| dock_phase(w, P1) == DockPhase::Berthing));
+        assert!(step_until(&mut world, 20.0, |w| dock_phase(w, P1) == DockPhase::Docked));
+    }
+
+    #[test]
     fn only_the_pilots_controls_launch_a_docked_tug() {
         let mut world = world();
         world.add_player(P1);
@@ -544,7 +601,7 @@ mod tests {
         assert!(world.launch(P1));
         assert!(!world.launch(P1), "a flying tug has nothing to launch from");
 
-        let mut world = World::new(WorldConfig { seed: 1, quota_scale: 1.0 });
+        let mut world = super::super::test_support::world();
         world.add_player(P1);
         world.mission.phase = MissionPhase::Departing;
         assert!(!world.launch(P1), "nobody launches once the Meridian is leaving");

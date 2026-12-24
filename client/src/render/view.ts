@@ -25,6 +25,7 @@ import { LandmarkRenderer } from "./landmarks";
 import { MothershipRenderer } from "./mothership";
 import { Particles } from "./particles";
 import type { Model } from "./models";
+import { chosenWorld, Planet } from "./planet";
 import { type LightingQuality, PostProcess } from "./post";
 import { createRockTextures } from "./rock-textures";
 import { ShipRenderer } from "./ships";
@@ -130,6 +131,8 @@ export class View {
   private readonly eye = new THREE.Vector3();
   private readonly timer = new THREE.Timer();
   private readonly sky: Sky;
+  /** The world hanging in the sky, if this level has one. */
+  private readonly planet: Planet | null;
   private readonly sun: Sun;
   private readonly sunLight: SunLight;
   private lighting: LightingQuality = "high";
@@ -175,7 +178,9 @@ export class View {
     this.timer.connect(document); // pauses delta accumulation while the tab is hidden
 
     this.scene.background = new THREE.Color(0x010207);
-    const environment = createEnvironment(this.renderer);
+    const world = chosenWorld();
+    this.planet = world && new Planet(this.renderer, world, SUN_COLOR, SUN_INTENSITY);
+    const environment = createEnvironment(this.renderer, this.planet?.reflection);
     this.scene.environment = environment;
     this.scene.environmentIntensity = 0.3;
     // Almost no fill: the shadow side of a rock should read as nearly black.
@@ -198,6 +203,7 @@ export class View {
     this.sky = new Sky(rockTextures.noise);
     this.sun = new Sun(SUN_COLOR);
     this.scene.add(this.sky.object, this.sun.object, this.dust.points);
+    if (this.planet) this.scene.add(this.planet.object);
 
     this.asteroids = new AsteroidRenderer(rockTextures);
     this.blocks = new BlockRenderer(this.asteroids);
@@ -245,9 +251,10 @@ export class View {
         if (now - lastError > 1000) console.error("frame update failed", err);
         lastError = now;
       }
-      // Both infinitely far away: they follow the camera.
+      // The sky, planet and sun are infinitely far away, so they follow the camera.
       const renderHeight = this.renderer.domElement.height;
       this.sky.update(this.camera, renderHeight);
+      this.planet?.update(this.camera);
       this.sun.update(this.camera, renderHeight);
       this.dust.update(
         this.cameraWorld(new THREE.Vector3()),

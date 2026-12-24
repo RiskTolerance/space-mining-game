@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -94,8 +94,18 @@ pub enum ClientMsg {
     TakeSeat { ship: EntityId, seat: Seat },
     /// Leave the berth: the Meridian releases a docked tug with a gentle push
     /// out of the bay. Only counts from whoever works the pilot's controls,
-    /// and not once the Meridian is departing.
+    /// and not once the Meridian is departing. A launch ends any vote at the
+    /// departure board.
     Launch,
+    /// Put a wait of `days` on the departure board, which is also a vote for
+    /// it. A different number from the one on the board clears the votes for
+    /// that one. Refused while [`BoardState::wait_holds`] lists anything.
+    ProposeWait { days: f64 },
+    /// Vote for the wait on the board, or withdraw the vote.
+    VoteWait { yes: bool },
+    /// Vote for the Meridian to leave now, or withdraw the vote. Refused
+    /// while [`BoardState::leave_holds`] lists anything.
+    VoteLeave { yes: bool },
 }
 
 /// Server → client.
@@ -118,14 +128,15 @@ pub enum ServerMsg {
     Pong {
         client_time: f64,
     },
-    /// Every asteroid in the field. Sent after `Welcome`, when the level
-    /// resets, and to resync a client that missed snapshots (and with them
-    /// asteroid changes). Replaces whatever the client had.
+    /// Every asteroid in the field. Sent after `Welcome`, when a stop starts,
+    /// when the crew waits (the belt drifts apart meanwhile), and to resync a
+    /// client that missed snapshots (and with them asteroid changes).
+    /// Replaces whatever the client had.
     Field {
         /// The tick the rocks' spin angles are given at.
         tick: u32,
         asteroids: Vec<AsteroidState>,
-        /// The level's rubble-pile landmarks. They never change mid-level.
+        /// The belt's rubble-pile landmarks. Only a wait moves them.
         landmarks: Vec<LandmarkState>,
         /// Every tug's last scan, so a resynced client has them.
         scans: Vec<ShipScan>,
@@ -133,6 +144,17 @@ pub enum ServerMsg {
     /// A tug's cutter scanned a face, or its scan was used up or dropped.
     /// Sent when it changes; [`ServerMsg::Field`] carries them all.
     Scan(ShipScan),
+    /// What waiting and leaving would mean, for the departure board. Sent
+    /// about once a second while every crewed tug is docked. The server
+    /// applies the same numbers when a vote passes.
+    Outlook {
+        /// Each wait the crew could choose, shortest first: a whole number of
+        /// days each, then the one that reaches the close. Empty where the
+        /// crew can't wait.
+        waits: Vec<WaitPreview>,
+        /// How the stop would end if the Meridian left now.
+        leave: DepartureState,
+    },
     /// World state as of `tick`. Sent every tick.
     Snapshot {
         tick: u32,
@@ -147,7 +169,7 @@ pub enum ServerMsg {
         blocks: Vec<BlockState>,
         /// What happened this tick, for effects and the HUD.
         events: Vec<MiningEvent>,
-        mission: MissionState,
+        mission: Box<MissionState>,
     },
 }
 
@@ -795,35 +817,244 @@ impl IndexMut<Resource> for Tonnes {
     }
 }
 
+/// Where the stop stands: the departure board, and how the last wait and the
+/// departure went.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct MissionState {
     pub phase: MissionPhase,
-    /// Seconds of play this level (counts only while someone is connected).
+    /// Seconds of play at this stop (counts only while someone is connected).
     pub elapsed: f64,
     /// Seconds left in the current phase, for phases that end on a clock.
     pub timer: Option<f64>,
-    /// What the mothership needs before it can leave.
-    pub required: Tonnes,
-    /// What the crew has unloaded so far.
+    /// What the tugs have unloaded at this stop, in standard tonnes.
     pub delivered: Tonnes,
-    /// Tonnes of propellant the mothership has pumped into tugs this level.
+    /// Tonnes of propellant the mothership has pumped into tugs at this stop.
     pub propellant_issued: f64,
+    pub board: BoardState,
+    /// The last wait at this stop, if the crew has waited.
+    pub last_wait: Option<WaitRecord>,
+    /// How the Meridian left, once it is leaving.
+    pub departure: Option<DepartureState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum MissionPhase {
-    /// Fill the quotas.
-    Mining,
-    /// Quotas met: get back aboard before the timer runs out.
-    Recall,
+    /// The burn window is open: the crew works the belt, waits and votes.
+    OnStation,
     /// Everyone's aboard and the mothership is burning out of the belt.
     Departing,
-    /// Level over. The next one starts when the timer runs out.
+    /// The stop is over. The next one starts when the timer runs out.
     Complete,
+}
+
+/// The lines of the departure board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Line {
+    /// Reaction water for the next leg. Hauled clean ice counts.
+    Water,
+    NickelIron,
+    PgmOre,
+    Carbon,
+    Nitrogen,
+}
+
+impl Line {
+    /// In board order.
+    pub const ALL: [Line; 5] = [Line::Water, Line::NickelIron, Line::PgmOre, Line::Carbon, Line::Nitrogen];
+}
+
+/// Where a line stands against its floor and target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Standing {
+    MetTarget,
+    /// Enough to make the trip, at a price (core-loop §7).
+    BetweenFloorAndTarget,
+    /// Not enough to make the trip at all. At the close, the expedition ends.
+    BelowFloor,
+}
+
+/// The departure board. Amounts are in tonnes on every line: water by mass,
+/// the others in standard tonnes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BoardState {
+    /// Which stage of the voyage the stop is, from 1.
+    pub stage: u32,
+    /// Window day: 0 is the stop's fixed arrival date.
+    pub day: f64,
+    pub days_left: f64,
+    /// How wide the swarm is, as a multiple of its size on window day 0.
+    pub spread: f64,
+    pub lines: Vec<BoardLine>,
+    /// Rows other systems add under the lines.
+    pub notes: Vec<BoardNote>,
+    /// The longest wait the window allows, days.
+    pub longest_wait: f64,
+    /// The wait on the board, days.
+    pub wait: Option<f64>,
+    /// Who has voted for that wait, and who has voted to leave.
+    pub wait_votes: Vec<PlayerId>,
+    pub leave_votes: Vec<PlayerId>,
+    /// Why nobody can vote to wait, or to leave. Empty: the vote is open.
+    pub wait_holds: Vec<Hold>,
+    pub leave_holds: Vec<Hold>,
+    /// Seconds the count still waits for a player who dropped out during a vote.
+    pub count_held: Option<f64>,
+}
+
+/// One line of the departure board.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BoardLine {
+    pub line: Line,
+    /// Needed to make the trip at all, today.
+    pub floor: f64,
+    /// Needed to arrive on time and intact, today.
+    pub target: f64,
+    /// What the Meridian holds now.
+    pub held: f64,
+    /// How fast the target rises for each day waited, now.
+    pub target_per_day: f64,
+    pub standing: Standing,
+}
+
+/// A row a system adds to the departure board, worded by that system.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BoardNote {
+    pub label: String,
+    pub value: String,
+    /// What the row means for the crew, in a few words.
+    pub detail: String,
+    /// The crew should look at this row before voting.
+    pub caution: bool,
+}
+
+/// Something that stops a vote.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum Hold {
+    /// A crewed tug isn't in its berth. Its `ShipState` says who is aboard
+    /// and whether it is out, alongside or berthing.
+    TugAway { ship: EntityId },
+    /// The Meridian holds `short` tonnes less of a line than its floor.
+    BelowFloor { line: Line, short: f64 },
+    /// The crew can't wait at this stop.
+    NoWaiting,
+    /// Another system keeps the Meridian here, in that system's words.
+    System { reason: String },
+}
+
+/// What one wait would mean. Amounts as on [`BoardState`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitPreview {
+    pub days: f64,
+    /// Days the window has left after the wait.
+    pub days_left: f64,
+    pub spread: f64,
+    /// Each line as it would stand after the wait.
+    pub lines: Vec<WaitLine>,
+    /// The wait reaches the close, so the Meridian leaves straight after.
+    pub forces_burn: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitLine {
+    pub line: Line,
+    pub floor: f64,
+    pub target: f64,
+    pub held: f64,
+}
+
+/// A wait the crew agreed, as it went.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitRecord {
+    /// The tick the days passed on. The picture before that tick doesn't lead
+    /// smoothly into the one after: the belt moved out from the Meridian, and
+    /// a tug left in the belt came home.
+    pub tick: u32,
+    pub from_day: f64,
+    pub days: f64,
+    /// How wide the swarm was before and after.
+    pub spread: [f64; 2],
+    pub lines: Vec<WaitChange>,
+}
+
+/// What a wait did to a line, t.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WaitChange {
+    pub line: Line,
+    /// What came in.
+    pub gained: f64,
+    /// How much the target rose.
+    pub target_rise: f64,
+}
+
+/// How the Meridian came to leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum LeaveReason {
+    /// The whole crew voted to leave at the departure board.
+    Voted,
+    /// The window closed, through a wait that reached it or in real time,
+    /// and the Meridian left regardless.
+    WindowClosed,
+}
+
+/// How a stop ended and what it means for the next one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DepartureState {
+    pub reason: LeaveReason,
+    /// Window day of the burn.
+    pub day: f64,
+    /// Days of the window the crew waited out.
+    pub waited: f64,
+    pub lines: Vec<DepartureLine>,
+    /// Water borrowed from the Meridian's radiation shield to make the leg, t.
+    pub shield_loan: f64,
+    /// Days late at the next stop, by the long way round.
+    pub late_days: f64,
+    /// A line was below its floor: the expedition is over.
+    pub ended: bool,
+}
+
+/// How one line stood at the burn, t.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DepartureLine {
+    pub line: Line,
+    pub floor: f64,
+    pub target: f64,
+    pub held: f64,
+    pub standing: Standing,
+    /// Left over, aboard for the next stop.
+    pub surplus: f64,
+    /// Added to the next stop's target.
+    pub owed: f64,
 }
 
 pub fn encode(msg: &ServerMsg) -> Message {
@@ -914,6 +1145,9 @@ mod tests {
             ClientMsg::TakeSeat { ship: EntityId(3), seat: Seat::Cutter }
         );
         assert_eq!(decode_text(r#"{"type":"launch"}"#).unwrap(), ClientMsg::Launch);
+        assert_eq!(decode_text(r#"{"type":"proposeWait","days":6}"#).unwrap(), ClientMsg::ProposeWait { days: 6.0 });
+        assert_eq!(decode_text(r#"{"type":"voteWait","yes":true}"#).unwrap(), ClientMsg::VoteWait { yes: true });
+        assert_eq!(decode_text(r#"{"type":"voteLeave","yes":false}"#).unwrap(), ClientMsg::VoteLeave { yes: false });
         assert!(decode_text(r#"{"type":"nope"}"#).is_err());
         assert!(decode(&Message::Ping(Default::default())).is_none(), "control frames carry no message");
     }
@@ -924,7 +1158,7 @@ mod tests {
         assert_eq!(encoded(&full), r#"{"type":"full","maxPlayers":4}"#);
 
         let welcome = ServerMsg::Welcome {
-            protocol_version: 7,
+            protocol_version: 8,
             player_id: PlayerId(2),
             tick_rate: 30,
             rules: Rules {
@@ -951,7 +1185,7 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":7,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":8,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
@@ -1029,14 +1263,64 @@ mod tests {
             asteroids: vec![],
             blocks: vec![],
             events: vec![MiningEvent::Lost { block: EntityId(12) }],
-            mission: MissionState {
-                phase: MissionPhase::Recall,
+            mission: Box::new(MissionState {
+                phase: MissionPhase::Departing,
                 elapsed: 1.5,
-                timer: Some(60.0),
-                required: Tonnes { ice: 1.0, iron: 2.0, platinum: 3.0 },
-                delivered: Tonnes::default(),
+                timer: Some(14.0),
+                delivered: Tonnes { ice: 1.0, iron: 2.0, platinum: 3.0 },
                 propellant_issued: 0.0,
-            },
+                board: BoardState {
+                    stage: 2,
+                    day: 6.0,
+                    days_left: 54.0,
+                    spread: 1.5,
+                    lines: vec![BoardLine {
+                        line: Line::NickelIron,
+                        floor: 6.0,
+                        target: 10.0,
+                        held: 2.0,
+                        target_per_day: 0.0,
+                        standing: Standing::BelowFloor,
+                    }],
+                    notes: vec![BoardNote {
+                        label: "Blocks adrift".into(),
+                        value: "2".into(),
+                        detail: "a wait brings them in".into(),
+                        caution: false,
+                    }],
+                    longest_wait: 54.0,
+                    wait: Some(4.0),
+                    wait_votes: vec![PlayerId(2)],
+                    leave_votes: vec![],
+                    wait_holds: vec![Hold::TugAway { ship: EntityId(3) }],
+                    leave_holds: vec![Hold::BelowFloor { line: Line::NickelIron, short: 4.0 }],
+                    count_held: None,
+                },
+                last_wait: Some(WaitRecord {
+                    tick: 2,
+                    from_day: 0.0,
+                    days: 6.0,
+                    spread: [1.0, 1.5],
+                    lines: vec![WaitChange { line: Line::Water, gained: 9.0, target_rise: 2.0 }],
+                }),
+                departure: Some(DepartureState {
+                    reason: LeaveReason::Voted,
+                    day: 6.0,
+                    waited: 6.0,
+                    lines: vec![DepartureLine {
+                        line: Line::Water,
+                        floor: 1.0,
+                        target: 2.0,
+                        held: 3.0,
+                        standing: Standing::MetTarget,
+                        surplus: 1.0,
+                        owed: 0.0,
+                    }],
+                    shield_loan: 0.0,
+                    late_days: 0.0,
+                    ended: false,
+                }),
+            }),
         };
         assert_eq!(
             encoded(&snapshot),
@@ -1044,9 +1328,48 @@ mod tests {
                 r#"{"type":"snapshot","tick":3,"entities":[{"id":1,"kind":"mothership","#,
                 r#""position":[1.0,2.0,3.0],"velocity":[0.0,0.0,0.0],"orientation":[0.0,0.0,0.0,1.0],"throttle":0.0,"#,
                 r#""spin":null}],"players":[],"ships":[],"asteroids":[],"blocks":[],"#,
-                r#""events":[{"kind":"lost","block":12}],"mission":{"phase":"recall","elapsed":1.5,"timer":60.0,"#,
-                r#""required":{"ice":1.0,"iron":2.0,"platinum":3.0},"delivered":{"ice":0.0,"iron":0.0,"platinum":0.0},"#,
-                r#""propellantIssued":0.0}}"#
+                r#""events":[{"kind":"lost","block":12}],"mission":{"phase":"departing","elapsed":1.5,"timer":14.0,"#,
+                r#""delivered":{"ice":1.0,"iron":2.0,"platinum":3.0},"propellantIssued":0.0,"#,
+                r#""board":{"stage":2,"day":6.0,"daysLeft":54.0,"spread":1.5,"#,
+                r#""lines":[{"line":"nickelIron","floor":6.0,"target":10.0,"held":2.0,"targetPerDay":0.0,"#,
+                r#""standing":"belowFloor"}],"#,
+                r#""notes":[{"label":"Blocks adrift","value":"2","detail":"a wait brings them in","caution":false}],"#,
+                r#""longestWait":54.0,"wait":4.0,"waitVotes":[2],"leaveVotes":[],"#,
+                r#""waitHolds":[{"kind":"tugAway","ship":3}],"#,
+                r#""leaveHolds":[{"kind":"belowFloor","line":"nickelIron","short":4.0}],"countHeld":null},"#,
+                r#""lastWait":{"tick":2,"fromDay":0.0,"days":6.0,"spread":[1.0,1.5],"#,
+                r#""lines":[{"line":"water","gained":9.0,"targetRise":2.0}]},"#,
+                r#""departure":{"reason":"voted","day":6.0,"waited":6.0,"lines":[{"line":"water","floor":1.0,"#,
+                r#""target":2.0,"held":3.0,"standing":"metTarget","surplus":1.0,"owed":0.0}],"#,
+                r#""shieldLoan":0.0,"lateDays":0.0,"ended":false}}}"#
+            )
+        );
+
+        let outlook = ServerMsg::Outlook {
+            waits: vec![WaitPreview {
+                days: 54.0,
+                days_left: 0.0,
+                spread: 2.7,
+                lines: vec![WaitLine { line: Line::Water, floor: 1.0, target: 2.0, held: 3.0 }],
+                forces_burn: true,
+            }],
+            leave: DepartureState {
+                reason: LeaveReason::Voted,
+                day: 6.0,
+                waited: 6.0,
+                lines: vec![],
+                shield_loan: 75.0,
+                late_days: 0.0,
+                ended: false,
+            },
+        };
+        assert_eq!(
+            encoded(&outlook),
+            concat!(
+                r#"{"type":"outlook","waits":[{"days":54.0,"daysLeft":0.0,"spread":2.7,"#,
+                r#""lines":[{"line":"water","floor":1.0,"target":2.0,"held":3.0}],"forcesBurn":true}],"#,
+                r#""leave":{"reason":"voted","day":6.0,"waited":6.0,"lines":[],"shieldLoan":75.0,"lateDays":0.0,"#,
+                r#""ended":false}}"#
             )
         );
     }

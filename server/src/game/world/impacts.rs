@@ -49,6 +49,15 @@ pub(super) struct Strikes {
 }
 
 impl Strikes {
+    /// This tick's hardest strike so far, to put back if a move is undone.
+    pub(super) fn hardest(&self) -> Option<Strike> {
+        self.hardest
+    }
+
+    pub(super) fn set_hardest(&mut self, strike: Option<Strike>) {
+        self.hardest = strike;
+    }
+
     /// The tick's hardest strike if it's a blow of its own; `dt` seconds pass.
     fn take_blow(&mut self, dt: f64) -> Option<Strike> {
         self.lately *= (-FORGET * dt).exp();

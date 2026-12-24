@@ -37,7 +37,7 @@ function tug({ ship, ...rest }: Change = {}): Heard {
     ship: { ...SHIP, ...ship },
     seat: "pilot",
     rules: RULES,
-    phase: "mining",
+    phase: "onStation",
     throttle: 0,
     jets: undefined,
     yaw: 0,
@@ -168,9 +168,10 @@ describe("Ears", () => {
     expect((landed + 1) * 0.1).toBeCloseTo(SETTLE_TIME);
     expect(settling.flat()).toHaveLength(1);
     expect(ears.listen(tug(), [], 0.1).map((c) => c.shot)).toEqual(["blockOff"]);
-    // A new level empties the deck at a stroke; nobody lifts anything.
+    // The burn empties the deck at a stroke; nobody lifts anything.
     ears.listen(aboard, [], 0.1);
-    expect(ears.listen(tug({ phase: "departing" }), [], 0.1)).toEqual([]);
+    const left = ears.listen(tug({ phase: "departing" }), [], 0.1);
+    expect(left.map((c) => c.shot)).toEqual(["toneRecall"]);
   });
 
   it("knocks, hits or crashes by how hard the blow is, from where the hull was struck", () => {

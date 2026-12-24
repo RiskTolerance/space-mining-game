@@ -133,7 +133,7 @@ export class Ears {
     if (ship.propellant <= 0 && was.propellant > 0 && this.rested("dry", WARN_REST)) {
       cues.push({ shot: "toneWarning" });
     }
-    if (now.phase === "recall" && last.phase === "mining") cues.push({ shot: "toneRecall" });
+    if (now.phase === "departing" && last.phase === "onStation") cues.push({ shot: "toneRecall" });
   }
 
   private jetsAndDrive(last: Heard | null, { jets, throttle }: Heard, cues: Cue[]): void {

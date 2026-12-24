@@ -42,7 +42,11 @@
 //! this module once they're in.
 //!
 //! Design note: docs/design/systems/campaign.md.
-#![allow(dead_code)] // First draft: not wired into the world yet.
+//!
+//! The world runs the stage plan, the departure and what one stop leaves for
+//! the next. The shop, research, spares, saves, the projection and the ending
+//! wait for their screens, so nothing outside this module's tests calls them.
+#![allow(dead_code)] // The shop, research, saves and ending aren't wired into the world yet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Add, AddAssign, Index, IndexMut, Neg, Sub, SubAssign};
@@ -50,6 +54,7 @@ use std::ops::{Add, AddAssign, Index, IndexMut, Neg, Sub, SubAssign};
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::PlayerId;
+pub use crate::protocol::{Line, Standing};
 
 /// Bumped when a change to the campaign state would break old saves.
 pub const SAVE_VERSION: u32 = 3;
@@ -147,22 +152,6 @@ const PGM_KG_PER_TONNE: f64 = 0.05;
 /// Shortfalls smaller than this count as met: float noise, not tonnes.
 const MET_EPSILON: f64 = 1e-6;
 
-/// The lines of the departure board.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Line {
-    Water,
-    NickelIron,
-    PgmOre,
-    Carbon,
-    Nitrogen,
-}
-
-impl Line {
-    /// In board order.
-    pub const ALL: [Line; 5] = [Line::Water, Line::NickelIron, Line::PgmOre, Line::Carbon, Line::Nitrogen];
-}
-
 /// An amount on each line: a stock, a target, a floor, a gap or a cost. The
 /// one stock type: the burn window uses it too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -259,16 +248,6 @@ impl SubAssign for Lines {
     fn sub_assign(&mut self, other: Lines) {
         *self = *self - other;
     }
-}
-
-/// Where a line stands against its floor and target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standing {
-    MetTarget,
-    /// Enough to make the trip, at a price (core-loop §7).
-    BetweenFloorAndTarget,
-    /// Not enough to make the trip at all. At the close, the expedition ends.
-    BelowFloor,
 }
 
 /// Parts the belt can't supply: rare-earth gain media, semiconductors and
@@ -1811,6 +1790,24 @@ impl Campaign {
         JACKET_KT + self.loadout().jacket_bonus - self.ledger.shield_loan - self.ledger.shield_spent
     }
 
+    /// The expedition as it would be at `stage` with nothing banked and
+    /// nothing owed. The game starts at stage 2 this way until stage 1 is built.
+    pub fn starting_at(stage: StageId) -> Self {
+        let mut campaign = Self::new();
+        campaign.visit(stage);
+        campaign.leg.opens = stage.window_opens();
+        campaign
+    }
+
+    /// Makes `stage` the next stop, whatever the route says, keeping what the
+    /// ledger holds and owes. Only in the shop; ignored otherwise. The game
+    /// goes round stage 2 this way until the stops after it are built.
+    pub fn visit(&mut self, stage: StageId) {
+        if self.phase == Phase::Shop {
+            self.stage = stage;
+        }
+    }
+
     /// The current stage's plan, or in the shop a preview of the next one
     /// (the briefing), which changes as the crew buys. `None` once the voyage is over.
     pub fn plan(&self) -> Option<StagePlan> {
@@ -1825,8 +1822,15 @@ impl Campaign {
     /// the plan as `carried`; gaps and the loan stay in the ledger until the
     /// departure settles them. A unanimous vote, counted by the world.
     pub fn begin_stage(&mut self) -> Result<StagePlan, CampaignError> {
+        self.begin_stage_with(|_| {})
+    }
+
+    /// `begin_stage`, with `adjust` setting the plan's numbers first: how the
+    /// game runs a stage on interim numbers (mid_belt.rs).
+    pub fn begin_stage_with(&mut self, adjust: impl FnOnce(&mut StagePlan)) -> Result<StagePlan, CampaignError> {
         self.require(Phase::Shop)?;
-        let plan = self.next_plan();
+        let mut plan = self.next_plan();
+        adjust(&mut plan);
         self.ledger.stock = Lines::ZERO;
         self.ledger.voyage_day = plan.arrival_day();
         self.ledger.history.push(StageRecord {

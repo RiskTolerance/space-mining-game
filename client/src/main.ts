@@ -134,6 +134,7 @@ view.start((dt, now) => {
   audio.setVolume(ui.settings.muted ? 0 : ui.settings.volume);
 
   const s = session.situation(now);
+  if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
   head.update(dt, s, session, controls.intent, pointer.take());
   jets.update(s.ships, dt);
@@ -163,6 +164,7 @@ view.start((dt, now) => {
   for (const action of [...controls.takeActions(), ...ui.takeActions()]) {
     actions.perform(action, s, target);
   }
+  actions.keepUp(s);
   controls.fly(now, s);
   const notches = pointer.takeNotches();
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());

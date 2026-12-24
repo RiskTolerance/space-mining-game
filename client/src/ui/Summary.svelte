@@ -1,26 +1,35 @@
 <script lang="ts">
-  import { crewed, crewLabel, holder, SEATS, tugName } from "../game/crew";
   import {
-    formatClock,
-    formatTonnes,
-    RESOURCE_INFO,
-    RESOURCES,
-    totalTonnes,
-    tugColor,
-  } from "../game/resources";
-  import type { MissionState, PlayerId, PlayerState, ShipState } from "./state.svelte";
+    consequences,
+    dayCount,
+    formatAboard,
+    formatDays,
+    formatNeeded,
+    LINE_INFO,
+  } from "../game/board";
+  import { crewed, crewLabel, holder, SEATS, tugName } from "../game/crew";
+  import { formatClock, formatTonnes, totalTonnes, tugColor } from "../game/resources";
+  import StandingText from "./StandingText.svelte";
+  import type {
+    DepartureState,
+    MissionState,
+    PlayerId,
+    PlayerState,
+    ShipState,
+  } from "./state.svelte";
 
   interface Props {
     mission: MissionState;
+    departure: DepartureState;
     ships: readonly ShipState[];
     players: readonly PlayerState[];
     playerId: PlayerId | null;
   }
 
-  let { mission, ships, players, playerId }: Props = $props();
+  let { mission, departure, ships, players, playerId }: Props = $props();
 
   /** Each tug that hauled anything or has crew, best haul first. */
-  const rows = $derived(
+  const tugs = $derived(
     ships
       .filter((s) => crewed(s) || totalTonnes(s.delivered) > 0)
       .sort((a, b) => totalTonnes(b.delivered) - totalTonnes(a.delivered))
@@ -33,46 +42,95 @@
           id: s.id,
           name: crew.length > 0 ? `${tugName(s.tug)} · ${crew.join(", ")}` : tugName(s.tug),
           color: tugColor(s.tug),
-          delivered: s.delivered,
           total: totalTonnes(s.delivered),
         };
       }),
   );
+
+  const why = $derived(
+    departure.reason === "voted" ? "The crew voted to leave" : "The burn window closed",
+  );
+  const waited = $derived(
+    departure.waited > 0 ? `after waiting ${dayCount(departure.waited)}` : "without waiting",
+  );
 </script>
 
 <section
-  class="absolute top-1/2 left-1/2 w-[min(460px,calc(100vw-32px))] -translate-1/2 border border-t-2 border-line border-t-ok bg-space/80 px-6.5 py-5.5 text-center"
+  class="absolute top-1/2 left-1/2 w-[min(600px,calc(100vw-32px))] -translate-1/2 bg-line-strong p-px cut-corners text-shadow-none"
+  aria-labelledby="summary-title"
 >
-  <div class="label text-ok">Level 1 complete</div>
-  <div class="mt-1.5 mb-3.5 text-2xl font-semibold tracking-[0.06em]">
-    The Meridian is under way
-  </div>
-  <div class="text-xs tracking-[0.1em] text-dim uppercase">
-    Mission time <span class="font-mono tabular-nums">{formatClock(mission.elapsed)}</span>
-  </div>
-
-  <div class="my-3.5 border-y border-line py-2.5 text-left">
-    {#each rows as row (row.id)}
-      <div
-        class="grid grid-cols-[10px_1fr_auto_64px] items-center gap-2 py-0.5"
-        style:--crew={row.color}
+  <div class="max-h-[calc(100vh-32px)] overflow-y-auto bg-ground px-6.5 py-5 cut-corners">
+    {#if departure.ended}
+      <h2
+        id="summary-title"
+        class="-mx-1 bg-warning px-3 py-1.5 text-xl font-semibold tracking-[0.06em] text-white"
       >
-        <span class="size-2.5 bg-(--crew) shadow-[0_0_8px_var(--crew)]"></span>
-        <span class="text-xs tracking-wide">{row.name}</span>
-        <span class="font-mono text-[11px]">
-          {#each RESOURCES as r, i (r)}
-            {#if i > 0}<span class="text-faint"> · </span>{/if}<span
-              class="text-(--res)"
-              style:--res={RESOURCE_INFO[r].color}>{formatTonnes(row.delivered[r])}</span
-            >
-          {/each}
-        </span>
-        <span class="text-right font-mono text-xs tabular-nums">{formatTonnes(row.total)} t</span>
-      </div>
-    {/each}
-  </div>
+        The expedition is over
+      </h2>
+      <p class="mt-2 text-xs leading-relaxed">
+        The Meridian burned with a line below its floor and can't make the next stop.
+      </p>
+    {:else}
+      <h2 id="summary-title" class="text-xl font-semibold tracking-[0.06em]">
+        The Meridian is under way
+      </h2>
+    {/if}
+    <p class="mt-1.5 text-xs text-dim">
+      {why} on window day <span class="font-mono tabular-nums">{formatDays(departure.day)}</span>,
+      {waited}. The stop took
+      <span class="font-mono tabular-nums">{formatClock(mission.elapsed)}</span> of play.
+    </p>
 
-  <div class="text-xs tracking-[0.1em] text-dim uppercase">
-    Next belt in <span class="font-mono tabular-nums">{formatClock(mission.timer ?? 0)}</span>
+    <table class="mt-3.5 w-full text-right">
+      <thead class="label text-dim">
+        <tr class="[&>th]:pb-1 [&>th]:font-normal">
+          <th class="text-left" scope="col">Tonnes</th>
+          <th scope="col">Aboard</th>
+          <th scope="col">Floor</th>
+          <th scope="col">Target</th>
+          <th class="pl-5 text-left" scope="col">At the burn</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each departure.lines as line (line.line)}
+          <tr class="border-t border-line [&>td]:py-1" style:--res={LINE_INFO[line.line].color}>
+            <th class="py-1 text-left font-normal text-(--res)" scope="row">
+              {LINE_INFO[line.line].name}
+            </th>
+            <td class="font-mono tabular-nums">{formatAboard(line.held)}</td>
+            <td class="font-mono text-dim tabular-nums">{formatNeeded(line.floor)}</td>
+            <td class="font-mono tabular-nums">{formatNeeded(line.target)}</td>
+            <td class="pl-5 text-left text-xs"><StandingText standing={line.standing} /></td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+
+    {#if !departure.ended}
+      <h3 class="mt-3.5 label text-dim">What the next stop starts with</h3>
+      <ul class="mt-1 text-xs leading-relaxed">
+        {#each consequences(departure) as c (c.text)}
+          <li class={c.cost ? "text-caution" : "text-ink"}>{c.cost ? "◆ " : ""}{c.text}</li>
+        {:else}
+          <li class="text-nominal">Every target was met. The Meridian owes nothing.</li>
+        {/each}
+      </ul>
+    {/if}
+
+    <h3 class="mt-3.5 label text-dim">Hauled by</h3>
+    <ul class="mt-1 text-xs">
+      {#each tugs as tug (tug.id)}
+        <li class="flex items-center gap-2 py-0.5" style:--crew={tug.color}>
+          <span class="size-2.5 bg-(--crew)" aria-hidden="true"></span>
+          <span class="flex-1">{tug.name}</span>
+          <span class="font-mono tabular-nums">{formatTonnes(tug.total)} t</span>
+        </li>
+      {/each}
+    </ul>
+
+    <p class="mt-3.5 border-t border-line pt-3 text-xs text-dim">
+      {departure.ended ? "A new expedition starts in" : "The next stop starts in"}
+      <span class="font-mono text-ink tabular-nums">{formatClock(mission.timer ?? 0)}</span>
+    </p>
   </div>
 </section>

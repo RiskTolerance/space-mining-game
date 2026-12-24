@@ -53,6 +53,7 @@ These changed from the study:
 - The cockpit deck is level with the aisle deck. It stood 5.5 cm proud.
 - Both seats and their eyes sit lower than the study's: the cushions by 0.17 m and the eyes by 0.23 m. From the study's eye, 1.51 m above the deck, the glass ahead runs from 13.1° above the horizon to 30.9° below it, which makes the crosshair look high and the thrust look tilted up.
 - The room names over the hatches are 5.5 cm tall and sit within their 9.5 cm lights. The study's letters were 7.6 cm tall and ran off the lights' top edge, where they vanished against the lintel.
+- The hull chine's starboard side sits 4 cm inside the cargo deck spine's face, the load frame's nose sits 7–10 cm inside the bumper, and the aft ceramic fairing's sides sit 5–9 cm from where the study had them. In the study these ceramic and graphite skins were almost flush, so the colours met in ragged edges and stray strips.
 - The hull lettering, the station and wall conduits, the berth plate, the locker releases and the caution plaques sit on their surfaces, and the station handrails have brackets. They floated 1–7 cm off them.
 
 ## Screens and controls

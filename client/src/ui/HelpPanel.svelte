@@ -29,6 +29,7 @@
     { keys: ["X"], action: "flight assist" },
   ];
   const LAUNCH: Control = { keys: ["L"], action: "launch from the bay" };
+  const BOARD: Control = { keys: ["B"], action: "departure board · wait or leave" };
   const CUT: Control[] = [
     { keys: ["F"], action: "scan the rock you look at" },
     { keys: ["1 2 3"], action: "cut a block" },
@@ -60,6 +61,7 @@
       : [
           ...LOOK,
           ...(pilot && docked ? [LAUNCH] : []),
+          ...(docked ? [BOARD] : []),
           ...(pilot && seat === "pilot" ? FLY : []),
           ...(cutter && seat === "cutter" ? [...CUT, ...KNOBS] : []),
           SWITCH[seat],
