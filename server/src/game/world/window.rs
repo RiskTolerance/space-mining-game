@@ -7,8 +7,8 @@
 //! at three places:
 //!
 //! - [`World::skip_time`] runs once when the crew waits. A system that lives
-//!   through the skipped days (repairs, the harvesters' refinery) adds its step
-//!   there, and whatever its step brings in to [`World::wait_brings`], which
+//!   through the skipped days (the tugs' overhaul, the harvesters' refinery)
+//!   adds its step there, and whatever its step brings in to [`World::wait_brings`], which
 //!   the crew's preview reads.
 //! - [`World::board_notes`] lists the rows under the board's lines. A system
 //!   adds a [`BoardNote`] of its own.
@@ -212,6 +212,7 @@ impl World {
         if loan > 0.0 {
             note("Shield loan", format!("{loan:.0} t"), "borrowed water, added to today's water target", false);
         }
+        notes.extend(self.repair_notes());
         notes
     }
 
@@ -234,6 +235,7 @@ impl World {
         let top_up: f64 = self.ships.values().map(|s| (PROPELLANT_CAPACITY - s.propellant).max(0.0)).sum();
         brings.water += mid_belt::loose_ice(self.mission.window.plan(), self.quota_scale, from_day, days);
         brings.water -= self.propellant_water(top_up);
+        brings.nickel_iron -= self.overhaul_bill().nickel_iron;
         brings
     }
 
@@ -241,7 +243,6 @@ impl World {
     /// come in before anything reads the belt, and the belt moves last. The
     /// window has already moved its own day.
     ///
-    /// - Maintenance's overhaul belongs after `stow_tugs`.
     /// - The harvesters' `advance` replaces `loose_ice`, and their `set_intake`
     ///   and `relay` belong after `spread_belt`.
     fn skip_time(&mut self, from_day: f64, days: f64) {
@@ -250,6 +251,7 @@ impl World {
         let before = self.held();
 
         self.stow_tugs();
+        self.overhaul();
         for ship in self.ships.values_mut() {
             self.mission.propellant_issued += (PROPELLANT_CAPACITY - ship.propellant).max(0.0);
             ship.propellant = PROPELLANT_CAPACITY;
@@ -328,6 +330,7 @@ impl World {
         let m = &self.mission;
         let mut stores = m.window.plan().carried + Lines::from(m.delivered) + m.brought_in;
         stores.water -= self.propellant_water(m.propellant_issued);
+        stores.nickel_iron -= m.repair_iron;
         stores
     }
 

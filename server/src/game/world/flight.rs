@@ -119,7 +119,7 @@ impl World {
                 ship.drift = None;
             }
             let mass = ship.mass();
-            let max_force = ship.max_force();
+            let max_force = ship.max_force() * ship.effects.thrust;
             let mut force = match ship.speed_limit() {
                 // Thrust toward the commanded velocity, as hard as needed to get there this tick.
                 Some(limit) => {
@@ -144,11 +144,14 @@ impl World {
                 ship.propellant = (ship.propellant - force.length() / EXHAUST_SPEED * dt).max(0.0);
             }
             ship.velocity += force / mass * dt;
+            // A jet stuck on pushes too, whatever the pilot wants.
+            ship.velocity += ship.orientation * ship.effects.stuck_jet.unwrap_or_default() * dt;
             // The main drive pushes along the nose. Jets do the rest (braking,
             // reversing, strafing) and make no plume; neither does cold gas.
             let nose = ship.orientation * DVec3::NEG_Z;
             let main = if on_main_drive { force.dot(nose).max(0.0) } else { 0.0 };
             ship.throttle = main / MAIN_THRUST;
+            ship.feel_jets(force, nose, MAIN_THRUST);
             let from = ship.orientation;
 
             // Turn onto the pilot's line of sight while they thrust forward

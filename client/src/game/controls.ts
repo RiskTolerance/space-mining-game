@@ -43,6 +43,7 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   KeyC: { kind: "autoCutter" },
   Backspace: { kind: "stopCut" },
   KeyG: { kind: "despin" },
+  KeyR: { kind: "openSystem", system: null },
 };
 
 /**

@@ -16,6 +16,8 @@
   import ShipPanel from "./ShipPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
+  import SystemLights from "./systems/SystemLights.svelte";
+  import SystemsPanel from "./systems/SystemsPanel.svelte";
   import TimeSkip from "./TimeSkip.svelte";
   import WindowPanel from "./WindowPanel.svelte";
 
@@ -40,7 +42,7 @@
 <div class="pointer-events-none fixed inset-0 overflow-hidden text-[13px] text-ink text-shadow-hud">
   {#if !onScreen}
     <Markers markers={ui.markers} />
-    {#if me && !ui.showSettings && !ui.showBoard}
+    {#if me && ui.panels.length === 0}
       <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
     {/if}
 
@@ -57,6 +59,9 @@
         playerId={hud.playerId}
         rules={hud.rules}
       />
+    {/if}
+    {#if me && working && ui.systems.own && !ui.showBoard && !ui.showSystems}
+      <SystemLights tug={ui.systems.own} />
     {/if}
     {#if me && myShip && working && hud.rules && !ui.showBoard}
       <ShipPanel
@@ -103,6 +108,9 @@
   {/if}
   {#if ui.showDebug}
     <DebugPanel {hud} />
+  {/if}
+  {#if ui.showSystems && myShip}
+    <SystemsPanel systems={ui.systems} {hud} ship={myShip} act={(action) => ui.act(action)} />
   {/if}
   {#if ui.showSettings}
     <SettingsPanel

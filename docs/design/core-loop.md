@@ -391,7 +391,7 @@ In rough build order:
 6. **Cutter** (done 2026-11-21, but Crazing waits for the water line): `ClientMsg::Cutter` from the cutter seat and `ClientMsg::CutterJob`, with the auto-cutter for a tug's lone crew. The panels are Svelte HUD panels for now; the laser camera's canvas comes with the cockpit's screens. See [cutter.md](systems/cutter.md).
 7. **Blocks** (done 2026-11-21): `EntityKind::Block` with spin, pushed by the cutter's impulses, despun and caught on the cargo deck.
 8. **Harvesters:** prepared faces feed the refinery, and the water line integrates the refinery's throughput.
-9. **Maintenance:** `ShipSystems` and the fault director (maintenance note).
+9. **Maintenance** (done 2026-12-24, ahead of the harvesters): each tug's systems, the fault director, the four minigames as Svelte panels, bay turnarounds and an overhaul on every wait. Stuck Jet is still a plain switch. See [maintenance.md](systems/maintenance.md#in-the-game-2026-12-24).
 10. **Campaign:** upgrade and spares state saved between stages, plus a stage generator per belt region.
 
 ## 10. Accepted fiction

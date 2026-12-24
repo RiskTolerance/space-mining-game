@@ -26,10 +26,12 @@
 
   /*
    * The visual identity's screen theme (docs/design/visual-identity.md), used
-   * by the departure board, the skipped-time screen and the summary.
+   * by the departure board, the skipped-time screen, the summary and the systems
+   * panels.
    */
   --color-ground: #080b0e;
   --color-line-strong: #5b6f7c;
+  --color-surface: #0e1419;
   /* Yours, or in progress. */
   --color-accent: #ff7a2e;
   /* Met. */

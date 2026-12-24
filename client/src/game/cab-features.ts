@@ -1,4 +1,5 @@
 import type { ControlRegistry } from "./cab-controls";
+import { registerSystemControls } from "./system-controls";
 
 /**
  * Says what the cab's switches and screens do. Each feature exports a
@@ -7,6 +8,6 @@ import type { ControlRegistry } from "./cab-controls";
  *
  *     registerFlightPanel(controls);
  */
-export function registerCabControls(_controls: ControlRegistry): void {
-  // The tug model has no named switches or screens yet.
+export function registerCabControls(controls: ControlRegistry): void {
+  registerSystemControls(controls);
 }

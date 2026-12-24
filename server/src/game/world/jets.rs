@@ -5,6 +5,9 @@
 //! The main drive gives the part of the force along the nose; the jets on the
 //! hull give the rest of the force, and all of the turn. The client shares
 //! both out among the jets the model shows (client/src/game/jets.ts).
+//!
+//! A jet stuck on (upkeep.rs) isn't in here: everyone gets the snapshot, and
+//! the snapshot says nothing about a tug's systems.
 
 use glam::{DQuat, DVec3};
 

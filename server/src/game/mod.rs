@@ -8,8 +8,11 @@
 
 mod burn_window;
 mod campaign;
+#[cfg(test)]
+mod crew_bot;
 mod cutter;
 mod field;
+mod maintenance;
 mod meridian;
 mod mid_belt;
 mod rocks;
@@ -23,8 +26,6 @@ mod world;
 // docs/design/systems/.
 #[cfg(feature = "draft-harvesters")]
 mod harvesters;
-#[cfg(feature = "draft-maintenance")]
-mod maintenance;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -36,8 +37,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::protocol::{self, CutterJob, EntityId, PlayerId, Seat, ServerMsg};
+use crate::protocol::{self, CutterJob, EntityId, PlayerId, Seat, ServerMsg, SystemAction, TugSystem};
 pub use cutter::Controls as CutterControls;
+pub use maintenance::Director;
 pub use world::{Controls, WorldConfig};
 use world::{MAX_PLAYERS, World};
 
@@ -94,6 +96,19 @@ pub enum Command {
         player_id: PlayerId,
         job: CutterJob,
     },
+    /// Work a switch or tool of the player's own tug.
+    Interact {
+        player_id: PlayerId,
+        action: SystemAction,
+    },
+    OpenSystem {
+        player_id: PlayerId,
+        system: Option<TugSystem>,
+    },
+    PatchIn {
+        player_id: PlayerId,
+        ship: Option<EntityId>,
+    },
 }
 
 struct Client {
@@ -118,13 +133,14 @@ impl GameHandle {
 
 /// Starts the game loop. The task only ends if the loop panics (it runs as
 /// long as any `GameHandle` exists), so the caller should treat that as fatal.
-pub fn spawn(config: WorldConfig) -> (GameHandle, JoinHandle<()>) {
+/// A `drill` plants its faults in place of the random ones.
+pub fn spawn(config: WorldConfig, drill: Option<Director>) -> (GameHandle, JoinHandle<()>) {
     let (commands, rx) = mpsc::channel(COMMAND_BUFFER);
-    let task = tokio::spawn(run(rx, config));
+    let task = tokio::spawn(run(rx, config, drill));
     (GameHandle { commands }, task)
 }
 
-async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
+async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig, drill: Option<Director>) {
     let dt = 1.0 / f64::from(TICK_RATE);
     let mut interval = time::interval(Duration::from_secs_f64(dt));
     // If a tick overruns, skip the missed ones rather than bursting to catch up.
@@ -133,6 +149,9 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
 
     info!(tick_rate = TICK_RATE, seed = config.seed, quota_scale = config.quota_scale, "game loop started");
     let mut world = World::new(config);
+    if let Some(drill) = drill {
+        world.set_drill(drill);
+    }
     let mut clients: HashMap<PlayerId, Client> = HashMap::new();
 
     loop {
@@ -165,6 +184,12 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig) {
                 broadcast(&mut clients, &protocol::encode(&outlook));
             }
             broadcast(&mut clients, &protocol::encode(&world.snapshot()));
+        }
+        for (player_id, msg) in world.take_private() {
+            // A client with no room misses this one; how its tug stands is repeated within a second.
+            if let Some(client) = clients.get(&player_id) {
+                let _ = client.outbound.try_send(protocol::encode(&msg));
+            }
         }
     }
 }
@@ -206,6 +231,9 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
         Command::SetAssist { player_id, on } => world.set_assist(player_id, on),
         Command::Cutter { player_id, controls } => world.set_cutter(player_id, controls),
         Command::CutterJob { player_id, job } => world.cutter_job(player_id, job),
+        Command::Interact { player_id, action } => world.interact(player_id, action),
+        Command::OpenSystem { player_id, system } => world.open_system(player_id, system),
+        Command::PatchIn { player_id, ship } => world.patch_in(player_id, ship),
         Command::Launch { player_id } => {
             let launched = world.launch(player_id);
             debug!(player = player_id.0, launched, "launch");
