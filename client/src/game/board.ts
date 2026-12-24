@@ -1,0 +1,188 @@
+import type { BoardState } from "../net/protocol/BoardState";
+import type { DepartureState } from "../net/protocol/DepartureState";
+import type { Hold } from "../net/protocol/Hold";
+import type { Line } from "../net/protocol/Line";
+import type { PlayerId } from "../net/protocol/PlayerId";
+import type { PlayerState } from "../net/protocol/PlayerState";
+import type { ShipState } from "../net/protocol/ShipState";
+import type { Standing } from "../net/protocol/Standing";
+import type { WaitPreview } from "../net/protocol/WaitPreview";
+import { crewLabel, holder, SEATS, tugName } from "./crew";
+import { RESOURCE_INFO } from "./resources";
+
+/** How each line of the departure board is named and coloured. */
+export const LINE_INFO: Record<Line, { name: string; color: string }> = {
+  water: { name: "Water", color: RESOURCE_INFO.ice.color },
+  nickelIron: { name: "Nickel-iron", color: RESOURCE_INFO.iron.color },
+  pgmOre: { name: "Platinum ore", color: RESOURCE_INFO.platinum.color },
+  carbon: { name: "Carbon", color: "#c3cad0" },
+  nitrogen: { name: "Nitrogen", color: "#b8c4ff" },
+};
+
+export const STANDING_TEXT: Record<Standing, string> = {
+  metTarget: "Target met",
+  betweenFloorAndTarget: "Floor met",
+  belowFloor: "Below floor",
+};
+
+/** Rounding slack, so 72 t that arrived as 72.0000001 isn't shown as 72.1. */
+const SLACK = 1e-6;
+
+/** Tonnes aboard, rounded down: the figure never claims more than there is. */
+export function formatAboard(t: number): string {
+  return tenths(Math.floor(t * 10 + SLACK) / 10, Math.floor(t + SLACK));
+}
+
+/** Tonnes needed, rounded up: bringing the figure shown is always enough. */
+export function formatNeeded(t: number): string {
+  return tenths(Math.ceil(Math.max(t, 0) * 10 - SLACK) / 10, Math.ceil(t - SLACK));
+}
+
+/** `fine` to a tenth, or the whole number from a thousand up. */
+function tenths(fine: number, whole: number): string {
+  return fine >= 1000 ? whole.toFixed(0) : fine.toFixed(1);
+}
+
+/** Days of the window: whole from ten up, or where they are; else to a tenth. */
+export function formatDays(days: number): string {
+  const fine = Math.round(days * 10) / 10;
+  return fine >= 10 || Number.isInteger(fine) ? Math.round(days).toFixed(0) : fine.toFixed(1);
+}
+
+export function dayCount(days: number): string {
+  const n = formatDays(days);
+  return `${n} ${n === "1" ? "day" : "days"}`;
+}
+
+/** Where a line would stand with `held` aboard. */
+export function standing(line: { floor: number; target: number; held: number }): Standing {
+  if (line.held + SLACK >= line.target) return "metTarget";
+  return line.held + SLACK >= line.floor ? "betweenFloorAndTarget" : "belowFloor";
+}
+
+/** Who is aboard `ship`, as "P3, P4". */
+function crewOf(ship: ShipState, players: readonly PlayerState[], me: PlayerId | null): string {
+  return SEATS.flatMap((seat) => holder(ship, seat) ?? [])
+    .map((who) => crewLabel(who, players, me))
+    .join(", ");
+}
+
+/** Why a vote can't be taken, in words that name who or what stops it. */
+export function holdText(
+  hold: Hold,
+  ships: readonly ShipState[],
+  players: readonly PlayerState[],
+  me: PlayerId | null,
+): string {
+  switch (hold.kind) {
+    case "tugAway": {
+      const ship = ships.find((s) => s.id === hold.ship);
+      if (!ship) return "A tug is still out";
+      const where =
+        ship.dock === "berthing"
+          ? "is still docking"
+          : ship.dock === "alongside"
+            ? "is alongside but not docked"
+            : "is still out";
+      const crew = crewOf(ship, players, me);
+      return `${tugName(ship.tug)} ${where}${crew ? ` · ${crew}` : ""}`;
+    }
+    case "belowFloor":
+      return `${LINE_INFO[hold.line].name} is ${formatNeeded(hold.short)} t below its floor`;
+    case "noWaiting":
+      return "The Meridian can't wait at this stop";
+    case "system":
+      return hold.reason;
+  }
+}
+
+/** Each connected player, and whether their vote is among `votes`. */
+export function ballot(
+  votes: readonly PlayerId[],
+  players: readonly PlayerState[],
+  me: PlayerId | null,
+): { id: PlayerId; name: string; voted: boolean }[] {
+  return [...players]
+    .sort((a, b) => a.slot - b.slot)
+    .map((p) => ({ id: p.id, name: crewLabel(p.id, players, me), voted: votes.includes(p.id) }));
+}
+
+/** Everyone but `me` is in `votes`, so `me` voting too settles it at once. */
+export function wouldDecide(
+  votes: readonly PlayerId[],
+  players: readonly PlayerState[],
+  me: PlayerId | null,
+): boolean {
+  return players.every((p) => p.id === me || votes.includes(p.id));
+}
+
+/** The line that tells docked crew a vote is on; null when nobody has voted. */
+export function voteCall(
+  board: BoardState,
+  players: readonly PlayerState[],
+  me: PlayerId | null,
+): string | null {
+  const names = (votes: readonly PlayerId[]) =>
+    votes.map((id) => (id === me ? "You" : crewLabel(id, players, me))).join(", ");
+  const calls = [];
+  if (board.wait !== null) {
+    calls.push(`${names(board.waitVotes)} voted to wait ${dayCount(board.wait)}`);
+  }
+  if (board.leaveVotes.length > 0) calls.push(`${names(board.leaveVotes)} voted to leave`);
+  return calls.length > 0 ? calls.join(" · ") : null;
+}
+
+/** The first wait the board offers when nobody has proposed one, days. */
+const FIRST_OFFER = 5;
+/** Waits with a button of their own, days; the wait to the close always has one. */
+const PRESETS: readonly number[] = [1, 5, 10, 20, 30];
+
+/** The place in `waits` of the wait closest to `days`. */
+export function nearestWait(waits: readonly WaitPreview[], days: number = FIRST_OFFER): number {
+  let best = 0;
+  waits.forEach((w, i) => {
+    if (Math.abs(w.days - days) < Math.abs(waits[best]!.days - days)) best = i;
+  });
+  return best;
+}
+
+/** The waits that get a button: the presets the window has room for, then the one to the close. */
+export function presetWaits(waits: readonly WaitPreview[]): WaitPreview[] {
+  return waits.filter((w) => w.forcesBurn || PRESETS.includes(w.days));
+}
+
+export interface Consequence {
+  text: string;
+  /** Something the crew pays for later. */
+  cost: boolean;
+}
+
+/** What a departure means for the next stop, costs first. */
+export function consequences(leave: DepartureState): Consequence[] {
+  const costs: string[] = [];
+  const gains: string[] = [];
+  if (leave.shieldLoan > 0) {
+    const loan = formatNeeded(leave.shieldLoan);
+    costs.push(`${loan} t of water borrowed from the radiation shield, owed at the next stop`);
+  }
+  if (leave.lateDays > 0) {
+    costs.push(`The long way round: ${dayCount(leave.lateDays)} late at the next stop`);
+  }
+  for (const line of leave.lines) {
+    const { name } = LINE_INFO[line.line];
+    // Water's debt is what the shield has lent: this loan, and any before it.
+    const before = line.line === "water" ? line.owed - leave.shieldLoan : 0;
+    if (before > SLACK) {
+      costs.push(`${name}: ${formatNeeded(before)} t still owed to the shield from before`);
+    } else if (line.owed > SLACK && line.line !== "water") {
+      costs.push(`${name}: ${formatNeeded(line.owed)} t added to the next stop's target`);
+    }
+    if (line.surplus > SLACK) {
+      gains.push(`${name}: ${formatAboard(line.surplus)} t to spare, kept for the next stop`);
+    }
+  }
+  return [
+    ...costs.map((text) => ({ text, cost: true })),
+    ...gains.map((text) => ({ text, cost: false })),
+  ];
+}

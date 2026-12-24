@@ -25,9 +25,11 @@
     speed: number;
     /** Metres to the edge of the delivery zone (0 inside), or null if unknown. */
     dockDistance: number | null;
+    /** The vote the docked crew has started, if any. */
+    call: string | null;
   }
 
-  let { me, ship, rules, target, scan, seat, speed, dockDistance }: Props = $props();
+  let { me, ship, rules, target, scan, seat, speed, dockDistance, call }: Props = $props();
 
   /** Warn once the tanks hold less than this multiple of the propellant needed to get home. */
   const BINGO_MARGIN = 1.25;
@@ -56,8 +58,8 @@
     const flies = pilot && seat === "pilot";
     if (ship.dock === "docked") {
       return pilot
-        ? { text: "Docked · L to launch", tone: "ready" }
-        : { text: "Docked · your pilot launches", tone: "idle" };
+        ? { text: "Docked · L to launch · B for the departure board", tone: "ready" }
+        : { text: "Docked · your pilot launches · B for the departure board", tone: "idle" };
     }
     if (ship.dock === "berthing") {
       return { text: "Berthing · the Meridian is drawing the tug in", tone: "active" };
@@ -156,6 +158,9 @@
 <section
   class="absolute bottom-7 left-1/2 w-[440px] -translate-x-1/2 text-center max-sm:w-[calc(100vw-32px)]"
 >
+  {#if call}
+    <div class="mb-1 text-sm tracking-[0.08em] text-accent">{call} · B to vote</div>
+  {/if}
   <div
     class={[
       "mb-2.5 text-sm tracking-[0.08em]",
