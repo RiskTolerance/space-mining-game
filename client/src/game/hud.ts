@@ -35,8 +35,8 @@ export function dockPoint({ mothership, rules, myShip, ownShip }: Situation): Do
 }
 
 /** How strongly to draw the delivery zone (0..1). */
-export function dockEmphasis({ hauling, mission, load }: Situation): number {
-  if (hauling || mission?.phase === "recall") return 1;
+export function dockEmphasis({ hauling, load }: Situation): number {
+  if (hauling) return 1;
   return load > 0 ? 0.5 : 0;
 }
 
@@ -46,7 +46,7 @@ export function markerInput(
   target: Target | null,
   dock: DockPoint | null,
 ): MarkerInput {
-  const { frame, flying, myShip, ownShip, ownShipId, rules, mission, ships } = s;
+  const { frame, flying, myShip, ownShip, ownShipId, rules, ships } = s;
   // The cutter's marks: the free block nearest the deck (or the one being
   // despun), the deck's catch point while it's near, the spot and the despin aim.
   const cutting = flying ? (myShip?.cutting ?? null) : null;
@@ -98,7 +98,7 @@ export function markerInput(
         ? new Vector3().fromArray(cutting.aim).add(blockEntity.position)
         : null,
     dock: flying ? dock : null,
-    dockUrgent: s.hauling || mission?.phase === "recall",
+    dockUrgent: s.hauling,
     tugs: ships
       .filter((ship) => ship.id !== ownShipId && !held(ship.dock))
       .flatMap((ship) => {
@@ -125,6 +125,7 @@ export function hudState(
     players: s.players,
     ships: s.ships,
     mission: s.mission,
+    outlook: session.outlook,
     speed: s.ownShip?.velocity.length() ?? 0,
     target,
     seat: s.me?.seat ?? null,

@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { crewed } from "../game/crew";
-  import { formatClock } from "../game/resources";
-  import type { HudState, ShipState } from "./state.svelte";
+  import type { HudState } from "./state.svelte";
 
-  let { hud, myShip }: { hud: HudState; myShip: ShipState | null } = $props();
+  let { hud }: { hud: HudState } = $props();
 
-  /** Big centred message for connection trouble and the end-of-level phases. */
+  /** Big centred message for connection trouble and the departure. */
   const banner = $derived.by((): { title: string; detail: string } | null => {
     if (hud.mismatch) {
       const { server, client } = hud.mismatch;
@@ -24,21 +22,10 @@
       };
     }
     if (hud.status !== "open") return { title: "Connecting", detail: "Reaching the game server…" };
-    const mission = hud.mission;
-    if (mission?.phase === "recall") {
-      const tugs = hud.ships.filter(crewed);
-      const aboard = tugs.filter((s) => s.dock !== "out").length;
-      const clock = formatClock(mission.timer ?? 0);
-      return {
-        title: "Quotas met · all hands return",
-        detail:
-          myShip && myShip.dock !== "out"
-            ? `Aboard. ${aboard}/${tugs.length} tugs back · departing in ${clock}`
-            : `Fly into the Meridian's bay · drive ignition in ${clock}`,
-      };
-    }
-    if (mission?.phase === "departing") {
-      return { title: "All hands aboard", detail: "EEV Meridian · main drive ignition" };
+    const departure = hud.mission?.phase === "departing" ? hud.mission.departure : null;
+    if (departure) {
+      const why = departure.reason === "voted" ? "The crew voted to leave" : "The window closed";
+      return { title: "Main drive ignition", detail: `${why} · the Meridian is getting under way` };
     }
     return null;
   });

@@ -1,13 +1,14 @@
 <script lang="ts">
+  import { voteCall } from "../game/board";
   import { controls } from "../game/crew";
   import { held } from "../game/dock";
   import Banner from "./Banner.svelte";
+  import BoardPanel from "./BoardPanel.svelte";
   import CrewPanel from "./CrewPanel.svelte";
   import CutterPanel from "./CutterPanel.svelte";
   import DebugPanel from "./DebugPanel.svelte";
   import HelpPanel from "./HelpPanel.svelte";
   import Markers from "./Markers.svelte";
-  import MissionPanel from "./MissionPanel.svelte";
   import PilotCues from "./PilotCues.svelte";
   import Reticle from "./Reticle.svelte";
   import ScreenPanel from "./ScreenPanel.svelte";
@@ -15,6 +16,8 @@
   import ShipPanel from "./ShipPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
+  import TimeSkip from "./TimeSkip.svelte";
+  import WindowPanel from "./WindowPanel.svelte";
 
   let { ui }: { ui: Ui } = $props();
 
@@ -25,8 +28,10 @@
   const cutter = $derived(me !== null && myShip !== null && controls(myShip, me.id, "cutter"));
   const seat = $derived(hud.seat ?? me?.seat ?? null);
   const flying = $derived(myShip !== null && !held(myShip.dock));
-  /** The level is still on: once the Meridian is leaving, the crew has nothing left to do. */
-  const working = $derived(hud.mission?.phase === "mining" || hud.mission?.phase === "recall");
+  const docked = $derived(myShip?.dock === "docked");
+  /** The stop is still on: once the Meridian is leaving, the crew has nothing left to do. */
+  const working = $derived(hud.mission?.phase === "onStation");
+  const departure = $derived(hud.mission?.departure ?? null);
   /** The view is on a cab screen, which takes the place of the HUD. */
   const onScreen = $derived(ui.panels.includes("screen"));
 </script>
@@ -35,15 +40,25 @@
 <div class="pointer-events-none fixed inset-0 overflow-hidden text-[13px] text-ink text-shadow-hud">
   {#if !onScreen}
     <Markers markers={ui.markers} />
-    {#if me && !ui.showSettings}
+    {#if me && !ui.showSettings && !ui.showBoard}
       <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
     {/if}
 
-    {#if hud.mission}
-      <MissionPanel mission={hud.mission} />
+    {#if hud.mission && working && !ui.showBoard}
+      <WindowPanel
+        board={hud.mission.board}
+        onopen={docked ? () => ui.act({ kind: "openPanel", panel: "board" }) : null}
+      />
     {/if}
-    <CrewPanel ships={hud.ships} players={hud.players} playerId={hud.playerId} rules={hud.rules} />
-    {#if me && myShip && working && hud.rules}
+    {#if !ui.showBoard}
+      <CrewPanel
+        ships={hud.ships}
+        players={hud.players}
+        playerId={hud.playerId}
+        rules={hud.rules}
+      />
+    {/if}
+    {#if me && myShip && working && hud.rules && !ui.showBoard}
       <ShipPanel
         {me}
         ship={myShip}
@@ -53,6 +68,7 @@
         seat={seat ?? me.seat}
         speed={hud.speed}
         dockDistance={hud.dockDistance}
+        call={docked && hud.mission ? voteCall(hud.mission.board, hud.players, hud.playerId) : null}
       />
       {#if pilot && flying}
         <PilotCues ship={myShip} rules={hud.rules} target={hud.target} scan={hud.scan} {cutter} />
@@ -61,18 +77,29 @@
         <CutterPanel ship={myShip} scan={hud.scan} hands={seat === "cutter"} />
       {/if}
     {/if}
-    <HelpPanel seat={me ? seat : null} {pilot} {cutter} docked={myShip?.dock === "docked"} />
+    {#if !ui.showBoard}
+      <HelpPanel seat={me ? seat : null} {pilot} {cutter} docked={docked && working} />
+    {/if}
   {:else if ui.focus}
     <ScreenPanel {ui} focus={ui.focus} />
   {/if}
-  <Banner {hud} {myShip} />
-  {#if hud.mission?.phase === "complete"}
+  <Banner {hud} />
+  {#if hud.mission && ui.showBoard && working && docked}
+    <BoardPanel {ui} board={hud.mission.board} />
+  {/if}
+  {#if hud.mission?.phase === "complete" && departure}
     <Summary
       mission={hud.mission}
+      {departure}
       ships={hud.ships}
       players={hud.players}
       playerId={hud.playerId}
     />
+  {/if}
+  {#if ui.skipped}
+    {#key ui.skipped.tick}
+      <TimeSkip wait={ui.skipped} />
+    {/key}
   {/if}
   {#if ui.showDebug}
     <DebugPanel {hud} />
