@@ -735,9 +735,16 @@ LASER = (-4.53, 8.95, -0.51)
 
 
 def hull():
+    """The hull outside the crew module.
+
+    Where a ceramic skin lies along a graphite one, the two are centimetres
+    apart, or cross at 5° or more. Two skins any closer to flush show a
+    ragged edge, or a strip of the wrong colour, where they meet.
+    """
     with part("Exterior"):
+        # The starboard side stays 4 cm inside the cargo deck spine's face.
         fairing("Port pressure hull chine", [
-            (-10.6, -3.77, 2.26, -1.29, 0.45, 0.46), (-7.7, -4.60, 2.47, -1.58, -0.28, 0.44),
+            (-10.6, -3.77, 2.26, -1.29, 0.45, 0.46), (-7.7, -4.65, 2.42, -1.58, -0.28, 0.44),
             (4.62, -4.56, 2.31, -1.57, -0.28, 0.43), (7.59, -4.55, 1.94, -1.35, -0.25, 0.34),
             (8.92, -4.48, 1.40, -1.13, -0.25, 0.30)], "Hull graphite")
         fairing("Common aft thrust frame", [
@@ -746,14 +753,16 @@ def hull():
         fairing("Aft power and tank structure", [
             (-11.0, 1.92, 3.05, -1.62, 1.35, 0.6), (-8.28, 2.24, 3.54, -1.74, 2.46, 0.71),
             (-5.63, 2.17, 3.61, -1.73, 2.34, 0.60), (-3.70, 1.43, 2.22, -1.40, 1.03, 0.55)], "Hull graphite")
+        # Inside the power and tank structure's port side at the front, and outside its starboard side amidships.
         fairing("Aft machinery fairing", [
-            (-10.33, 2.06, 3.03, -0.73, 1.92, 0.55), (-8.26, 2.17, 3.62, -0.70, 2.55, 0.63),
-            (-6.28, 2.21, 3.66, -0.57, 2.53, 0.61), (-4.28, 1.97, 2.96, -0.55, 1.98, 0.54),
-            (-3.74, 1.57, 2.36, -0.54, 1.25, 0.46)], "Hull ceramic")
+            (-10.33, 2.015, 2.985, -0.73, 1.92, 0.55), (-8.26, 2.195, 3.645, -0.70, 2.55, 0.63),
+            (-6.28, 2.21, 3.66, -0.57, 2.53, 0.61), (-4.28, 2.00, 2.93, -0.55, 1.98, 0.54),
+            (-3.74, 1.60, 2.33, -0.54, 1.25, 0.46)], "Hull ceramic")
+        # At its nose the load frame sits 7–10 cm inside the bumper's top and starboard side.
         fairing("Forward transverse load frame", clear_of_cabin([
             (3.92, 0.25, 3.66, -1.78, 0.16, 0.45), (4.75, 0.20, 3.75, -1.73, 0.47, 0.48),
             (6.14, 0.03, 3.44, -1.67, 0.55, 0.49), (7.21, -0.29, 2.75, -1.26, 0.49, 0.39),
-            (7.83, -0.61, 2.13, -0.99, 0.36, 0.31)], into=0.01), "Hull graphite")
+            (7.83, -0.66, 2.08, -0.99, 0.30, 0.31)], into=0.01), "Hull graphite")
         fairing("Forward replaceable bumper", clear_of_cabin([
             (4.11, 0.28, 3.71, -0.69, 0.25, 0.38), (4.83, 0.19, 3.80, -0.72, 0.52, 0.44),
             (6.17, 0.03, 3.44, -0.65, 0.62, 0.47), (7.25, -0.28, 2.73, -0.51, 0.53, 0.36),

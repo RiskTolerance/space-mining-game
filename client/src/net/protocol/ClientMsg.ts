@@ -49,4 +49,4 @@ focus: number,
 /**
  * Despinning: where pulses land, as an offset from the block's centre, world axes.
  */
-aim: Vec3, } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, } | { "type": "launch" } | { "type": "interact", action: SystemAction, } | { "type": "openSystem", system: TugSystem | null, } | { "type": "patchIn", ship: EntityId | null, };
+aim: Vec3, } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, } | { "type": "launch" } | { "type": "proposeWait", days: number, } | { "type": "voteWait", yes: boolean, } | { "type": "voteLeave", yes: boolean, } | { "type": "interact", action: SystemAction, } | { "type": "openSystem", system: TugSystem | null, } | { "type": "patchIn", ship: EntityId | null, };

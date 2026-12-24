@@ -6,12 +6,15 @@
 //! client's outbound channel. No locks, and every state change happens at a
 //! tick boundary in arrival order.
 
+mod burn_window;
+mod campaign;
 #[cfg(test)]
 mod crew_bot;
 mod cutter;
 mod field;
 mod maintenance;
 mod meridian;
+mod mid_belt;
 mod rocks;
 mod shapes;
 mod world;
@@ -19,12 +22,8 @@ mod world;
 // First drafts of the systems still to come, one module each, written but not
 // yet wired into the world. Each builds only with its own feature, so a draft
 // in progress never breaks the default build: `cargo test -p server --features
-// draft-harvesters`, or `--features drafts` for all of them. Design notes are
-// in docs/design/systems/.
-#[cfg(feature = "draft-burn-window")]
-mod burn_window;
-#[cfg(feature = "draft-campaign")]
-mod campaign;
+// draft-harvesters`, or `--features drafts` for both. Design notes are in
+// docs/design/systems/.
 #[cfg(feature = "draft-harvesters")]
 mod harvesters;
 
@@ -74,6 +73,18 @@ pub enum Command {
     Launch {
         player_id: PlayerId,
     },
+    ProposeWait {
+        player_id: PlayerId,
+        days: f64,
+    },
+    VoteWait {
+        player_id: PlayerId,
+        yes: bool,
+    },
+    VoteLeave {
+        player_id: PlayerId,
+        yes: bool,
+    },
     Cutter {
         player_id: PlayerId,
         controls: CutterControls,
@@ -99,8 +110,8 @@ pub enum Command {
 
 struct Client {
     outbound: mpsc::Sender<Message>,
-    /// Needs the whole asteroid field: just joined, the level reset, or it
-    /// missed a snapshot (and so maybe some asteroid changes).
+    /// Needs the whole asteroid field: just joined, a stop started, the crew
+    /// waited, or it missed a snapshot (and so maybe some asteroid changes).
     needs_field: bool,
 }
 
@@ -165,6 +176,10 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig, drill: 
             for scan in &scans {
                 broadcast(&mut clients, &protocol::encode(scan));
             }
+            // One that misses this gets the next, a second later.
+            if let Some(outlook) = world.outlook() {
+                broadcast(&mut clients, &protocol::encode(&outlook));
+            }
             broadcast(&mut clients, &protocol::encode(&world.snapshot()));
         }
         for (player_id, msg) in world.take_private() {
@@ -219,6 +234,18 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
         Command::Launch { player_id } => {
             let launched = world.launch(player_id);
             debug!(player = player_id.0, launched, "launch");
+        }
+        Command::ProposeWait { player_id, days } => {
+            let proposed = world.propose_wait(player_id, days);
+            debug!(player = player_id.0, days, proposed, "wait proposed");
+        }
+        Command::VoteWait { player_id, yes } => {
+            let counted = world.vote_wait(player_id, yes);
+            debug!(player = player_id.0, yes, counted, "vote to wait");
+        }
+        Command::VoteLeave { player_id, yes } => {
+            let counted = world.vote_leave(player_id, yes);
+            debug!(player = player_id.0, yes, counted, "vote to leave");
         }
         Command::TakeSeat { player_id, ship, seat } => {
             let moved = world.take_seat(player_id, ship, seat);

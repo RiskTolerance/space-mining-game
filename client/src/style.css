@@ -25,23 +25,39 @@
   --color-prop: #e6dda4;
 
   /*
-   * The visual identity's screen colours (docs/design/visual-identity.md),
-   * used by the systems panels. Caution always comes with ◆ and its word;
-   * warning is a filled block under white text, never red text.
+   * The visual identity's screen theme (docs/design/visual-identity.md), used
+   * by the departure board, the skipped-time screen, the summary and the systems
+   * panels.
    */
   --color-ground: #080b0e;
-  --color-surface: #0e1419;
   --color-line-strong: #5b6f7c;
+  --color-surface: #0e1419;
+  /* Yours, or in progress. */
   --color-accent: #ff7a2e;
+  /* Met. */
   --color-nominal: #5fe0b4;
+  /* Act soon: always with ◆ and the word. */
   --color-caution: #ffd34d;
+  /* Act now: a filled block with white text, never red text. */
   --color-warning: #d42a36;
 
   --animate-blink: blink 1.1s steps(2, jump-none) infinite;
+  /* The skipped-time screen: opaque from its first frame, so it covers the belt's jump. */
+  --animate-skip: skip 3.4s linear forwards;
 
   @keyframes blink {
     50% {
       opacity: 0.55;
+    }
+  }
+
+  @keyframes skip {
+    0%,
+    82% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
     }
   }
 }
@@ -53,15 +69,20 @@
   text-transform: uppercase;
 }
 
-/* A screen's shape: square, with two corners cut at 45°. */
+/*
+ * A screen's corners, cut at 45°. For a border, nest two: the outer one
+ * filled with the line's colour, the inner one a pixel in.
+ */
 @utility cut-corners {
   clip-path: polygon(
-    0 0,
-    calc(100% - 14px) 0,
-    100% 14px,
-    100% 100%,
-    14px 100%,
-    0 calc(100% - 14px)
+    12px 0,
+    calc(100% - 12px) 0,
+    100% 12px,
+    100% calc(100% - 12px),
+    calc(100% - 12px) 100%,
+    12px 100%,
+    0 calc(100% - 12px),
+    0 12px
   );
 }
 

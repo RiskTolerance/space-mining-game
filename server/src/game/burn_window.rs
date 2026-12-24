@@ -7,8 +7,7 @@
 //! real time, and the window day advances at the real rate: a second is an
 //! 86,400th of a day. Otherwise days pass only through waits. While every
 //! crewed tug is docked, the crew votes to wait a block of days; the world
-//! then runs the harvesters, the swarm and the repairs forward by that much
-//! at once.
+//! then moves everything forward by that much at once (world/window.rs).
 //!
 //! This module runs the two votes (to wait and to leave), keeps the departure
 //! board, and reports how the departure went. The campaign's `StagePlan` says
@@ -22,15 +21,20 @@
 //!
 //! Design note: docs/design/systems/burn-window.md. Numbers come from
 //! docs/research/time-gate-and-progression.md and docs/design/core-loop.md §1.
-#![allow(dead_code)] // First draft: not wired into the world yet.
 
 use std::collections::BTreeSet;
 
-use super::campaign::{Departure, Line, Lines, StageId, StagePlan, Standing};
-use crate::protocol::{PlayerId, Tonnes};
+use super::campaign::{Departure, Line, Lines, StagePlan, Standing};
+use crate::protocol::{LeaveReason, PlayerId, Tonnes};
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
-const TONNES_PER_KILOTONNE: f64 = 1_000.0;
+pub const TONNES_PER_KILOTONNE: f64 = 1_000.0;
+/// The shortest wait, unless the window closes sooner, days.
+const SHORTEST_WAIT: f64 = 1.0;
+/// When a player drops out during a vote, nothing passes for this long, s.
+/// Their client reconnects by itself within a few seconds, as a new player
+/// whose vote is needed again, so a lost connection doesn't decide the vote.
+const RETURN_GRACE: f64 = 10.0;
 
 impl From<Tonnes> for Lines {
     /// Today's three resources, which the world must already count in
@@ -40,36 +44,13 @@ impl From<Tonnes> for Lines {
     }
 }
 
-/// How the Meridian came to leave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeaveReason {
-    /// The whole crew voted to leave at the docked board.
-    Voted,
-    /// The window closed, through a wait that reached it or in real time,
-    /// and the Meridian left regardless.
-    WindowClosed,
-}
-
-/// Where the stop stands. Replaces `MissionPhase`'s Mining → Recall →
-/// Departing; the world still plays the departure itself.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Phase {
-    /// The window is open: the crew works, waits and votes.
-    Open,
-    /// The Meridian has burned on window day `day`.
-    Departed { reason: LeaveReason, day: f64 },
-}
-
 /// Something the world has to act on, from [`BurnWindow::step`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// The crew agreed a wait, and the window day jumped from `from_day` to
-    /// `from_day + days`. The world reels in any uncrewed tug, then runs the
-    /// harvesters forward `days`, re-lays the rocks at the new spread
-    /// (offsets from the swarm's centre scale by `spread(from + days) ÷
-    /// spread(from)`), and does the repairs that wait for one. A wait that
-    /// reaches the close is followed by `Burn` on the next step, once the
-    /// harvest is in.
+    /// `from_day + days`. The world moves everything else forward to match.
+    /// A wait that reaches the close is followed by `Burn` on the next step,
+    /// once what came in is aboard.
     Waited { from_day: f64, days: f64 },
     /// Burn now: reel in every tug, unload every hold, start the departure
     /// and hand `Outcome::departure()` to the campaign.
@@ -82,8 +63,8 @@ pub enum Event {
 pub struct Inputs<'a> {
     /// Real seconds since the last step.
     pub dt: f64,
-    /// What the Meridian holds: water in its tanks (less propellant issued to
-    /// the tugs), clean cuts in its bay, plus anything the campaign carried in.
+    /// What the Meridian holds: water in its tanks, clean cuts in its bay,
+    /// plus anything the campaign carried in.
     pub held: Lines,
     /// What is still in the tugs' holds. It counts at the burn, when every
     /// tug is reeled in and unloaded, but not on the board.
@@ -92,6 +73,9 @@ pub struct Inputs<'a> {
     pub crew: &'a [PlayerId],
     /// Every crewed tug is stowed in the bay.
     pub docked: bool,
+    /// Some system keeps the Meridian here: nobody can vote to leave, and a
+    /// vote under way can't pass. The close overrides it.
+    pub blocked: bool,
 }
 
 /// One row of the departure board, in the line's unit.
@@ -106,25 +90,18 @@ pub struct BoardLine {
     pub held: f64,
     /// How fast the target rises per day waited. Only water's does.
     pub target_per_day: f64,
-    pub floor_met: bool,
-    pub target_met: bool,
+    pub standing: Standing,
 }
 
-/// Everything the departure board shows: the snapshot the protocol will carry.
+/// What the departure board shows of the window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Board {
-    pub stage: StageId,
     /// Window day: 0 is the stop's fixed arrival date.
     pub day: f64,
     pub days_left: f64,
     /// Swarm spread today, as a multiple of its size at window day 0.
     pub spread: f64,
     pub lines: Vec<BoardLine>,
-    /// Every floor is met, so the crew can vote to leave.
-    pub leave_lit: bool,
-    /// A wait can be proposed now: the stop allows waiting and every crewed
-    /// tug is docked.
-    pub can_wait: bool,
     /// The longest wait the window allows, days.
     pub longest_wait: f64,
     /// The wait on the table, days (already capped at the close).
@@ -133,7 +110,8 @@ pub struct Board {
     pub wait_votes: Vec<PlayerId>,
     /// Who has voted to leave, in id order.
     pub leave_votes: Vec<PlayerId>,
-    pub phase: Phase,
+    /// Seconds the count still waits for a player who dropped out.
+    pub count_held: Option<f64>,
 }
 
 /// A line's floor and target on a future day.
@@ -144,18 +122,14 @@ pub struct LinePreview {
     pub target: f64,
 }
 
-/// What a wait of some length would mean, before anyone commits. The world
-/// adds the harvesters' projected water to show the surplus after it.
+/// What a wait of some length would mean for the window, before anyone
+/// commits. The world adds what would come in meanwhile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaitPreview {
     /// Days the wait would run, capped at the close.
     pub days: f64,
-    /// Window day after it.
-    pub day: f64,
     pub days_left: f64,
     pub spread: f64,
-    /// Swarm density after it, as a share of window day 0's.
-    pub density: f64,
     pub lines: Vec<LinePreview>,
     /// It reaches the close, so the Meridian burns straight after.
     pub forces_burn: bool,
@@ -172,25 +146,9 @@ pub struct LineResult {
     pub standing: Standing,
 }
 
-impl LineResult {
-    /// Beyond the target: banked for upgrades.
-    pub fn surplus(&self) -> f64 {
-        (self.delivered - self.target).max(0.0)
-    }
-
-    pub fn short_of_target(&self) -> f64 {
-        (self.target - self.delivered).max(0.0)
-    }
-
-    pub fn short_of_floor(&self) -> f64 {
-        (self.floor - self.delivered).max(0.0)
-    }
-}
-
 /// How the departure went. Reported only: the campaign decides what it costs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
-    pub stage: StageId,
     pub reason: LeaveReason,
     /// Window day of the burn.
     pub day: f64,
@@ -201,15 +159,6 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// Left below a floor on at least one line: the expedition ends.
-    pub fn below_floor(&self) -> bool {
-        self.lines.iter().any(|l| l.standing == Standing::BelowFloor)
-    }
-
-    pub fn met_targets(&self) -> bool {
-        self.lines.iter().all(|l| l.standing == Standing::MetTarget)
-    }
-
     /// What the campaign's `depart` takes.
     pub fn departure(&self) -> Departure {
         Departure { day: self.day, held: self.delivered }
@@ -221,7 +170,8 @@ pub struct BurnWindow {
     plan: StagePlan,
     /// Window day.
     day: f64,
-    phase: Phase,
+    /// The Meridian has burned.
+    left: bool,
     /// What the Meridian held at the last step.
     held: Lines,
     /// Every crewed tug was docked at the last step.
@@ -231,6 +181,12 @@ pub struct BurnWindow {
     /// BTreeSets so the board lists voters in order.
     wait_votes: BTreeSet<PlayerId>,
     leave_votes: BTreeSet<PlayerId>,
+    /// Who was connected at the last step.
+    crew: BTreeSet<PlayerId>,
+    /// Some system held the Meridian here at the last step.
+    blocked: bool,
+    /// Seconds until votes count again after a player dropped out.
+    grace: f64,
 }
 
 impl BurnWindow {
@@ -242,12 +198,15 @@ impl BurnWindow {
         Self {
             plan,
             day,
-            phase: Phase::Open,
+            left: false,
             held,
             docked: false,
             wait: None,
             wait_votes: BTreeSet::new(),
             leave_votes: BTreeSet::new(),
+            crew: BTreeSet::new(),
+            blocked: false,
+            grace: 0.0,
         }
     }
 
@@ -259,16 +218,11 @@ impl BurnWindow {
         self.day
     }
 
-    pub fn phase(&self) -> Phase {
-        self.phase
-    }
-
     pub fn days_left(&self) -> f64 {
         (self.plan.window_days - self.day).max(0.0)
     }
 
     /// Swarm spread today, as a multiple of its size at window day 0 (1.0).
-    /// Rocks and harvesters read it.
     pub fn spread(&self) -> f64 {
         self.plan.spread(self.day)
     }
@@ -278,25 +232,15 @@ impl BurnWindow {
         self.plan.spread(day)
     }
 
-    /// Swarm density today, as a share of window day 0's: spread⁻³.
-    pub fn density(&self) -> f64 {
-        self.plan.density(self.day)
-    }
-
-    /// `line`'s target for leaving on any window day.
-    pub fn target_on(&self, line: Line, day: f64) -> f64 {
-        self.plan.target(line, day)
-    }
-
-    /// `line`'s floor for leaving on any window day.
-    pub fn floor_on(&self, line: Line, day: f64) -> f64 {
-        self.plan.floor(line, day)
-    }
-
     /// The longest wait the window allows: up to the close, or nothing where
     /// the crew can't wait (stage 1) or once the Meridian has left.
     pub fn longest_wait(&self) -> f64 {
-        if self.plan.waits && self.phase == Phase::Open { self.days_left() } else { 0.0 }
+        if self.plan.waits && !self.left { self.days_left() } else { 0.0 }
+    }
+
+    /// Every crewed tug was docked at the last step, so the board is open.
+    pub fn docked(&self) -> bool {
+        self.docked && !self.left
     }
 
     /// A wait can be proposed or voted for now.
@@ -304,20 +248,19 @@ impl BurnWindow {
         self.docked && self.longest_wait() > 0.0
     }
 
-    /// Every floor on the board is met by what the Meridian holds.
+    /// Every floor on the board is met by what the Meridian holds, and no
+    /// system keeps the Meridian here.
     pub fn leave_lit(&self) -> bool {
-        self.plan
-            .lines()
-            .iter()
-            .all(|&line| self.plan.standing(line, self.day, self.held[line]) != Standing::BelowFloor)
+        let floors_met = |&line: &Line| self.plan.standing(line, self.day, self.held[line]) != Standing::BelowFloor;
+        !self.blocked && self.plan.lines().iter().all(floors_met)
     }
 
     /// Puts a wait of `days` on the table, which counts as the proposer's
     /// vote. A different number clears everyone else's votes. Only at the
-    /// docked board, where the stop allows waiting. Returns the days it would
-    /// run, capped at the close, or `None` if refused.
+    /// docked board, where the stop allows waiting, and for a day at least.
+    /// Returns the days it would run, capped at the close, or `None` if refused.
     pub fn propose_wait(&mut self, player: PlayerId, days: f64) -> Option<f64> {
-        if !self.can_wait() || !days.is_finite() || days <= 0.0 {
+        if !self.can_wait() || !days.is_finite() || days < SHORTEST_WAIT.min(self.days_left()) {
             return None;
         }
         if self.wait != Some(days) {
@@ -325,40 +268,65 @@ impl BurnWindow {
             self.wait_votes.clear();
         }
         self.wait_votes.insert(player);
+        self.leave_votes.remove(&player);
         Some(days.min(self.days_left()))
     }
 
-    /// `yes` votes for the wait on the table and `false` withdraws. Returns
+    /// `yes` votes for the wait on the table, taking back a vote to leave,
+    /// and `false` withdraws. The proposal goes with its last vote. Returns
     /// whether anything changed.
     pub fn vote_wait(&mut self, player: PlayerId, yes: bool) -> bool {
-        if yes {
-            self.wait.is_some() && self.can_wait() && self.wait_votes.insert(player)
-        } else {
-            self.wait_votes.remove(&player)
+        if !yes {
+            let withdrew = self.wait_votes.remove(&player);
+            self.drop_empty_proposal();
+            return withdrew;
         }
+        if self.wait.is_none() || !self.can_wait() {
+            return false;
+        }
+        self.leave_votes.remove(&player);
+        self.wait_votes.insert(player)
     }
 
-    /// `yes` votes to leave and `false` withdraws. A vote counts only at the
-    /// docked board while LEAVE is lit; it then survives LEAVE going dark
-    /// (water can dip as the tugs refuel), and the burn waits until it's lit
+    /// `yes` votes to leave, taking back a vote to wait, and `false`
+    /// withdraws. A vote counts only at the docked board while LEAVE is lit;
+    /// it then survives LEAVE going dark, and the burn waits until it's lit
     /// again. Returns whether anything changed.
     pub fn vote_leave(&mut self, player: PlayerId, yes: bool) -> bool {
-        if yes {
-            self.phase == Phase::Open && self.docked && self.leave_lit() && self.leave_votes.insert(player)
-        } else {
-            self.leave_votes.remove(&player)
+        if !yes {
+            return self.leave_votes.remove(&player);
+        }
+        if self.left || !self.docked || !self.leave_lit() {
+            return false;
+        }
+        self.wait_votes.remove(&player);
+        self.drop_empty_proposal();
+        self.leave_votes.insert(player)
+    }
+
+    fn drop_empty_proposal(&mut self) {
+        if self.wait_votes.is_empty() {
+            self.wait = None;
         }
     }
 
     /// Advances one tick: moves the day on at the real rate, drops the votes
     /// of anyone who left, and acts on the window closing, a unanimous vote to
-    /// leave, or an agreed wait, in that order.
+    /// leave, or an agreed wait, in that order. No vote passes within
+    /// `RETURN_GRACE` of a player dropping out of one.
     pub fn step(&mut self, input: &Inputs) -> Option<Event> {
-        if matches!(self.phase, Phase::Departed { .. }) {
+        if self.left {
             return None;
         }
         self.held = input.held;
         self.docked = input.docked;
+        self.blocked = input.blocked;
+        let voting = self.wait.is_some() || !self.leave_votes.is_empty();
+        self.grace = (self.grace - input.dt).max(0.0);
+        if voting && self.crew.iter().any(|p| !input.crew.contains(p)) {
+            self.grace = RETURN_GRACE;
+        }
+        self.crew = input.crew.iter().copied().collect();
         if !input.docked {
             // Votes are taken at the docked board; a launch ends the round.
             self.wait = None;
@@ -368,16 +336,19 @@ impl BurnWindow {
         // Only connected players vote; a leaver's vote goes with them.
         self.wait_votes.retain(|p| input.crew.contains(p));
         self.leave_votes.retain(|p| input.crew.contains(p));
+        self.drop_empty_proposal();
 
         let close = self.plan.window_days;
         self.day = (self.day + input.dt.max(0.0) / SECONDS_PER_DAY).min(close);
         if self.day >= close {
             return Some(self.burn(LeaveReason::WindowClosed, input));
         }
-        if self.docked && unanimous(&self.leave_votes, input.crew) && self.leave_lit() {
+        let counting = self.docked && self.grace <= 0.0;
+        if counting && unanimous(&self.leave_votes, input.crew) && self.leave_lit() {
             return Some(self.burn(LeaveReason::Voted, input));
         }
         if let Some(asked) = self.wait
+            && counting
             && self.can_wait()
             && unanimous(&self.wait_votes, input.crew)
         {
@@ -395,41 +366,34 @@ impl BurnWindow {
 
     pub fn board(&self) -> Board {
         let (plan, day) = (&self.plan, self.day);
-        let open = self.phase == Phase::Open;
         let lines = plan
             .lines()
             .iter()
-            .map(|&line| {
-                let standing = plan.standing(line, day, self.held[line]);
-                BoardLine {
-                    line,
-                    floor: plan.floor(line, day),
-                    target: plan.target(line, day),
-                    held: self.held[line],
-                    target_per_day: if open { plan.target_per_day(line, day) } else { 0.0 },
-                    floor_met: standing != Standing::BelowFloor,
-                    target_met: standing == Standing::MetTarget,
-                }
+            .map(|&line| BoardLine {
+                line,
+                floor: plan.floor(line, day),
+                target: plan.target(line, day),
+                held: self.held[line],
+                target_per_day: if self.left { 0.0 } else { plan.target_per_day(line, day) },
+                standing: plan.standing(line, day, self.held[line]),
             })
             .collect();
+        let voting = self.wait.is_some() || !self.leave_votes.is_empty();
         Board {
-            stage: plan.stage,
             day,
             days_left: self.days_left(),
             spread: self.spread(),
             lines,
-            leave_lit: open && self.leave_lit(),
-            can_wait: self.can_wait(),
             longest_wait: self.longest_wait(),
             wait: self.wait.map(|days| days.min(self.days_left())),
             wait_votes: self.wait_votes.iter().copied().collect(),
             leave_votes: self.leave_votes.iter().copied().collect(),
-            phase: self.phase,
+            count_held: (voting && self.grace > 0.0).then_some(self.grace),
         }
     }
 
-    /// The wait screen's projection for a wait of `days` (capped at the
-    /// close): each line's floor and target on that day, and the swarm.
+    /// What a wait of `days` (capped at the close) does to the window: each
+    /// line's floor and target on that day, and the swarm.
     pub fn preview_wait(&self, days: f64) -> WaitPreview {
         let longest = self.longest_wait();
         let days = if days.is_finite() { days.clamp(0.0, longest) } else { 0.0 };
@@ -442,25 +406,23 @@ impl BurnWindow {
             .collect();
         WaitPreview {
             days,
-            day,
             days_left: (self.plan.window_days - day).max(0.0),
             spread: self.plan.spread(day),
-            density: self.plan.density(day),
             lines,
             forces_burn: days > 0.0 && day >= self.plan.window_days,
         }
     }
 
     fn burn(&mut self, reason: LeaveReason, input: &Inputs) -> Event {
-        let day = self.day;
-        self.phase = Phase::Departed { reason, day };
+        self.left = true;
         self.wait = None;
         self.wait_votes.clear();
         self.leave_votes.clear();
         Event::Burn(self.outcome(reason, input.held + input.in_holds))
     }
 
-    fn outcome(&self, reason: LeaveReason, delivered: Lines) -> Outcome {
+    /// How the stop ends if the Meridian burns today with `delivered` aboard.
+    pub fn outcome(&self, reason: LeaveReason, delivered: Lines) -> Outcome {
         let (plan, day) = (&self.plan, self.day);
         let lines = plan
             .lines()
@@ -473,7 +435,7 @@ impl BurnWindow {
                 standing: plan.standing(line, day, delivered[line]),
             })
             .collect();
-        Outcome { stage: plan.stage, reason, day, lines, delivered }
+        Outcome { reason, day, lines, delivered }
     }
 }
 
@@ -484,7 +446,7 @@ fn unanimous(votes: &BTreeSet<PlayerId>, crew: &[PlayerId]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::campaign::{Campaign, FailureChoice, Phase as CampaignPhase};
+    use super::super::campaign::{Campaign, FailureChoice, Phase as CampaignPhase, StageId};
     use super::*;
 
     const DT: f64 = 1.0 / 30.0;
@@ -515,7 +477,7 @@ mod tests {
     }
 
     fn docked(held: Lines, crew: &[PlayerId]) -> Inputs<'_> {
-        Inputs { dt: DT, held, in_holds: Lines::ZERO, crew, docked: true }
+        Inputs { dt: DT, held, in_holds: Lines::ZERO, crew, docked: true, blocked: false }
     }
 
     fn burned(event: Option<Event>) -> Outcome {
@@ -591,12 +553,93 @@ mod tests {
         assert!(window.vote_wait(P2, true));
         assert_eq!(window.step(&docked(Lines::ZERO, &[P1, P2])), None, "P3 left, and P1 hasn't voted");
         assert_eq!(window.board().wait_votes, [P2], "P3's vote left with P3");
+        window.vote_wait(P2, false);
+        assert_eq!(window.board().wait, None, "nobody backs the proposal any more");
+        window.propose_wait(P2, 5.0);
 
         // A launch ends the round.
         let out = Inputs { docked: false, ..docked(Lines::ZERO, &[P1, P2]) };
         window.step(&out);
         let board = window.board();
-        assert_eq!((board.wait, board.wait_votes.len(), board.can_wait), (None, 0, false));
+        assert_eq!((board.wait, board.wait_votes.len(), window.can_wait()), (None, 0, false));
+    }
+
+    #[test]
+    fn a_player_backs_waiting_or_leaving_but_not_both() {
+        let p = plan(StageId::MidBelt);
+        let held = plenty(&p);
+        let crew = [P1, P2];
+        let mut window = BurnWindow::new(p);
+        window.step(&docked(held, &crew));
+        window.propose_wait(P1, 10.0);
+        window.vote_leave(P2, true);
+        assert_eq!(window.step(&docked(held, &crew)), None, "they disagree, so the Meridian stays");
+        window.vote_leave(P1, true);
+        assert_eq!((window.board().wait, window.board().leave_votes), (None, vec![P1, P2]), "P1 came round");
+        window.propose_wait(P2, 4.0);
+        assert_eq!((window.board().wait_votes, window.board().leave_votes), (vec![P2], vec![P1]), "and P2 went back");
+    }
+
+    #[test]
+    fn a_dropped_connection_never_decides_a_vote() {
+        let p = plan(StageId::MidBelt);
+        let held = plenty(&p);
+        let mut window = BurnWindow::new(p);
+        window.step(&docked(held, &[P1, P2]));
+        window.vote_leave(P1, true);
+        assert_eq!(window.step(&docked(held, &[P1])), None, "P2 was holding out and dropped");
+        assert!(window.board().count_held.is_some_and(|left| left > 9.0));
+
+        // P2's client comes back as a new player, who has to be asked again.
+        for _ in 0..90 {
+            assert_eq!(window.step(&docked(held, &[P1])), None);
+        }
+        for _ in 0..600 {
+            assert_eq!(window.step(&docked(held, &[P1, P3])), None, "P3 hasn't voted");
+        }
+        assert_eq!(window.board().count_held, None);
+
+        // Someone who doesn't come back stops counting.
+        window.step(&docked(held, &[P1]));
+        let mut seconds = 0.0;
+        let outcome = loop {
+            seconds += DT;
+            assert!(seconds < 20.0, "the vote should pass once P3 is gone for good");
+            if let Some(event) = window.step(&docked(held, &[P1])) {
+                break burned(Some(event));
+            }
+        };
+        assert!((RETURN_GRACE - 0.1..RETURN_GRACE + 0.1).contains(&seconds), "after {seconds} s");
+        assert_eq!(outcome.reason, LeaveReason::Voted);
+    }
+
+    #[test]
+    fn a_blocked_meridian_waits_but_leaves_only_at_the_close() {
+        let p = plan(StageId::MidBelt);
+        let held = plenty(&p);
+        let blocked = Inputs { blocked: true, ..docked(held, &[P1]) };
+        let mut window = BurnWindow::new(p);
+        window.step(&docked(held, &[P1]));
+        window.vote_leave(P1, true);
+        assert_eq!(window.step(&blocked), None, "a vote under way doesn't pass");
+        window.vote_leave(P1, false);
+        assert!(!window.vote_leave(P1, true), "and nobody can vote again");
+        window.propose_wait(P1, 100.0);
+        waited(window.step(&blocked));
+        assert_eq!(burned(window.step(&blocked)).reason, LeaveReason::WindowClosed, "the close overrides a block");
+    }
+
+    #[test]
+    fn a_wait_is_a_day_at_least_unless_the_window_closes_sooner() {
+        let mut window = BurnWindow::new(plan(StageId::MidBelt));
+        window.step(&docked(Lines::ZERO, &[P1]));
+        for days in [0.0, -3.0, 0.2, f64::NAN, f64::INFINITY] {
+            assert_eq!(window.propose_wait(P1, days), None, "{days} days");
+        }
+        assert_eq!(window.propose_wait(P1, 1.0), Some(1.0));
+        let mut late = BurnWindow::new(StagePlan { arrival_offset_days: 59.5, ..plan(StageId::MidBelt) });
+        late.step(&docked(Lines::ZERO, &[P1]));
+        assert!(late.propose_wait(P1, late.days_left()).is_some_and(|days| days < 0.51));
     }
 
     #[test]
@@ -605,8 +648,7 @@ mod tests {
         window.step(&docked(Lines::ZERO, &[P1]));
         assert_eq!(window.propose_wait(P1, 1.0), None);
         assert_eq!(window.longest_wait(), 0.0);
-        let board = window.board();
-        assert!(!board.can_wait && board.longest_wait == 0.0);
+        assert!(!window.can_wait() && window.board().longest_wait == 0.0);
         assert_eq!(window.preview_wait(10.0).days, 0.0);
     }
 
@@ -622,11 +664,10 @@ mod tests {
         let (_, days) = waited(window.step(&docked(held, &[P1, P2])));
         assert!((days - 60.0).abs() < 1e-3);
         assert_eq!(window.day(), 60.0, "exactly the close");
-        assert_eq!(window.phase(), Phase::Open, "the harvest comes in before the burn");
 
         let outcome = burned(window.step(&docked(held, &[P1, P2])));
         assert_eq!((outcome.reason, outcome.day), (LeaveReason::WindowClosed, 60.0));
-        assert!(outcome.met_targets());
+        assert!(outcome.lines.iter().all(|l| l.standing == Standing::MetTarget));
         assert_eq!(window.step(&docked(held, &[P1, P2])), None, "it burns once");
     }
 
@@ -642,7 +683,10 @@ mod tests {
         assert!(!window.vote_leave(P1, true), "LEAVE is dark");
         let board = window.board();
         assert_eq!(board.lines.len(), 4, "no nitrogen line before stage 4");
-        assert!(board.lines.iter().all(|l| l.floor_met == (l.line != Line::Carbon) && !l.target_met));
+        for l in &board.lines {
+            let expected = if l.line == Line::Carbon { Standing::BelowFloor } else { Standing::BetweenFloorAndTarget };
+            assert_eq!(l.standing, expected, "{:?}", l.line);
+        }
 
         held.carbon += 1.0;
         window.step(&docked(held, &crew));
@@ -663,7 +707,7 @@ mod tests {
         let outcome = burned(window.step(&docked(held, &crew)));
         assert_eq!(outcome.reason, LeaveReason::Voted);
         assert!(outcome.day < 1e-3, "no T-minus: it burns on the vote");
-        assert!(!outcome.below_floor() && !outcome.met_targets());
+        assert!(outcome.lines.iter().all(|l| l.standing == Standing::BetweenFloorAndTarget));
 
         // Not from the field.
         let mut window = BurnWindow::new(p);
@@ -695,32 +739,32 @@ mod tests {
         let outcome = window.outcome(LeaveReason::Voted, held + in_holds);
         let standing = |line| outcome.lines.iter().find(|l| l.line == line).unwrap();
         assert_eq!(standing(Line::Water).standing, Standing::MetTarget);
-        assert!((standing(Line::Water).surplus() - 0.6).abs() < 1e-6, "0.5 kt in the tanks and 0.1 in the holds");
+        let over = |line| standing(line).delivered - standing(line).target;
+        assert!((over(Line::Water) - 0.6).abs() < 1e-6, "0.5 kt in the tanks and 0.1 in the holds");
         assert_eq!(standing(Line::NickelIron).standing, Standing::BetweenFloorAndTarget);
-        assert!((standing(Line::NickelIron).short_of_target() - 180.0).abs() < 1e-9, "halfway from 540 t to 900 t");
+        assert!((over(Line::NickelIron) + 180.0).abs() < 1e-9, "halfway from 540 t to 900 t");
         assert_eq!(standing(Line::PgmOre).standing, Standing::BelowFloor);
-        assert!((standing(Line::PgmOre).short_of_floor() - 6.0).abs() < 1e-9, "10 t short, 4 t in a hold");
-        assert!(outcome.below_floor() && !outcome.met_targets());
+        let short = standing(Line::PgmOre).floor - standing(Line::PgmOre).delivered;
+        assert!((short - 6.0).abs() < 1e-9, "10 t short, 4 t in a hold");
         assert_eq!(outcome.departure().held.carbon, 7.0, "lines off the board still reach the campaign");
     }
 
     #[test]
     fn the_swarm_spreads_only_as_days_pass() {
         let mut window = BurnWindow::new(plan(StageId::MidBelt));
-        assert_eq!((window.spread(), window.density()), (1.0, 1.0), "1.0 at window day 0");
+        assert_eq!(window.spread(), 1.0, "1.0 at window day 0");
         window.step(&docked(Lines::ZERO, &[P1]));
         assert!(window.spread() - 1.0 < 1e-6, "real time barely moves it");
         window.propose_wait(P1, 30.0);
         window.step(&docked(Lines::ZERO, &[P1]));
         assert!((window.spread() - 1.85).abs() < 1e-5, "halfway to 2.7 at half the window");
-        assert!((window.density() - 1.85_f64.powi(-3)).abs() < 1e-5);
         assert!((window.spread_on(60.0) - 2.7).abs() < 1e-12, "2.7 at the close");
 
         // After the long way round the window opens on the day it arrives, swarm already aged.
         let late = BurnWindow::new(StagePlan { arrival_offset_days: 20.0, ..plan(StageId::MidBelt) });
         assert_eq!((late.day(), late.days_left()), (20.0, 40.0));
         assert!((late.spread() - (1.0 + 1.7 / 3.0)).abs() < 1e-9);
-        assert!(late.target_on(Line::Water, late.day()) > late.plan().water_open, "and the leg is 20 days short");
+        assert!(late.board().lines[0].target > late.plan().water_open, "and the leg is 20 days short");
     }
 
     #[test]
@@ -732,7 +776,7 @@ mod tests {
 
         let preview = window.preview_wait(13.0);
         assert_eq!(preview.days, 13.0);
-        assert!((preview.day - (today + 13.0)).abs() < 1e-12);
+        assert!((preview.days_left - (60.0 - today - 13.0)).abs() < 1e-12);
         let water = preview.lines[0];
         assert_eq!(water.line, Line::Water);
         assert!((water.target - p.target(Line::Water, today + 13.0)).abs() < 1e-12);
@@ -742,7 +786,7 @@ mod tests {
         assert!(!preview.forces_burn);
 
         let all = window.preview_wait(1e6);
-        assert_eq!((all.day, all.days_left), (60.0, 0.0));
+        assert_eq!((all.days_left, all.spread), (0.0, p.spread(60.0)));
         assert!(all.forces_burn && (all.days - window.longest_wait()).abs() < 1e-12);
         assert_eq!(window.preview_wait(f64::NAN).days, 0.0);
     }
@@ -758,13 +802,13 @@ mod tests {
         window.vote_leave(P1, true);
 
         let board = window.board();
-        assert_eq!((board.stage, board.leave_lit, board.can_wait), (StageId::MidBelt, true, true));
+        assert!(window.leave_lit() && window.can_wait());
         assert_eq!((board.wait, board.wait_votes.clone(), board.leave_votes.clone()), (Some(7.0), vec![P2], vec![P1]));
         assert_eq!(board.spread, window.spread());
         let [water, iron, pgm] = board.lines[..] else { panic!("three lines at stage 2") };
         assert_eq!((water.line, iron.line, pgm.line), (Line::Water, Line::NickelIron, Line::PgmOre));
-        assert!(water.target_met && water.floor_met && iron.target_met);
-        assert!(pgm.floor_met && !pgm.target_met);
+        assert_eq!((water.standing, iron.standing), (Standing::MetTarget, Standing::MetTarget));
+        assert_eq!(pgm.standing, Standing::BetweenFloorAndTarget);
         assert!((water.target_per_day - p.target_per_day(Line::Water, board.day)).abs() < 1e-12);
         assert!(water.target_per_day > 0.1, "about +0.11 kt per day waited");
         assert_eq!(iron.target_per_day, 0.0);
@@ -781,7 +825,7 @@ mod tests {
         held.nickel_iron = 800.0;
         held.pgm_ore = 170.0;
         window.step(&docked(held, &crew));
-        assert!(window.board().lines[0].target_met, "stage 1's water shows as already met");
+        assert_eq!(window.board().lines[0].standing, Standing::MetTarget, "stage 1's water shows as already met");
         window.vote_leave(P1, true);
         window.vote_leave(P2, true);
         let outcome = burned(window.step(&docked(held, &crew)));
@@ -799,7 +843,7 @@ mod tests {
         window.vote_wait(P2, true);
         let (from, days) = waited(window.step(&docked(held, &crew)));
         held.water += 0.7 * days; // the world runs the harvesters forward
-        assert!(from < 1e-3 && held.water < window.target_on(Line::Water, window.day()));
+        assert!(from < 1e-3 && held.water < window.board().lines[0].target);
         window.step(&docked(held, &crew));
         assert!(window.leave_lit(), "the water floor is low while the jacket can lend");
         window.vote_leave(P1, true);

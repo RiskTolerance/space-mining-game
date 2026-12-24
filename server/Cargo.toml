@@ -6,11 +6,8 @@ publish = false
 
 [features]
 # First drafts of systems not yet wired into the world (see server/src/game/mod.rs).
-drafts = ["draft-burn-window", "draft-harvesters", "draft-campaign"]
-# The burn window runs the campaign's stage plan and counts its `Lines`.
-draft-burn-window = ["draft-campaign"]
+drafts = ["draft-harvesters"]
 draft-harvesters = []
-draft-campaign = []
 
 [dependencies]
 anyhow = "1"

@@ -74,6 +74,8 @@ pub(super) struct Ship {
     pub(super) strain: Strain,
     /// Fragments striking the hull, per second.
     pub(super) debris: f64,
+    /// Overhauled, and not flown since.
+    pub(super) overhauled: bool,
 }
 
 impl Ship {
@@ -109,6 +111,7 @@ impl Ship {
             systems,
             strain: Strain::default(),
             debris: 0.0,
+            overhauled: false,
         }
     }
 

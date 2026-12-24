@@ -654,6 +654,7 @@ pub struct Effects {
 }
 
 /// A tug's running systems. One per tug, owned by the world and stepped in its tick.
+#[derive(Clone)]
 pub struct ShipSystems {
     fit: Fit,
     rng: Rng,
@@ -697,7 +698,7 @@ struct Turnaround {
 }
 
 /// The last two minutes of every gauge that has a graph.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Trends {
     /// Seconds since the last sample.
     clock: f64,
@@ -725,6 +726,7 @@ impl Trends {
 }
 
 /// Where the scripted director is in its script.
+#[derive(Clone)]
 struct Script {
     steps: Vec<ScriptStep>,
     /// The next step to fire.
@@ -735,6 +737,7 @@ struct Script {
     clock: f64,
 }
 
+#[derive(Clone)]
 struct Optics {
     /// Share of the window each deposit covers, by [`Deposit`]. They sum to at most 1.
     coverage: [f64; Deposit::COUNT],
@@ -746,6 +749,7 @@ struct Optics {
     cracked: bool,
 }
 
+#[derive(Clone)]
 struct Thermal {
     /// Heat stored in the sink above SINK_COLD, J.
     heat: f64,
@@ -763,6 +767,7 @@ struct Thermal {
     venting: f64,
 }
 
+#[derive(Clone)]
 struct Power {
     main: bool,
     breakers: [bool; Circuit::COUNT],
@@ -775,6 +780,7 @@ struct Power {
     burnt: [bool; Circuit::COUNT],
 }
 
+#[derive(Clone)]
 struct Hull {
     /// Air in each zone, kg.
     air: [f64; ZONES],
@@ -798,6 +804,7 @@ struct Patched {
     curing: Option<f64>,
 }
 
+#[derive(Clone)]
 struct Jets {
     /// The jets heat together; a failing one reads hotter on top.
     temp: f64,

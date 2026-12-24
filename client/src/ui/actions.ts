@@ -28,6 +28,12 @@ export type UiAction =
   | { kind: "assist"; on?: boolean }
   /** Launch our docked tug from its berth. */
   | { kind: "launch" }
+  /** Put a wait of `days` to the crew, which counts as our vote for it. */
+  | { kind: "proposeWait"; days: number }
+  /** Vote for the wait on the departure board, or take that vote back. */
+  | { kind: "voteWait"; yes: boolean }
+  /** Vote for the Meridian to leave, or take that vote back. */
+  | { kind: "voteLeave"; yes: boolean }
   | { kind: "switchSeat" }
   | { kind: "changeTug" }
   /** Scan the rock in the player's line of sight. */
@@ -47,7 +53,7 @@ export type UiAction =
   | { kind: "patchIn"; ship: EntityId | null };
 
 /** Panels over the whole view, which a component or key can open. */
-export type MenuName = "settings" | "systems";
+export type MenuName = "settings" | "board" | "systems";
 
 /**
  * The panels that take the keyboard and mouse from flying while they're

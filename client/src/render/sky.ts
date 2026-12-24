@@ -166,6 +166,8 @@ export class Sky {
     });
     const points = new THREE.Points(starGeometry(), this.stars);
     points.frustumCulled = false;
+    // The stars go before the planet (planet.ts), which covers the ones behind it.
+    points.renderOrder = -2;
     this.object.add(galaxy, points);
   }
 

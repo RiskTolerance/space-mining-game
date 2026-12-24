@@ -1,7 +1,8 @@
-//! World state and the per-tick simulation for level 1: the crew flies two
-//! mining tugs out of the mothership, cuts ice and ore out of the belt, and
-//! hauls it back until the mothership's quotas are met. Then everyone boards
-//! and the mothership burns out of the belt.
+//! World state and the per-tick simulation: the crew flies two mining tugs
+//! out of the mothership, cuts ice and ore out of the belt, and hauls it back
+//! to fill the departure board's lines. Docked, the crew votes to wait or to
+//! leave. When everyone agrees, or the burn window closes, the mothership
+//! burns out of the belt for the next stop.
 //!
 //! This file holds what every system shares: the [`World`], its step order
 //! and the messages built from it. Each system has its own module, with its
@@ -12,7 +13,9 @@
 //! - `flight.rs`: thrust, turning and collisions with the hull;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
-//! - `mission.rs`: starting a level, the quotas and the mission phases;
+//! - `mission.rs`: starting a stop, its phases and the departure;
+//! - `window.rs`: the burn window: the stores, the board, waits and leaving,
+//!   with the places later systems plug into them;
 //! - `upkeep.rs`: the tugs' systems, their repairs, and who is told about them.
 //!
 //! A system adds its state as a field of `World` (or of `Ship`, one per tug),
@@ -26,17 +29,21 @@ mod docking;
 mod flight;
 mod mining;
 mod mission;
+#[cfg(test)]
+mod pacing;
 mod ship;
 #[cfg(test)]
 mod test_support;
 mod upkeep;
 #[cfg(test)]
 mod upkeep_sim;
+mod window;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DQuat, DVec3};
 
+use super::campaign::Campaign;
 use super::cutter::{self, Head};
 use super::field;
 use super::maintenance::Director;
@@ -44,7 +51,7 @@ use super::meridian::LAYOUT;
 use super::rocks::{self, Rocks};
 use crate::protocol::{
     BlockState, CutterLimits, EntityId, EntityKind, EntityState, LandmarkCrater, LandmarkCut, LandmarkLobe,
-    LandmarkShape, LandmarkState, MiningEvent, PlayerId, PlayerState, RepairStock, Rules, ServerMsg, ShipScan, Tonnes,
+    LandmarkShape, LandmarkState, MiningEvent, PlayerId, PlayerState, Rules, ServerMsg, ShipScan,
 };
 use crew::Player;
 use docking::BERTH_SPEED;
@@ -61,7 +68,8 @@ pub const MAX_PLAYERS: u32 = TUG_COUNT * 2;
 
 pub struct WorldConfig {
     pub seed: u64,
-    /// Multiplies the quotas; below 1 makes a level quicker (testing, small crews).
+    /// Multiplies what a stop needs and what its waits bring; below 1 makes a
+    /// stop quicker (testing).
     pub quota_scale: f64,
 }
 
@@ -77,7 +85,7 @@ pub struct World {
     ships: BTreeMap<EntityId, Ship>,
     /// Parent rocks and freed blocks.
     rocks: Rocks,
-    /// Rubble piles: solid, never mined, fixed for the level.
+    /// Rubble piles: solid and never mined. Only a wait moves them.
     landmarks: Vec<field::Landmark>,
     /// Rocks a block came off this tick, reported in the snapshot.
     changed: BTreeSet<EntityId>,
@@ -85,16 +93,18 @@ pub struct World {
     events: Vec<MiningEvent>,
     /// Tugs whose scan changed, to send.
     scans_changed: BTreeSet<EntityId>,
+    /// The voyage: what the expedition carries and owes between stops.
+    campaign: Campaign,
     mission: Mission,
-    /// What the Meridian has for repairs, besides the board's nickel-iron.
-    spares: RepairStock,
     /// The faults a drill plants, in place of the random director.
     drill: Option<Director>,
     /// Messages for one player each.
     private: Private,
+    /// Seconds until a docked crew gets the next outlook.
+    outlook_in: f64,
     /// Seconds since the last player left; `None` while anyone is connected.
     empty_for: Option<f64>,
-    /// The field was regenerated; every client needs the new one.
+    /// The field was generated or laid out anew; every client needs all of it.
     field_reset: bool,
 }
 
@@ -114,6 +124,8 @@ impl Mothership {
 
 impl World {
     pub fn new(config: WorldConfig) -> Self {
+        let mut campaign = Campaign::new();
+        let window = window::open_window(&mut campaign, config.quota_scale);
         let mut world = Self {
             tick: 0,
             next_entity_id: 0,
@@ -133,8 +145,9 @@ impl World {
             changed: BTreeSet::new(),
             events: Vec::new(),
             scans_changed: BTreeSet::new(),
-            mission: Mission::new(Tonnes::default()),
-            spares: RepairStock::default(),
+            campaign,
+            mission: Mission::new(window),
+            outlook_in: 0.0,
             drill: None,
             private: Private::default(),
             empty_for: Some(0.0),
@@ -145,7 +158,7 @@ impl World {
             let id = world.allocate_id();
             world.ships.insert(id, Ship::new(tug));
         }
-        world.start_level();
+        world.start_stop();
         world
     }
 
@@ -177,7 +190,7 @@ impl World {
         }
     }
 
-    /// True once after the asteroid field has been regenerated.
+    /// True once after the asteroid field has been generated or laid out anew.
     pub fn take_field_reset(&mut self) -> bool {
         std::mem::take(&mut self.field_reset)
     }
@@ -276,7 +289,7 @@ impl World {
                 .collect(),
             blocks,
             events: self.events.clone(),
-            mission: self.mission.state(),
+            mission: Box::new(self.mission_state()),
         }
     }
 

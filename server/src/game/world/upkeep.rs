@@ -18,15 +18,14 @@ use tracing::{debug, info};
 
 use super::World;
 use super::ship::Ship;
+use crate::game::campaign::Spare;
 use crate::game::cutter::{Conditions, Contaminant, Event};
 use crate::game::maintenance::{Crew, Director, Effects, Fit, Inputs, Reply, ShipSystems};
 use crate::protocol::{
-    Deposit, DockPhase, EntityId, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction, SystemEvent, SystemRefusal,
-    SystemsState, TugSystem,
+    BoardNote, Deposit, DockPhase, EntityId, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction, SystemEvent,
+    SystemRefusal, SystemsState, TugSystem,
 };
 
-/// The spares the Meridian leaves Earth with, once a level: the belt can't supply either.
-const SPARES: RepairStock = RepairStock { nickel_iron: 0.0, laser_crystals: 3, electronics: 6 };
 const SYSTEMS_SALT: u64 = 0x7475_6773;
 /// Share of the time the jets fire while they hold the beam on its spot (tuning).
 const STATION_KEEPING_DUTY: f64 = 0.7;
@@ -151,25 +150,35 @@ impl Ship {
 }
 
 impl World {
-    /// Plays the same script of faults in each tug, now and every level after,
-    /// in place of the random director (`FAULT_DRILL`).
+    /// Plays the same script of faults in each tug, now and on every
+    /// expedition after, in place of the random director (`FAULT_DRILL`).
     pub fn set_drill(&mut self, drill: Director) {
         info!(?drill, "fault drill");
         self.drill = Some(drill);
         self.renew_systems(self.seed);
     }
 
-    /// Fresh tugs and spares for a new level.
-    pub(super) fn renew_systems(&mut self, seed: u64) {
-        self.spares = SPARES;
+    /// The tugs' systems at the start of a stop: new for an expedition's first,
+    /// and overhauled on the leg to each one after.
+    pub(super) fn ready_systems(&mut self, seed: u64) {
+        if self.campaign.ledger().history.len() > 1 {
+            self.overhaul();
+        } else {
+            self.renew_systems(seed);
+        }
+    }
+
+    /// New tugs.
+    fn renew_systems(&mut self, seed: u64) {
         for ship in self.ships.values_mut() {
             let director = self.drill.clone().unwrap_or(Director::Random);
-            // Each tug draws its own faults, and a level's seed replays them.
+            // Each tug draws its own faults, and a stop's seed replays them.
             let seed = (seed ^ SYSTEMS_SALT).wrapping_add(u64::from(ship.tug) << 32);
             ship.systems = ShipSystems::new(seed, Fit::STOCK, director);
             ship.effects = ship.systems.effects();
             ship.strain = Strain::default();
             ship.debris = 0.0;
+            ship.overhauled = false;
         }
     }
 
@@ -181,11 +190,10 @@ impl World {
         }
     }
 
-    /// A wait's overhaul: every job the Meridian's parts allow on both tugs at
-    /// once, heavy work included, with everything cold and wear back to fresh.
-    /// Call this once for each wait the crew skips, with the tugs docked.
-    #[allow(dead_code)] // For the burn window's waits.
-    pub fn overhaul(&mut self) {
+    /// An overhaul, during a wait or a leg with the tugs docked: every job the
+    /// Meridian's parts allow on both tugs at once, heavy work included, with
+    /// everything cold and wear back to fresh.
+    pub(super) fn overhaul(&mut self) {
         let mut stock = self.stock();
         let mut spent = RepairStock::NONE;
         for ship in self.ships.values_mut() {
@@ -193,8 +201,66 @@ impl World {
             debug!(tug = ship.tug, done = ?report.done, held = ?report.held, "overhauled");
             spent.add(report.spent);
             ship.effects = ship.systems.effects();
+            ship.overhauled = true;
         }
         self.spend(spent);
+    }
+
+    /// What an overhaul would take from the stores now, with the tugs' holds
+    /// emptied into them first, as a wait does.
+    pub(super) fn overhaul_bill(&self) -> RepairStock {
+        let mut stock = self.stock();
+        stock.nickel_iron += self.ships.values().map(|ship| ship.haul.iron).sum::<f64>();
+        let mut bill = RepairStock::NONE;
+        for ship in self.ships.values() {
+            bill.add(ship.systems.clone().overhaul(&mut stock).spent);
+        }
+        bill
+    }
+
+    /// The departure board's rows about repairs: what they have used, tugs
+    /// with work the bay can't do yet, and tugs fresh from an overhaul.
+    pub(super) fn repair_notes(&self) -> Vec<BoardNote> {
+        let mut notes = Vec::new();
+        let stock = self.stock();
+        if self.mission.repair_iron > 0.0 {
+            notes.push(BoardNote {
+                label: "Repairs".into(),
+                value: format!("{:.0} t nickel-iron used", self.mission.repair_iron),
+                detail: format!(
+                    "spares left: laser crystals {}, electronics {}",
+                    stock.laser_crystals, stock.electronics
+                ),
+                caution: false,
+            });
+        }
+        for ship in self.ships.values() {
+            let label = format!("Tug {}", ship.tug + 1);
+            let held = ship.systems.bay(stock).map(|bay| bay.held).unwrap_or_default();
+            if held.iter().any(|job| job.heavy) {
+                notes.push(BoardNote {
+                    label,
+                    value: "needs an overhaul".into(),
+                    detail: "a wait or the leg ahead repairs bus A".into(),
+                    caution: true,
+                });
+            } else if !held.is_empty() {
+                notes.push(BoardNote {
+                    label,
+                    value: "repairs on hold".into(),
+                    detail: "the stores are short of parts; R shows which".into(),
+                    caution: true,
+                });
+            } else if ship.overhauled {
+                notes.push(BoardNote {
+                    label,
+                    value: "overhaul done".into(),
+                    detail: "every system is like new".into(),
+                    caution: false,
+                });
+            }
+        }
+        notes
     }
 
     /// One tick of every tug's systems: serviced alongside, resting with
@@ -222,6 +288,7 @@ impl World {
         for (&id, ship) in &mut self.ships {
             let strain = std::mem::take(&mut ship.strain);
             let phase = self.mothership.dock_phase(ship);
+            ship.overhauled &= phase == DockPhase::Docked;
             let crew = ship.crew();
             if phase != DockPhase::Out {
                 let report = ship.systems.service(dt, &mut stock);
@@ -266,19 +333,27 @@ impl World {
     }
 
     /// What the Meridian may spend on repairs: the board's nickel-iron and the
-    /// spares, or nothing once she is departing.
+    /// campaign's spares, or nothing once she is departing.
     fn stock(&self) -> RepairStock {
         if self.mission.on_station() {
-            RepairStock { nickel_iron: self.mission.delivered.iron, ..self.spares }
+            let spares = self.campaign.ledger().spares;
+            RepairStock {
+                nickel_iron: self.held().nickel_iron,
+                laser_crystals: spares.laser_crystals,
+                electronics: spares.electronics,
+            }
         } else {
             RepairStock::NONE
         }
     }
 
     fn spend(&mut self, spent: RepairStock) {
-        self.mission.delivered.iron = (self.mission.delivered.iron - spent.nickel_iron).max(0.0);
-        self.spares.laser_crystals -= spent.laser_crystals;
-        self.spares.electronics -= spent.electronics;
+        self.mission.repair_iron += spent.nickel_iron;
+        for (spare, count) in [(Spare::LaserCrystal, spent.laser_crystals), (Spare::Electronics, spent.electronics)] {
+            for _ in 0..count {
+                self.campaign.use_spare(spare).expect("the bay spends only what is in stock");
+            }
+        }
     }
 
     /// Does what `player` asked with their own tug's systems, from either
@@ -766,6 +841,7 @@ mod tests {
         let mut world = pair_and_solo();
         let tug = tug_of(&world, P1);
         world.mission.delivered.iron = 20.0;
+        let before = world.held().nickel_iron;
         for fault in [FaultKind::RadiatorLeak { panel: 1 }, FaultKind::BusFault, FaultKind::hole(2, 2, 0.004)] {
             systems(&mut world, P1).inject(fault);
         }
@@ -785,25 +861,80 @@ mod tests {
         let heard = listen(&mut world, 3.0);
         assert_eq!(working(&world), None, "the slide change finishes alongside");
         let board = last_state(&heard, P1, tug).unwrap().bay.as_ref().expect("a job board alongside");
-        assert!(board.job.is_some() && board.stock.nickel_iron == 20.0, "{board:?}");
+        assert!(board.job.is_some() && board.stock.nickel_iron == before, "{board:?}");
         assert!(board.held.iter().any(|h| h.heavy), "bus A waits for an overhaul: {board:?}");
 
         listen(&mut world, 90.0);
         let s = &ship(&world, P1).systems;
         assert!(s.faults().iter().all(|(kind, _)| *kind == FaultKind::BusFault), "{:?}", s.faults());
-        assert_eq!(world.mission.delivered.iron, 20.0 - 8.0 - 1.0, "a radiator panel and hull plate");
+        assert_eq!(world.mission.repair_iron, 8.0 + 1.0, "a radiator panel and hull plate");
+        assert_eq!(world.held().nickel_iron, before - 9.0, "the board pays");
         assert_eq!(s.switches().bus, PowerBus::B, "the bay leaves the workaround in place");
-
-        // A wait's overhaul does the rest, for a set of electronics.
-        world.overhaul();
-        let s = &ship(&world, P1).systems;
-        assert!(s.faults().is_empty() && s.lights() == [SystemStatus::Nominal; 5]);
-        assert_eq!(world.spares.electronics, SPARES.electronics - 1);
-        assert_eq!(ship(&world, P1).effects.cutter_power, 1.0);
+        assert!(world.repair_notes().iter().any(|note| note.value == "needs an overhaul"));
     }
 
     #[test]
-    fn changing_tugs_shuts_the_panels_and_a_new_level_brings_fresh_tugs() {
+    fn a_wait_overhauls_every_tug_for_what_the_board_promised() {
+        let mut world = pair_and_solo();
+        world.mission.delivered.iron = 20.0;
+        let spares = world.campaign.ledger().spares;
+        for fault in [FaultKind::BusFault, FaultKind::PumpWear, FaultKind::Jet { jet: 1, stuck_on: true }] {
+            systems(&mut world, P1).inject(fault);
+        }
+        systems(&mut world, P3).inject(FaultKind::RadiatorLeak { panel: 0 });
+        listen(&mut world, 120.0);
+        // Straight into the berths, and the vote before the bay gets to work.
+        for ship in world.ships.values_mut() {
+            ship.dock = super::super::docking::Dock::Docked;
+        }
+        world.step(DT);
+        assert_eq!(world.overhaul_bill().nickel_iron, 5.0 + 3.0 + 8.0);
+        world.outlook_in = 0.0;
+        let Some(ServerMsg::Outlook { waits, .. }) = world.outlook() else { panic!("docked crews see the outlook") };
+        assert!(world.propose_wait(P1, 2.0).is_some());
+        world.vote_wait(P2, true);
+        world.vote_wait(P3, true);
+        for _ in 0..300 {
+            world.step(DT);
+            if world.mission.last_wait.is_some() {
+                break;
+            }
+        }
+        assert!(world.mission.last_wait.is_some(), "the wait ran");
+
+        for ship in world.ships.values() {
+            assert!(ship.systems.faults().is_empty() && ship.systems.lights() == [SystemStatus::Nominal; 5]);
+            assert_eq!(ship.effects.cutter_power, 1.0);
+        }
+        assert_eq!(world.campaign.ledger().spares.electronics, spares.electronics - 1, "bus A took a set");
+        let promised = waits[1].lines.iter().find(|l| l.line == crate::protocol::Line::NickelIron).unwrap().held;
+        assert!((world.held().nickel_iron - promised).abs() < 0.01, "{} t, not {promised}", world.held().nickel_iron);
+        let done = |world: &World| world.repair_notes().iter().filter(|n| n.value == "overhaul done").count();
+        assert_eq!(done(&world), 2);
+        fly_out(&mut world, P1);
+        world.step(DT);
+        assert_eq!(done(&world), 1, "the note goes once the tug flies");
+    }
+
+    #[test]
+    fn tugs_keep_their_wounds_until_the_leg_and_an_expedition_starts_with_new_ones() {
+        let mut world = pair_and_solo();
+        systems(&mut world, P1).inject(FaultKind::BusFault);
+        listen(&mut world, 70.0);
+        assert!(!ship(&world, P1).systems.switches().main);
+        // Nothing to pay with but the ledger's electronics.
+        world.ready_systems(1);
+        assert!(ship(&world, P1).systems.switches().main && ship(&world, P1).systems.faults().is_empty());
+
+        world.campaign.use_spare(Spare::Electronics).unwrap();
+        world.campaign = super::super::window::new_expedition();
+        world.start_stop();
+        assert_eq!(world.campaign.ledger().spares.electronics, 6, "a new expedition has all its spares");
+        assert!(world.repair_notes().is_empty());
+    }
+
+    #[test]
+    fn changing_tugs_shuts_the_panels_and_a_new_expedition_brings_fresh_tugs() {
         let mut world = world();
         world.add_player(P1);
         world.add_player(P2);
@@ -820,7 +951,8 @@ mod tests {
         systems(&mut world, P1).inject(FaultKind::BusFault);
         steps(&mut world, 70.0);
         assert!(!ship(&world, P1).systems.switches().main);
-        world.start_level();
+        world.campaign = super::super::window::new_expedition();
+        world.start_stop();
         assert!(ship(&world, P1).systems.faults().is_empty() && ship(&world, P1).systems.switches().main);
         assert_eq!(ship(&world, P1).effects.cutter_power, 1.0);
     }
@@ -848,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn every_level_starts_calm_for_a_crew_new_to_the_tug() {
+    fn every_expedition_starts_calm_for_a_crew_new_to_the_tug() {
         for seed in 0..6 {
             let mut world = World::new(super::super::WorldConfig { seed, quota_scale: 1.0 });
             world.add_player(P1);
