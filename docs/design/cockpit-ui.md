@@ -79,7 +79,8 @@ controls.registerScreen("Screen · Pilot · Nav", { label: "Navigation", seats: 
 
 A picture on the screen (a canvas texture or a camera feed) belongs in `client/src/render/`. The own tug's meshes for a screen come from `Cockpit.parts.get(name)` once the model has loaded. `Cockpit` replaces them when `setModel` runs again, so fetch them again then. Three things to know:
 
-- The model's screens have no UVs so far. `screenPlane` in `render/screen-plane.ts` measures a screen's centre, axes and size in the tug's frame, which is enough to make UVs from the vertices.
+- Each screen's face has UVs from 0 to 1, with u running left to right and v running from the top edge down, as the seated viewer sees the screen. A `CanvasTexture` on a screen therefore needs `flipY = false`.
+- `screenPlane` in `render/screen-plane.ts` measures a screen's centre, axes and size in the tug's frame.
 - The cab draws straight onto the canvas after the world's bloom and dust, so a screen's glow doesn't bloom.
 - Other tugs draw the same parts, and hide them past 300 m with the rest of the cabin (`INTERIOR_PARTS` in `render/ships.ts`).
 
