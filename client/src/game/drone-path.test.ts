@@ -209,4 +209,10 @@ describe("the way between two points", () => {
     expect(Math.max(...shut)).toBeCloseTo(BUCKET_SHUT);
     expect(Math.min(...shut)).toBeGreaterThanOrEqual(0);
   });
+
+  it("gives a drone its cell's light in the cell, and none out of the cell", () => {
+    expect(pose("idle", 0).berthed).toBe(1);
+    expect(pose("loading", 900).berthed).toBe(0);
+    expect(pose("unloading", 300, { saddle: 1 }).berthed).toBe(0);
+  });
 });
