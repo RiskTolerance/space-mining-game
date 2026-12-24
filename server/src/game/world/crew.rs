@@ -1,5 +1,7 @@
 //! Players and their seats: joining, leaving, and changing seat or tug.
 
+use std::f64::consts::PI;
+
 use super::docking::Dock;
 use super::ship::Ship;
 use super::{MAX_PLAYERS, World};
@@ -16,6 +18,8 @@ pub(super) struct Player {
     pub(super) seat: Seat,
     /// Seconds since the player last touched the game.
     untouched: f64,
+    /// Which way the player's head is turned (`PlayerState::head`).
+    pub(super) head: [f64; 2],
 }
 
 impl Player {
@@ -29,6 +33,15 @@ impl World {
     pub fn touch(&mut self, player: PlayerId) {
         if let Some(p) = self.players.get_mut(&player) {
             p.untouched = 0.0;
+        }
+    }
+
+    /// Turns `player`'s head for the rest of the crew to see. A hundredth of a
+    /// radian is as fine as they can tell, and keeps the snapshots short.
+    pub fn turn_head(&mut self, player: PlayerId, head: [f64; 2]) {
+        let Some(p) = self.players.get_mut(&player) else { return };
+        if head.into_iter().all(f64::is_finite) {
+            p.head = head.map(|angle| (angle.clamp(-PI, PI) * 100.0).round() / 100.0);
         }
     }
 
@@ -60,7 +73,7 @@ impl World {
             .find_map(|(&id, s)| free_seat(s).map(|seat| (id, seat)))?;
 
         self.board(player, ship, seat);
-        self.players.insert(player, Player { slot, ship, seat, untouched: 0.0 });
+        self.players.insert(player, Player { slot, ship, seat, untouched: 0.0, head: [0.0; 2] });
         self.empty_for = None;
         Some(ship)
     }
@@ -221,5 +234,17 @@ mod tests {
         world.add_player(P3);
         assert_eq!(tug_of(&world, P3), tug_of(&world, P2));
         assert_eq!(world.players[&P3].seat, Seat::Cutter);
+    }
+
+    #[test]
+    fn the_crew_see_which_way_a_player_looks() {
+        let mut world = world();
+        world.add_player(P1);
+        world.turn_head(P1, [0.504, -0.251]);
+        assert_eq!(world.players[&P1].head, [0.5, -0.25]);
+        world.turn_head(P1, [f64::NAN, 0.0]);
+        assert_eq!(world.players[&P1].head, [0.5, -0.25], "NaN input must be ignored");
+        world.turn_head(P1, [-1e9, 0.0]);
+        assert_eq!(world.players[&P1].head, [-3.14, 0.0]);
     }
 }

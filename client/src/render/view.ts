@@ -343,6 +343,13 @@ export class View {
     this.cab.setModel(model);
   }
 
+  /** The figure strapped into every seat that's taken. */
+  setCrewModel(model: Model): void {
+    this.bay.light(model.scene);
+    this.ships.setCrewModel(model);
+    this.cab.setCrewModel(model);
+  }
+
   /** The EEV Meridian. */
   setMeridianModel(model: Model): void {
     this.bay.light(model.scene);
@@ -379,7 +386,9 @@ export class View {
     this.seated = own !== undefined && state.seat !== null;
     if (this.seated && state.seat && own) {
       const { seat, head, attitude } = state.seat;
-      this.cab.setTug(states.get(own.id)?.tug ?? 0);
+      const ship = states.get(own.id);
+      this.cab.setTug(ship?.tug ?? 0);
+      if (ship) this.cab.syncCrew(ship, frame?.players ?? [], seat, dt);
       this.cab.update(seat, head, attitude, SUN_DIRECTION, dt);
       this.cab.placeWorldCamera(this.camera, attitude);
       this.eye.copy(this.cab.eye(seat)).applyQuaternion(attitude);
@@ -414,6 +423,7 @@ export class View {
     this.ships.sync(
       ships,
       states,
+      frame?.players ?? [],
       (id) => {
         const rock = this.rock(id);
         if (rock) return rock;

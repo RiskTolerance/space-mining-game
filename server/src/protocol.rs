@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -111,6 +111,10 @@ pub enum ClientMsg {
     /// [`PlayerState::idle`] goes by it. Votes count as activity too. Controls
     /// don't: a client also sends those by itself, when a seat changes hands.
     Active,
+    /// Which way the player's head is turned, for [`PlayerState::head`]. Sent
+    /// a few times a second while the head moves; nothing in the game depends
+    /// on it.
+    Look { head: [f64; 2] },
 }
 
 /// Server → client.
@@ -300,6 +304,9 @@ pub struct PlayerState {
     /// The player hasn't touched the game for two minutes. Votes at the
     /// departure board pass without them until they are back.
     pub idle: bool,
+    /// Which way the player's head is turned from straight ahead in the seat:
+    /// yaw to the right, then pitch up, radians.
+    pub head: [f64; 2],
 }
 
 /// The two forward seats in a tug.
@@ -1096,6 +1103,10 @@ mod tests {
         assert_eq!(decode_text(r#"{"type":"voteWait","yes":true}"#).unwrap(), ClientMsg::VoteWait { yes: true });
         assert_eq!(decode_text(r#"{"type":"voteLeave","yes":false}"#).unwrap(), ClientMsg::VoteLeave { yes: false });
         assert_eq!(decode_text(r#"{"type":"active"}"#).unwrap(), ClientMsg::Active);
+        assert_eq!(
+            decode_text(r#"{"type":"look","head":[0.5,-0.25]}"#).unwrap(),
+            ClientMsg::Look { head: [0.5, -0.25] }
+        );
         assert!(decode_text(r#"{"type":"nope"}"#).is_err());
         assert!(decode(&Message::Ping(Default::default())).is_none(), "control frames carry no message");
     }

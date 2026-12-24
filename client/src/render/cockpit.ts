@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import type { SunLightShadow } from "three/addons/lights/SunLightShadow.js";
 
+import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Seat } from "../net/protocol/Seat";
+import type { ShipState } from "../net/protocol/ShipState";
 import type { BayLights } from "./bay-lights";
 import { CabParts } from "./cab-parts";
+import { Crew } from "./crew";
 import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
@@ -86,6 +89,9 @@ export class Cockpit implements CabPass {
   private materials: THREE.Material[] = [];
   private readonly glare: GlareUniforms;
   private readonly bay: BayLights;
+  /** The crew in this tug's seats; null until both models load. */
+  private crew: Crew | null = null;
+  private crewModel: THREE.Object3D | null = null;
   private tugNumber = 0;
   private eyes = DEFAULT_EYES;
   private readonly sun: THREE.DirectionalLight;
@@ -170,7 +176,7 @@ export class Cockpit implements CabPass {
     if (this.tug) this.scene.remove(this.tug);
     for (const material of this.materials) material.dispose();
     this.tug = model.scene.clone();
-    this.materials = withOwnMaterials(this.tug, this.glare, this.worldShade, this.bay);
+    this.materials = this.ownMaterials(this.tug);
     showTugNumber(this.tug, this.tugNumber);
     this.scene.add(this.tug);
     this.leaveScreen(true); // measured on the model before
@@ -185,6 +191,53 @@ export class Cockpit implements CabPass {
     else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
     new THREE.Box3().setFromObject(this.tug).getBoundingSphere(this.bounds);
     this.fitShadows();
+    this.seatCrew();
+  }
+
+  /** Draws `model` in the tug's taken seats. */
+  setCrewModel(model: Model): void {
+    this.crewModel = model.scene.clone();
+    this.ownMaterials(this.crewModel);
+    this.seatCrew();
+  }
+
+  /** Puts the crew of the tug, `ship`, in their seats, with the local player in `seat`. */
+  syncCrew(ship: ShipState, players: readonly PlayerState[], seat: Seat, dt: number): void {
+    this.crew?.sync(ship, players, true, seat, dt);
+  }
+
+  private seatCrew(): void {
+    if (this.crew) this.scene.remove(this.crew.group);
+    this.crew = null;
+    if (!this.crewModel || !this.tug) return;
+    this.crew = new Crew(this.crewModel, this.eyes);
+    this.scene.add(this.crew.group);
+  }
+
+  /**
+   * Gives `root`'s meshes their own copies of their materials (shared ones
+   * stay shared between its meshes), with the sun's glare, the world's
+   * shadows and the bay's lamps added to the lit ones.
+   * The originals are the world's tugs' too, which mustn't add the glare.
+   */
+  private ownMaterials(root: THREE.Object3D): THREE.Material[] {
+    const copies = new Map<THREE.Material, THREE.Material>();
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const original = obj.material as THREE.Material;
+      let copy = copies.get(original);
+      if (!copy) {
+        copy = original.clone();
+        if (copy instanceof THREE.MeshStandardMaterial) {
+          addGlare(copy, this.glare);
+          withSunShadows(copy, this.worldShade);
+          this.bay.lightMaterial(copy, true);
+        }
+        copies.set(original, copy);
+      }
+      obj.material = copy;
+    });
+    return [...copies.values()];
   }
 
   /** The tug's keys, levers and knobs; null until the model loads. */
@@ -354,37 +407,6 @@ export class Cockpit implements CabPass {
     near.far = 4 * r;
     near.updateProjectionMatrix();
   }
-}
-
-/**
- * Gives `root`'s meshes their own copies of their materials (shared ones
- * stay shared between its meshes), with the sun's glare, the world's shadows
- * and the bay's lamps added to the lit ones. The originals are the world's
- * tugs' too, which mustn't add the glare.
- */
-function withOwnMaterials(
-  root: THREE.Object3D,
-  glare: GlareUniforms,
-  shade: WorldShadeUniforms,
-  bay: BayLights,
-): THREE.Material[] {
-  const copies = new Map<THREE.Material, THREE.Material>();
-  root.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    const original = obj.material as THREE.Material;
-    let copy = copies.get(original);
-    if (!copy) {
-      copy = original.clone();
-      if (copy instanceof THREE.MeshStandardMaterial) {
-        addGlare(copy, glare);
-        withSunShadows(copy, shade);
-        bay.lightMaterial(copy, true);
-      }
-      copies.set(original, copy);
-    }
-    obj.material = copy;
-  });
-  return [...copies.values()];
 }
 
 /**

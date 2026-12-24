@@ -86,6 +86,10 @@ pub enum Command {
     Active {
         player_id: PlayerId,
     },
+    Look {
+        player_id: PlayerId,
+        head: [f64; 2],
+    },
     Cutter {
         player_id: PlayerId,
         controls: CutterControls,
@@ -223,6 +227,7 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
             debug!(player = player_id.0, yes, counted, "vote to leave");
         }
         Command::Active { player_id } => world.touch(player_id),
+        Command::Look { player_id, head } => world.turn_head(player_id, head),
         Command::TakeSeat { player_id, ship, seat } => {
             let moved = world.take_seat(player_id, ship, seat);
             debug!(player = player_id.0, ship = ship.0, ?seat, moved, "seat change");

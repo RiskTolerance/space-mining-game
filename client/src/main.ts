@@ -12,6 +12,7 @@ import { registerCabControls } from "./game/cab-features";
 import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, hudState, markerInput } from "./game/hud";
+import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
 import { findTarget } from "./game/targeting";
 import { watchActivity } from "./input/activity";
@@ -73,7 +74,9 @@ const session = new Session(serverUrl(), (rules) => {
   view.setRules(rules);
   controls.reset();
   head.reset();
+  lookReport.reset();
 });
+const lookReport = new LookReport((head) => session.send({ type: "look", head }));
 const controls = new Controls(keys, head.course, session);
 const display = new CabDisplay(view);
 const actions = new Actions(session, ui, focus, pointer, cab, display);
@@ -91,6 +94,9 @@ loadModel("tug")
     display.setModel();
   })
   .catch((err: unknown) => console.error("Couldn't load the tug model", err));
+loadModel("crew")
+  .then((model) => view.setCrewModel(model))
+  .catch((err: unknown) => console.error("Couldn't load the crew model", err));
 loadModel("meridian")
   .then((model) => view.setMeridianModel(model))
   .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
@@ -147,6 +153,8 @@ view.start((dt, now) => {
   head.update(dt, s, session, controls.intent, pointer.take(), meetsCab);
   display.onCab = meetsCab(_sight.set(0, 0, -1).applyQuaternion(head.look.head));
   if (ui.onCab !== display.onCab) ui.onCab = display.onCab;
+
+  if (me) lookReport.update(now, head.look.head);
 
   view.sync(
     {

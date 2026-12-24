@@ -137,6 +137,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                 Ok(ClientMsg::VoteWait { yes }) => game.send(Command::VoteWait { player_id, yes }).await,
                 Ok(ClientMsg::VoteLeave { yes }) => game.send(Command::VoteLeave { player_id, yes }).await,
                 Ok(ClientMsg::Active) => game.send(Command::Active { player_id }).await,
+                Ok(ClientMsg::Look { head }) => game.send(Command::Look { player_id, head }).await,
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }
         }
