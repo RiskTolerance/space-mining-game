@@ -2,6 +2,8 @@ import "./style.css";
 
 import { mount } from "svelte";
 
+import { hear } from "./audio/heard";
+import { ShipAudio } from "./audio/ship-audio";
 import { Actions } from "./game/actions";
 import { Cab } from "./game/cab";
 import { ControlRegistry } from "./game/cab-controls";
@@ -9,6 +11,7 @@ import { registerCabControls } from "./game/cab-features";
 import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, hudState, markerInput } from "./game/hud";
+import { JetWorks } from "./game/jets";
 import { Session } from "./game/session";
 import { findTarget } from "./game/targeting";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
@@ -69,6 +72,8 @@ const session = new Session(serverUrl(), (rules) => {
   head.reset();
 });
 const controls = new Controls(keys, head.look, session);
+const jets = new JetWorks();
+const audio = new ShipAudio();
 const actions = new Actions(session, ui, focus, pointer, cab);
 session.connect();
 
@@ -97,7 +102,20 @@ if (import.meta.env.DEV) {
   const { field, snapshots } = session;
   const { look, attitude } = head;
   Object.assign(window, {
-    game: { view, field, snapshots, keys, look, attitude, session, ui, focus, pointer },
+    game: {
+      view,
+      field,
+      snapshots,
+      keys,
+      look,
+      attitude,
+      session,
+      ui,
+      focus,
+      pointer,
+      audio,
+      jets,
+    },
   });
 }
 
@@ -112,10 +130,12 @@ view.start((dt, now) => {
   const bloom = bloomLevel(ui.settings.bloom);
   view.setBloom(bloom.strength, bloom.glare);
   view.setLighting(ui.settings.lighting);
+  audio.setVolume(ui.settings.muted ? 0 : ui.settings.volume);
 
   const s = session.situation(now);
   const { me, ownShip } = s;
   head.update(dt, s, session, controls.intent, pointer.take());
+  jets.update(s.ships, dt);
 
   view.sync(
     {
@@ -147,6 +167,8 @@ view.start((dt, now) => {
 
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);
+  const ownJets = s.myShip ? jets.of(s.myShip.id) : undefined;
+  audio.update(hear(s, ownJets, head.look.yaw, target), events, dt);
 
   const dock = dockPoint(s);
   ui.markers = buildMarkers(view, markerInput(s, target, dock));

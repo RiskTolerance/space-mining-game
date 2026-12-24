@@ -84,7 +84,8 @@ server/src/
   protocol.rs      every wire message; the source of truth for both sides
   game/mod.rs      fixed-tick game loop; owns all state; crew cap, field resync
   game/world/      the simulation. mod.rs: state, step order and messages; then a module per system:
-                   ship.rs, crew.rs (players and seats), flight.rs (thrust, collisions), docking.rs
+                   ship.rs, crew.rs (players and seats), flight.rs (thrust, collisions), jets.rs (what the
+                   manoeuvring jets do, for the client to show), docking.rs
                    (berths, launching, unloading, refuelling), mining.rs (each tug's cutter, blocks and catches),
                    mission.rs (levels, quotas and phases)
   game/rocks.rs    spinning rocks, scars, freed blocks: their flight, despin aim and catch
@@ -95,7 +96,9 @@ client/src/
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
   game/            the session (connection and what's learned over it), controls and actions → messages,
                    the cab's controls, snapshot interpolation, asteroid field store, targeting, crew
-                   seats, the cutter's settings, building the HUD's state, resource names/colours
+                   seats, which manoeuvring jets fire, the cutter's settings, building the HUD's state,
+                   resource names/colours
+  audio/           the tug's sounds, all made in code (docs/design/sound.md)
   render/view.ts   renderer, first-person camera, floating origin, frame timing
   render/          the cockpit, its clickable parts and focus camera, ships, mothership, procedural
                    asteroids and their scars, freed blocks, drive plumes, the cutter's spot and

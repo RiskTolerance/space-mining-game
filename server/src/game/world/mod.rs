@@ -10,6 +10,7 @@
 //! - `ship.rs`: a tug's state, mass and seats;
 //! - `crew.rs`: players joining, leaving and changing seats;
 //! - `flight.rs`: thrust, turning and collisions with the hull;
+//! - `jets.rs`: what a tug's manoeuvring jets do, for the client to show;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
 //! - `mission.rs`: starting a level, the quotas and the mission phases.
@@ -23,6 +24,7 @@
 mod crew;
 mod docking;
 mod flight;
+mod jets;
 mod mining;
 mod mission;
 mod ship;

@@ -3,6 +3,10 @@ export interface Settings {
   resolution: Resolution;
   bloom: Bloom;
   lighting: Lighting;
+  /** Loudness of every sound, 0–1. */
+  volume: number;
+  /** No sound at all; `volume` keeps its place for when the sound comes back. */
+  muted: boolean;
 }
 
 interface Option<T extends string> {
@@ -56,6 +60,8 @@ export const DEFAULT_SETTINGS: Settings = {
   resolution: "1080p",
   bloom: "subtle",
   lighting: "high",
+  volume: 0.7,
+  muted: false,
 };
 
 const STORAGE_KEY = "space-sim.settings";
@@ -82,6 +88,11 @@ export function loadSettings(): Settings {
       resolution: pick(RESOLUTIONS, saved.resolution, DEFAULT_SETTINGS.resolution),
       bloom: pick(BLOOMS, saved.bloom, DEFAULT_SETTINGS.bloom),
       lighting: pick(LIGHTINGS, saved.lighting, DEFAULT_SETTINGS.lighting),
+      volume:
+        typeof saved.volume === "number" && saved.volume >= 0 && saved.volume <= 1
+          ? saved.volume
+          : DEFAULT_SETTINGS.volume,
+      muted: typeof saved.muted === "boolean" ? saved.muted : DEFAULT_SETTINGS.muted,
     };
   } catch {
     return DEFAULT_SETTINGS; // storage blocked or unreadable

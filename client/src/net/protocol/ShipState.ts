@@ -3,6 +3,7 @@ import type { CatchState } from "./CatchState";
 import type { CutterState } from "./CutterState";
 import type { DockPhase } from "./DockPhase";
 import type { EntityId } from "./EntityId";
+import type { JetState } from "./JetState";
 import type { PlayerId } from "./PlayerId";
 import type { Tonnes } from "./Tonnes";
 
@@ -55,6 +56,10 @@ cutting: CutterState,
  * The free block nearest the cargo deck's catch point, within 100 m.
  */
 catch: CatchState | null, 
+/**
+ * What the manoeuvring jets did this tick.
+ */
+jets: JetState, 
 /**
  * Where the tug is with the mothership. An empty tug left alongside is
  * docked, and so is everyone during departure.

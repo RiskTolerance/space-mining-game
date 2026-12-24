@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -328,9 +328,23 @@ pub struct ShipState {
     pub cutting: CutterState,
     /// The free block nearest the cargo deck's catch point, within 100 m.
     pub catch: Option<CatchState>,
+    /// What the manoeuvring jets did this tick.
+    pub jets: JetState,
     /// Where the tug is with the mothership. An empty tug left alongside is
     /// docked, and so is everyone during departure.
     pub dock: DockPhase,
+}
+
+/// The work of a tug's manoeuvring jets over one tick, in the tug's frame
+/// (nose -Z, up +Y). The main drive's share is `EntityState::throttle`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JetState {
+    /// Force from the jets, kN: strafing, reversing, braking and holding station.
+    pub push: Vec3,
+    /// Angular acceleration the jets give, rad/s² about each axis.
+    pub turn: Vec3,
 }
 
 /// Where a tug is with the mothership.

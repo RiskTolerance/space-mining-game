@@ -111,6 +111,7 @@ impl World {
 
         for ship in self.ships.values_mut() {
             if ship.held() {
+                ship.jets.shut();
                 continue;
             }
             if ship.thrust != DVec3::ZERO {
@@ -145,7 +146,9 @@ impl World {
             // The main drive pushes along the nose. Jets do the rest (braking,
             // reversing, strafing) and make no plume; neither does cold gas.
             let nose = ship.orientation * DVec3::NEG_Z;
-            ship.throttle = if on_main_drive { force.dot(nose).max(0.0) / MAIN_THRUST } else { 0.0 };
+            let main = if on_main_drive { force.dot(nose).max(0.0) } else { 0.0 };
+            ship.throttle = main / MAIN_THRUST;
+            let from = ship.orientation;
 
             // Turn onto the pilot's line of sight while they thrust forward
             // along it, and at no other time: not to brake, reverse or strafe,
@@ -171,6 +174,7 @@ impl World {
             for landmark in &self.landmarks {
                 push_out_of_landmark(ship, landmark);
             }
+            ship.jets.work(force, main, from, ship.orientation, dt);
         }
     }
 }

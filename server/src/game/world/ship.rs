@@ -10,6 +10,7 @@ use glam::{DQuat, DVec3};
 
 use super::Mothership;
 use super::docking::Dock;
+use super::jets::Jets;
 use super::mining::{JobSite, ScanSite};
 use crate::game::cutter::{self, Cutter, Head};
 use crate::protocol::{Blocked, EntityId, PlayerId, Seat, ShipState, Tonnes};
@@ -35,6 +36,8 @@ pub(super) struct Ship {
     /// Flight computer on.
     pub(super) assist: bool,
     pub(super) throttle: f64,
+    /// What the manoeuvring jets did this tick.
+    pub(super) jets: Jets,
     pub(super) cargo: Tonnes,
     /// Tonnes left in the tanks.
     pub(super) propellant: f64,
@@ -81,6 +84,7 @@ impl Ship {
             boost: false,
             assist: true,
             throttle: 0.0,
+            jets: Jets::default(),
             cargo: Tonnes::default(),
             propellant: PROPELLANT_CAPACITY,
             haul: Tonnes::default(),
@@ -165,6 +169,7 @@ impl Ship {
             delivered: self.delivered,
             cutting: self.cutter_state(),
             catch: None,
+            jets: self.jets.state(),
             dock: ms.dock_phase(self),
         }
     }
