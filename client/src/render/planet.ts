@@ -5,9 +5,9 @@ import { bakeBanded, bakeCratered, type BakeFrame, type PlanetPicture } from "./
 
 /**
  * The world in the sky at this level. The page's address can ask for another:
- * `?world=ringedGiant`, or `?world=none` for an empty sky.
+ * `?world=ceres`, or `?world=none` for an empty sky.
  */
-const DEFAULT_WORLD: WorldId = "ceres";
+const DEFAULT_WORLD: WorldId = "ringedGiant";
 
 export type WorldId = "ceres" | "ringedGiant" | "none";
 
@@ -16,7 +16,10 @@ type Rgb = readonly [number, number, number];
 
 /** A world to hang in the sky: how big it is, where, and what covers it. */
 export interface World {
-  /** The world's width in the sky, degrees. */
+  /**
+   * The world's width in the sky, degrees. Keep a giant whose rings reach 2.33
+   * radii under 50, or the viewer is inside the rings.
+   */
   size: number;
   /**
    * Where the world's centre is, degrees: right of the way out from the
@@ -151,22 +154,24 @@ const WORLDS: Record<Exclude<WorldId, "none">, World> = {
     },
   },
   /**
-   * A ringed gas giant after Saturn, for the stops near Saturn. Real clouds
-   * are five times brighter than belt rock; these are held to about twice, so
-   * rocks in front of the giant stay readable.
+   * A ringed gas giant after Saturn, seen from just outside its rings. Real
+   * clouds are five times brighter than belt rock; these are held to about
+   * twice, so rocks in front of the giant stay readable. On launch, a tug
+   * looks down on the rings' near edge; facing the belt, its crew sees the
+   * rocks drift across the rings, with the giant's edge just below them.
    */
   ringedGiant: {
-    size: 28,
-    bearing: -31,
-    elevation: 10,
+    size: 48,
+    bearing: 0,
+    elevation: -30,
     surface: {
       kind: "banded",
       light: [0.138, 0.129, 0.114],
       dark: [0.086, 0.077, 0.066],
       haze: [0.11, 0.111, 0.11],
       flattening: 0.098,
-      roll: 12,
-      opening: 17,
+      roll: -46,
+      opening: 24,
       // Saturn's C, B and A rings, with the Cassini Division, Encke's gap and the F ring.
       rings: [
         { from: 1.239, to: 1.527, depth: 0.12, albedo: 0.07, warmth: 0.4, ripple: 0.9 },
