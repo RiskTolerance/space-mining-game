@@ -13,15 +13,16 @@ use glam::DVec3;
 use super::World;
 use super::flight::landmark_radius_towards;
 use super::harvest::{Cracked, face_frame};
+use super::impacts::Strike;
 use super::ship::{CARGO_CAPACITY, Ship};
 use crate::game::cutter::{self, BlockView, Conditions, Face, Job, Material, Mode};
 use crate::game::field::Rng;
 use crate::game::harvesters::FaceFrame;
 use crate::game::meridian::LAYOUT;
-use crate::game::rocks::{self, Catch, HullBox, ParentRock, RockEvent, TugView};
+use crate::game::rocks::{self, BlockBump, Catch, HullBox, ParentRock, RockEvent, TugView};
 use crate::protocol::{
     AsteroidState, BlockPlanState, Blocked, CatchCheck, CatchState, CutMarkState, CutterJob, CutterMode, CutterState,
-    EntityId, MiningEvent, PlayerId, Regime, Resource, ScanState, Seat, SegmentState, ServerMsg, ShipScan,
+    EntityId, MiningEvent, Obstacle, PlayerId, Regime, Resource, ScanState, Seat, SegmentState, ServerMsg, ShipScan,
 };
 
 /// The hull as freed blocks meet it: four boxes round the crew module, the
@@ -342,7 +343,11 @@ impl World {
                 catch_point: ship.position + ship.orientation * CATCH_POINT,
                 hold_space: CARGO_CAPACITY - ship.cargo.total() - towed,
             };
-            ship.velocity += self.rocks.collide_tug(&view);
+            let (change, bump) = self.rocks.collide_tug(&view);
+            ship.velocity += change;
+            if let Some(BlockBump { block, at, push, speed, impulse }) = bump {
+                ship.strike(Strike { with: Obstacle::Block, other: Some(block), at, push, speed, impulse });
+            }
             views.push(TugView { velocity: ship.velocity, ..view });
         }
         let ms = &self.mothership;
@@ -365,8 +370,11 @@ impl World {
         for event in self.rocks.step(dt, &views) {
             match event {
                 RockEvent::Caught(caught) => {
-                    self.rocks.take(caught.block);
+                    let block = self.rocks.take(caught.block);
                     let Some(ship) = self.ships.get_mut(&caught.tug) else { continue };
+                    if let Some(block) = &block {
+                        ship.deck.stow(caught.block, block);
+                    }
                     ship.velocity += caught.tug_velocity_change;
                     ship.cargo[caught.resource] += caught.mass;
                     ship.haul[caught.resource] +=
@@ -799,6 +807,9 @@ mod tests {
         let s = ship(&world, P2);
         assert!((s.cargo.ice - mass).abs() < 1e-9);
         assert!((s.haul.ice - Material::Ice.standard_tonnes(mass, grade)).abs() < 1e-9);
+        let stowed = s.deck.state();
+        assert_eq!((stowed.len(), stowed[0].id, stowed[0].resource), (1, block, Resource::Ice), "on the deck");
+        assert!((stowed[0].mass - mass).abs() < 1e-9);
         assert!(world.events.iter().any(|e| matches!(e, MiningEvent::Caught { .. })));
         world.step(DT);
         assert_eq!(*ship(&world, P1).laser.job(), Job::Idle, "P1's despin ends with its block gone");

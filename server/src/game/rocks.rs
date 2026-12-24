@@ -606,6 +606,20 @@ pub struct TugView {
     pub hold_space: f64,
 }
 
+/// A free block striking a tug's hull.
+#[derive(Debug, Clone, Copy)]
+pub struct BlockBump {
+    pub block: EntityId,
+    /// Where they met, world.
+    pub at: DVec3,
+    /// Unit vector from the block into the tug.
+    pub push: DVec3,
+    /// How fast they were closing, m/s.
+    pub speed: f64,
+    /// What the tug took (and the block, the other way), kN·s.
+    pub impulse: f64,
+}
+
 /// One axis-aligned box of a tug's hull, in the tug's frame, m.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullBox {
@@ -898,12 +912,13 @@ impl Rocks {
     }
 
     /// Pushes free blocks out of a tug's hull boxes and shares momentum along
-    /// the contact normal. Returns the change to the tug's velocity; the
-    /// blocks are moved here. Call it after flying each tug.
-    pub fn collide_tug(&mut self, tug: &TugView) -> DVec3 {
+    /// the contact normal. Returns the change to the tug's velocity and its
+    /// hardest bump; the blocks are moved here. Call it after flying each tug.
+    pub fn collide_tug(&mut self, tug: &TugView) -> (DVec3, Option<BlockBump>) {
         let mut tug_dv = DVec3::ZERO;
+        let mut hardest: Option<BlockBump> = None;
         let to_tug = tug.orientation.inverse();
-        for block in self.blocks.values_mut().filter(|b| b.towed_by.is_none()) {
+        for (&id, block) in self.blocks.iter_mut().filter(|(_, b)| b.towed_by.is_none()) {
             for part in tug.hull {
                 let local = to_tug * (block.position - tug.position);
                 let (clearance, out) = part.clearance(local, block.radius());
@@ -917,10 +932,14 @@ impl Rocks {
                     let impulse = -(1.0 + BLOCK_BOUNCE) * into / (1.0 / tug.mass + 1.0 / block.mass);
                     tug_dv += normal * impulse / tug.mass;
                     block.velocity -= normal * impulse / block.mass;
+                    if hardest.is_none_or(|h| impulse > h.impulse) {
+                        let at = block.position + normal * block.radius();
+                        hardest = Some(BlockBump { block: id, at, push: normal, speed: -into, impulse });
+                    }
                 }
             }
         }
-        tug_dv
+        (tug_dv, hardest)
     }
 
     /// Pushes free blocks out of something that doesn't move with them (the
@@ -1392,7 +1411,9 @@ mod tests {
     fn a_tug_bumping_a_block_conserves_momentum() {
         let mut rocks = rocks_with_block(block_at(DVec3::ZERO));
         let tug = tug_at(DVec3::X * 6.5, DVec3::NEG_X * 2.0);
-        let tug_dv = rocks.collide_tug(&tug);
+        let (tug_dv, bump) = rocks.collide_tug(&tug);
+        let bump = bump.expect("a bump");
+        assert!(close(bump.push * bump.impulse / tug.mass, tug_dv), "the bump is what changed the tug's velocity");
         let b = rocks.block(BLOCK).unwrap();
         let before = tug.velocity * tug.mass;
         let after = (tug.velocity + tug_dv) * tug.mass + b.velocity * b.mass;

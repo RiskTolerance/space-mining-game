@@ -1,6 +1,7 @@
 <script lang="ts">
   import { controls } from "../game/crew";
   import { dockReadout } from "../game/dock";
+  import { bingo } from "../game/propellant";
   import {
     formatDistance,
     formatTonnes,
@@ -31,17 +32,12 @@
 
   let { me, ship, rules, target, scan, seat, speed, dockDistance, call }: Props = $props();
 
-  /** Warn once the tanks hold less than this multiple of the propellant needed to get home. */
-  const BINGO_MARGIN = 1.25;
-
   const capacity = $derived(rules.cargoCapacity);
   const load = $derived(totalTonnes(ship.cargo));
   const pilot = $derived(controls(ship, me.id, "pilot"));
   const cutter = $derived(controls(ship, me.id, "cutter"));
   const tanks = $derived(rules.propellantCapacity);
-  const bingo = $derived(
-    ship.propellantHome > 0 && ship.propellant < ship.propellantHome * BINGO_MARGIN,
-  );
+  const shortOfPropellant = $derived(bingo(ship));
   const role = $derived(
     pilot && cutter
       ? seat === "cutter"
@@ -67,7 +63,7 @@
     if (ship.propellant <= 0) {
       return { text: "Tanks dry · cold gas only · crawl back to the Meridian", tone: "warn" };
     }
-    if (bingo) {
+    if (shortOfPropellant) {
       return {
         text: `Bingo propellant · head home now · about ${formatTonnes(ship.propellantHome)} t to get back`,
         tone: "warn",
@@ -206,7 +202,7 @@
       <div
         class={[
           "h-full shadow-[inset_0_0_6px_rgb(0_0_0/0.4)] transition-[width] duration-200 ease-linear",
-          bingo || ship.propellant <= 0 ? "bg-warn" : "bg-prop",
+          shortOfPropellant || ship.propellant <= 0 ? "bg-warn" : "bg-prop",
         ]}
         style:width="{(ship.propellant / tanks) * 100}%"
       ></div>

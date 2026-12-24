@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { SunLight } from "three/addons/lights/SunLight.js";
 
 import type { AsteroidField } from "../game/field";
+import { type Impact, impactStrength } from "../game/impact";
+import type { JetWorks } from "../game/jets";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame, Frame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
@@ -16,9 +18,11 @@ import { BayLights } from "./bay-lights";
 import { BlockRenderer } from "./blocks";
 import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "./backdrop";
 import { Cockpit, type FocusedScreen } from "./cockpit";
+import { DeckRenderer } from "./deck";
 import { FrameTimer, type FrameStats } from "./frame-timer";
 import { GravelRenderer } from "./gravel";
 import { HarvestRenderer } from "./harvest";
+import { JetPuffs } from "./jet-puffs";
 import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
 import { LandmarkRenderer } from "./landmarks";
 import { MothershipRenderer } from "./mothership";
@@ -55,6 +59,16 @@ const SHADOW_DISTANCE = 1800;
  */
 const DEFAULT_RENDER_PIXELS = 1920 * 1080;
 
+/**
+ * What flies off a struck hull or a caught block. Particles add their light together, so grit is
+ * dark enough that a dense cloud of it stays dust instead of glowing.
+ */
+const STONE_GRIT = 0x4d463f;
+const ICE_GRIT = 0x47545c;
+const SPARK = 0xffb066;
+/** Softer blows than this strike no sparks, 0–1 (`impactStrength`). */
+const SPARKS_FROM = 0.3;
+
 export interface ViewState {
   frame: Frame | null;
   /** The tug the local player is aboard: the floating origin follows it. */
@@ -67,6 +81,8 @@ export interface ViewState {
    */
   seat: { seat: Seat; head: THREE.Quaternion; attitude: THREE.Quaternion } | null;
   gaze: THREE.Quaternion;
+  /** Every tug's manoeuvring jets as they fire. */
+  jets: JetWorks;
   field: AsteroidField;
   /** The cracked ice faces and the Meridian's drones; null before the server has said. */
   harvest: HarvestState | null;
@@ -125,6 +141,10 @@ export class View {
   private readonly sun: Sun;
   private readonly sunLight: SunLight;
   private lighting: LightingQuality = "high";
+  private shakes = true;
+  /** The own tug's attitude, while the player is in a seat. */
+  private readonly attitude = new THREE.Quaternion();
+  private ownShip: EntityId | null = null;
   private readonly dust = new Dust();
   /** Holds everything placed in world coordinates; offset by -origin each frame. */
   private readonly world = new THREE.Group();
@@ -134,6 +154,8 @@ export class View {
   private readonly gravel: GravelRenderer;
   private readonly landmarks: LandmarkRenderer;
   private readonly ships: ShipRenderer;
+  private readonly jetPuffs = new JetPuffs();
+  private readonly decks: DeckRenderer;
   private readonly mothership = new MothershipRenderer();
   private readonly harvest: HarvestRenderer;
   private readonly bay = new BayLights();
@@ -191,7 +213,8 @@ export class View {
     if (this.planet) this.scene.add(this.planet.object);
 
     this.asteroids = new AsteroidRenderer(rockTextures);
-    this.blocks = new BlockRenderer(this.asteroids);
+    this.blocks = new BlockRenderer(this.asteroids, this.bay);
+    this.decks = new DeckRenderer(this.asteroids, this.blocks, this.cockpit, this.bay);
     this.gravel = new GravelRenderer(rockTextures);
     this.landmarks = new LandmarkRenderer(rockTextures);
     this.ships = new ShipRenderer(this.particles);
@@ -206,6 +229,8 @@ export class View {
       this.mothership.root,
       this.ships.group,
       this.harvest.group,
+      this.decks.group,
+      this.jetPuffs.mesh,
       this.particles.points,
     );
     this.scene.add(this.world);
@@ -284,6 +309,12 @@ export class View {
     this.post.setBloom(strength, glare);
   }
 
+  /** Whether blows to the hull shake the cab. */
+  setShake(on: boolean): void {
+    this.shakes = on;
+    if (!on) this.cockpit.shake.still();
+  }
+
   /** Shadow resolution and the light shafts' detail. */
   setLighting(quality: LightingQuality): void {
     if (quality === this.lighting) return;
@@ -360,14 +391,17 @@ export class View {
     // Settle this frame's camera now, before anything is projected through it
     // (markers, targeting). Left to the renderer, it would lag by a frame.
     this.seated = own !== undefined && state.seat !== null;
+    this.ownShip = state.ownShip;
     if (this.seated && state.seat && own) {
       const { seat, head, attitude } = state.seat;
       this.cockpit.setTug(states.get(own.id)?.tug ?? 0);
       this.cockpit.update(seat, head, attitude, SUN_DIRECTION, dt);
       this.cockpit.placeWorldCamera(this.camera, attitude);
       this.eye.copy(this.cockpit.eye(seat)).applyQuaternion(attitude);
+      this.attitude.copy(attitude);
     } else {
       this.cockpit.leaveScreen(true);
+      this.cockpit.shake.still();
       this.camera.position.set(0, 0, 0);
       this.camera.quaternion.copy(state.gaze);
       this.camera.updateMatrixWorld();
@@ -382,6 +416,8 @@ export class View {
     );
     this.bay.sync(mothership, ships, this.camera, this.origin);
     this.asteroids.sync(state.field, frame?.tick ?? 0, state.tickSeconds);
+    const eye = this.cameraWorld(new THREE.Vector3());
+    this.decks.sync(this.renderer, ships, states, own ? own.id : null, eye, dt);
     this.blocks.sync(blocks, frame?.blocks ?? []);
     this.harvest.sync({
       harvest: state.harvest,
@@ -420,6 +456,7 @@ export class View {
       own ? own.id : null,
       this.cameraWorld(new THREE.Vector3()),
     );
+    this.jetPuffs.sync(ships, state.jets, dt);
     this.particles.update(dt);
   }
 
@@ -564,22 +601,63 @@ export class View {
           break;
         }
         case "caught": {
-          // A puff of dust as the block settles on the deck.
+          // Grit shaken loose as the net takes the block's weight.
           const resource = blocks.get(event.block);
           if (!resource) break;
           this.particles.burst(new THREE.Vector3().fromArray(event.at), {
             count: 40,
-            color: RESOURCE_INFO[resource].color,
-            speed: 1.2,
+            color: resource === "ice" ? ICE_GRIT : STONE_GRIT,
+            speed: 0.8,
             life: 2,
-            size: 0.8,
+            size: 0.4,
             radius: 1.5,
           });
           break;
         }
+        case "impact":
+          this.playImpact(event);
+          break;
         default:
           break;
       }
+    }
+  }
+
+  /** Dust and sparks where a tug struck something, and a shake in the player's own cab. */
+  private playImpact(impact: Impact): void {
+    const strength = impactStrength(impact);
+    const at = new THREE.Vector3().fromArray(impact.at);
+    const push = new THREE.Vector3().fromArray(impact.push);
+    const rock = impact.with === "rock" && impact.other !== null ? this.rock(impact.other) : null;
+    // Grit off whatever was struck; the Meridian's hull has none to give.
+    if (impact.with !== "meridian") {
+      this.particles.burst(at, {
+        count: Math.round(12 + 70 * strength),
+        color: rock?.resource === "ice" ? ICE_GRIT : STONE_GRIT,
+        speed: 0.8 + 4 * strength,
+        life: 2.5,
+        size: 0.35 + 0.35 * strength,
+        direction: push,
+        spread: 1,
+        radius: 0.8,
+      });
+    }
+    // Steel strikes sparks from stone and from steel, never from ice.
+    if (strength > SPARKS_FROM && rock?.resource !== "ice") {
+      this.particles.burst(at, {
+        count: Math.round(70 * strength),
+        color: SPARK,
+        speed: 6 + 16 * strength,
+        life: 0.45,
+        size: 0.13,
+        direction: push,
+        spread: 1,
+        radius: 0.15,
+      });
+    }
+    if (this.shakes && this.seated && impact.ship === this.ownShip) {
+      push.applyQuaternion(this.attitude.clone().invert());
+      this.cockpit.shake.hit(push, strength);
     }
   }
 

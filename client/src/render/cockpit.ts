@@ -7,6 +7,7 @@ import { CabParts } from "./cab-parts";
 import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
+import { Shake } from "./shake";
 import { type Rect, rectOnView, screenPlane } from "./screen-plane";
 import { softShadowPars } from "./shadow-filter";
 
@@ -67,6 +68,9 @@ export class Cockpit implements CabPass {
   readonly camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
   /** The switches and screens the player can aim at. */
   readonly parts = new CabParts();
+
+  /** The crew's heads swaying after a blow; `View` turns it off for players who ask. */
+  readonly shake = new Shake();
 
   private readonly focus = new FocusCamera();
   /** The name of the screen the camera is on or heading to. */
@@ -160,7 +164,7 @@ export class Cockpit implements CabPass {
     if (this.tug) this.scene.remove(this.tug);
     for (const material of this.materials) material.dispose();
     this.tug = model.scene.clone();
-    this.materials = withOwnMaterials(this.tug, this.glare, this.worldShade, this.bay);
+    this.materials = withOwnMaterials(this.tug, (material) => this.dress(material));
     showTugNumber(this.tug, this.tugNumber);
     this.scene.add(this.tug);
     this.leaveScreen(true); // measured on the model before
@@ -174,6 +178,17 @@ export class Cockpit implements CabPass {
     else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
     new THREE.Box3().setFromObject(this.tug).getBoundingSphere(this.bounds);
     this.fitShadows();
+  }
+
+  /**
+   * Has `material` take the sun's glare, the sun's shadows and the bay's
+   * lamps, as the tug's own materials do. Anything lit that joins `scene`
+   * needs all three.
+   */
+  dress(material: THREE.MeshStandardMaterial): void {
+    addGlare(material, this.glare);
+    withSunShadows(material, this.worldShade);
+    this.bay.lightMaterial(material, true);
   }
 
   /** Shows tug `tug`'s hull number (tug 0 is 01). */
@@ -284,6 +299,12 @@ export class Cockpit implements CabPass {
     this.nearSun.target.position.copy(this.camera.position);
     this.nearSun.position.copy(toSun).multiplyScalar(reach).add(this.camera.position);
     this.scene.environmentRotation.setFromQuaternion(this.inverse);
+
+    // Only the eye in its seat sways: a screen being read holds still.
+    this.shake.update(dt);
+    if (this.focus.screen || !this.focus.settled) return;
+    this.camera.position.add(this.shake.offset);
+    this.camera.updateMatrixWorld();
   }
 
   /**
@@ -323,15 +344,12 @@ export class Cockpit implements CabPass {
 
 /**
  * Gives `root`'s meshes their own copies of their materials (shared ones
- * stay shared between its meshes), with the sun's glare, the world's shadows
- * and the bay's lamps added to the lit ones. The originals are the world's
- * tugs' too, which mustn't add the glare.
+ * stay shared between its meshes), with `dress` run on the lit ones. The
+ * originals are the world's tugs' too, which mustn't change with them.
  */
 function withOwnMaterials(
   root: THREE.Object3D,
-  glare: GlareUniforms,
-  shade: WorldShadeUniforms,
-  bay: BayLights,
+  dress: (material: THREE.MeshStandardMaterial) => void,
 ): THREE.Material[] {
   const copies = new Map<THREE.Material, THREE.Material>();
   root.traverse((obj) => {
@@ -340,11 +358,7 @@ function withOwnMaterials(
     let copy = copies.get(original);
     if (!copy) {
       copy = original.clone();
-      if (copy instanceof THREE.MeshStandardMaterial) {
-        addGlare(copy, glare);
-        withSunShadows(copy, shade);
-        bay.lightMaterial(copy, true);
-      }
+      if (copy instanceof THREE.MeshStandardMaterial) dress(copy);
       copies.set(original, copy);
     }
     obj.material = copy;

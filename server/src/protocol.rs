@@ -397,6 +397,9 @@ pub struct ShipState {
     pub pilot: Option<PlayerId>,
     pub cutter: Option<PlayerId>,
     pub cargo: Tonnes,
+    /// The blocks `cargo` is, in the order they were caught. The Meridian
+    /// takes the last one off first.
+    pub stowed: Vec<StowedBlock>,
     /// Tonnes left in the tanks.
     pub propellant: f64,
     /// Velocity change the tanks can still buy at the tug's current mass, m/s.
@@ -419,9 +422,23 @@ pub struct ShipState {
     pub cutting: CutterState,
     /// The free block nearest the cargo deck's catch point, within 100 m.
     pub catch: Option<CatchState>,
+    /// What the manoeuvring jets did this tick.
+    pub jets: JetState,
     /// Where the tug is with the mothership. An empty tug left alongside is
     /// docked, and so is everyone during departure.
     pub dock: DockPhase,
+}
+
+/// The work of a tug's manoeuvring jets over one tick, in the tug's frame
+/// (nose -Z, up +Y). The main drive's share is `EntityState::throttle`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JetState {
+    /// Force from the jets, kN: strafing, reversing, braking and holding station.
+    pub push: Vec3,
+    /// Angular acceleration the jets give, rad/s² about each axis.
+    pub turn: Vec3,
 }
 
 /// Where a tug is with the mothership.
@@ -497,6 +514,20 @@ pub struct BlockState {
     pub half_extents: Vec3,
     /// The rock it came from.
     pub parent: EntityId,
+}
+
+/// A caught block on a tug's deck, until it's unloaded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StowedBlock {
+    /// The id the block had when it was loose.
+    pub id: EntityId,
+    pub resource: Resource,
+    /// What's still aboard, t: the mass falls as the block is unloaded.
+    pub mass: f64,
+    /// Half its size along its own axes, longest first, m.
+    pub half_extents: Vec3,
 }
 
 /// One tug's scan of a face.
@@ -744,7 +775,7 @@ pub enum CatchCheck {
     Tumbling,
 }
 
-/// Something that happened at a rock this tick.
+/// Something that happened this tick at a rock, or to a tug's hull.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -765,6 +796,36 @@ pub enum MiningEvent {
     Lost { block: EntityId },
     /// A tug cracked an ice face open: `water` tonnes for the drones to fetch.
     FaceCracked { ship: EntityId, rock: EntityId, at: Vec3, water: f64 },
+    /// A tug's hull struck something. A tug left leaning on what it struck
+    /// doesn't report it again.
+    Impact {
+        ship: EntityId,
+        with: Obstacle,
+        /// The rock or block struck.
+        other: Option<EntityId>,
+        /// Where they met, in the world and in the tug's own frame (nose -Z, up +Y).
+        at: Vec3,
+        hull: Vec3,
+        /// Unit vector the tug was pushed along, out of what it struck; world.
+        push: Vec3,
+        /// How fast the hull was closing along `push`, m/s.
+        speed: f64,
+        /// Momentum the tug took, kN·s: over its mass in tonnes, the jolt in m/s.
+        impulse: f64,
+    },
+}
+
+/// What a tug's hull can strike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Obstacle {
+    Rock,
+    /// A rubble pile.
+    Landmark,
+    Meridian,
+    /// A block cut free.
+    Block,
 }
 
 /// A rubble-pile landmark: hundreds of metres across, not mined, but solid.

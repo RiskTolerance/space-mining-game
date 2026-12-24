@@ -130,6 +130,8 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 
 **On screen.** **R** opens the systems panel. The five lights sit at the top of the HUD, with the two worst warnings spelled out as far as the sensors know. In the panel, **0** is the overview and **1–5** are the systems, **O** reads the other tug, **C** gives or takes the auto-cutter's beam, and each switch shows its own key. The side of the panel lists the steps for the worst alert, and keeps them up while the search is under way. The overview carries the bay's job board while alongside.
 
+**In the ears.** The alarms, breakers, valves, hatches, pumps, window work and hull probe each have a sound; see [Sound](../sound.md).
+
 **For the cab.** `UiAction { kind: "openSystem", system }` opens a system's panel from either seat. `client/src/game/system-controls.ts` registers the cab's controls and screens by name: `Control · Bus · Breaker A1`–`B5`, `Control · Coolant · Pump 1` and `2`, `Control · Pressure · Valve 1`–`3`, `Screen · Pilot · Jets`, `Pressure` and `Bus`, and `Screen · Cutter · Optics`, `Coolant` and `Bus`. `systemWarnings(tug)` in `client/src/ui/systems/words.ts` lists what needs a hand, worst first, each with a system, a severity and a few words, for the readouts round the crosshair.
 
 **Trying a fault.** `FAULT_DRILL=film,short:sensors,leak:1:5 bun run dev` plants those faults in each tug, one after another. `Director::drill` in `maintenance.rs` lists the names.
@@ -153,7 +155,7 @@ The mix over those 60 hours: solo 36 hull leaks, 34 shorts, 32 radiator leaks, 2
 - **Grit and frost build slowly.** Ordinary cutting coats the window with metal film; grit and frost arrive mostly as splashes.
 - **A crew can run out of spares.** With no laser crystals or electronics left in the ledger, a cracked window or a burnt laser circuit stays broken, and that tug can't cut.
 
-**Still to come:** Stuck Jet as its own minigame, alarm tones, stage 1's prompts, and the cab screens that show these panels.
+**Still to come:** Stuck Jet as its own minigame, stage 1's prompts, and the cab screens that show these panels.
 
 ## Tuning values
 

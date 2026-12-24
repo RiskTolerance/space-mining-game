@@ -2,6 +2,8 @@ import "./style.css";
 
 import { mount } from "svelte";
 
+import { hear } from "./audio/heard";
+import { ShipAudio } from "./audio/ship-audio";
 import { Actions } from "./game/actions";
 import { Cab } from "./game/cab";
 import { ControlRegistry } from "./game/cab-controls";
@@ -9,6 +11,7 @@ import { registerCabControls } from "./game/cab-features";
 import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./game/hud";
+import { JetWorks } from "./game/jets";
 import { Session } from "./game/session";
 import { findTarget } from "./game/targeting";
 import { watchActivity } from "./input/activity";
@@ -19,7 +22,7 @@ import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
 import { buildMarkers } from "./ui/markers";
-import { bloomLevel, renderPixels } from "./ui/settings";
+import { bloomLevel, cabShakes, renderPixels } from "./ui/settings";
 import { type PanelName, Ui } from "./ui/state.svelte";
 
 /** HUD numbers refresh this often so they're readable; markers track every frame. */
@@ -70,6 +73,8 @@ const session = new Session(serverUrl(), (rules) => {
   head.reset();
 });
 const controls = new Controls(keys, head.look, session);
+const jets = new JetWorks();
+const audio = new ShipAudio();
 const actions = new Actions(session, ui, focus, pointer, cab);
 session.connect();
 
@@ -103,7 +108,20 @@ if (import.meta.env.DEV) {
   const { field, snapshots } = session;
   const { look, attitude } = head;
   Object.assign(window, {
-    game: { view, field, snapshots, keys, look, attitude, session, ui, focus, pointer },
+    game: {
+      view,
+      field,
+      snapshots,
+      keys,
+      look,
+      attitude,
+      session,
+      ui,
+      focus,
+      pointer,
+      audio,
+      jets,
+    },
   });
 }
 
@@ -118,11 +136,14 @@ view.start((dt, now) => {
   const bloom = bloomLevel(ui.settings.bloom);
   view.setBloom(bloom.strength, bloom.glare);
   view.setLighting(ui.settings.lighting);
+  view.setShake(cabShakes(ui.settings));
+  audio.setVolume(ui.settings.muted ? 0 : ui.settings.volume);
 
   const s = session.situation(now);
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
   head.update(dt, s, session, controls.intent, pointer.take());
+  jets.update(s.ships, dt);
 
   view.sync(
     {
@@ -133,6 +154,7 @@ view.start((dt, now) => {
           ? { seat: me.seat, head: head.look.head, attitude: ownShip.orientation }
           : null,
       gaze: head.look.gaze,
+      jets,
       field: session.field,
       harvest: session.harvest,
       tickSeconds: session.tickSeconds,
@@ -156,6 +178,12 @@ view.start((dt, now) => {
 
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);
+  const ownJets = s.myShip ? jets.of(s.myShip.id) : undefined;
+  audio.update(
+    hear(s, ownJets, head.look.yaw, target, session.harvest, session.upkeep.at(now)),
+    events,
+    dt,
+  );
 
   const dock = dockPoint(s);
   ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)));
