@@ -95,11 +95,15 @@ export class Sun {
 
 /**
  * A darkened copy of the scene's lighting for reflections: black space, a
- * bright sun, and a faint glow from the belt plane. Without it metal reads
- * as flat black.
+ * bright sun, a faint glow from the belt plane, and the planet, if there is
+ * one (`Planet.reflection`). Without it metal reads as flat black.
  */
-export function createEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+export function createEnvironment(
+  renderer: THREE.WebGLRenderer,
+  planet?: THREE.Object3D,
+): THREE.Texture {
   const env = new THREE.Scene();
+  if (planet) env.add(planet);
   env.background = new THREE.Color(0x010103);
   const sun = new THREE.Mesh(
     new THREE.SphereGeometry(6, 16, 8),
