@@ -169,6 +169,15 @@ export class Cockpit implements CabPass {
     this.fitShadows();
   }
 
+  /**
+   * Has `material` take the sun's glare and the fine shadow map, as the tug's
+   * own materials do. Anything lit that joins `scene` needs both.
+   */
+  dress(material: THREE.MeshStandardMaterial): void {
+    addGlare(material, this.glare);
+    withNearShadow(material);
+  }
+
   /** Shows tug `tug`'s hull number (tug 0 is 01). */
   setTug(tug: number): void {
     if (tug === this.tugNumber) return;

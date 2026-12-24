@@ -1,3 +1,4 @@
+import { SETTLE_TIME } from "../game/deck";
 import { held } from "../game/dock";
 import { impactStrength } from "../game/impact";
 import { JETS } from "../game/jets";
@@ -49,6 +50,8 @@ export class Ears {
   private clock = 0;
   /** When each thing last happened, on `clock`. */
   private readonly at = new Map<string, number>();
+  /** When each caught block will be down on the deck, on `clock`. */
+  private landings: number[] = [];
   /** How hard the frame has lately been pushed about; makes it creak. */
   private strain = 0;
 
@@ -66,18 +69,26 @@ export class Ears {
     if (!last) {
       this.at.clear();
       this.strain = 0;
+      this.landings = [];
     }
     const cues: Cue[] = [];
     if (last) this.changes(last, heard, cues);
     this.jetsAndDrive(last, heard, cues);
     this.creaks(last, heard, dt, cues);
     for (const event of events) this.event(event, heard.ship.id, cues);
+    while (this.landings.length > 0 && this.landings[0]! <= this.clock) {
+      this.landings.shift();
+      cues.push({ shot: "blockDown", from: PLACES.deck });
+    }
 
     // A new phase can empty a hold at a stroke: nothing is being unloaded then.
     if (last && last.phase === heard.phase) {
       const { cargo, propellant } = last.ship;
       if (totalTonnes(heard.ship.cargo) < totalTonnes(cargo) - 1e-6) this.mark("unload");
       if (heard.ship.propellant > propellant + 1e-6) this.mark("refuel");
+      const aboard = heard.ship.stowed;
+      if (last.ship.stowed.some(({ id }) => !aboard.some((b) => b.id === id)))
+        cues.push({ shot: "blockOff", from: PLACES.deck });
     }
     const input = {
       ...heard,
@@ -179,7 +190,8 @@ export class Ears {
         cues.push({ shot: "toneCalm" });
         break;
       case "caught":
-        cues.push({ shot: "blockDown", from: PLACES.deck }, { shot: "toneCatch" });
+        cues.push({ shot: "toneCatch" });
+        this.landings.push(this.clock + SETTLE_TIME);
         break;
       case "impact":
         cues.push({ ...blow(impactStrength(event)), from: event.hull });

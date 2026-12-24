@@ -36,7 +36,8 @@ The crew's mining tug, as the game draws it. On 2026-11-21 the user picked the *
   - the seated eyes, 1.28 m above the deck and 0.87 m above the cushion. Straight ahead of either seat, the glass runs from 19.0° above the horizon, at the windscreen's top frame, to 21.0° below it, at the console's coaming (ray casts from `EyePilot` and `EyeCutter` at azimuth 0; the two seats measure the same). The nose, the thrust and the crosshair point along the horizon, so they sit near the window's middle;
   - the cabin light;
   - the capture point over the cargo deck, where blocks are caught (the server's `CATCH_POINT`);
-  - the docking port and the two stow positions, for later.
+  - the two stow positions, where the first two blocks lie (see [Blocks on the deck](#blocks-on-the-deck));
+  - the docking port, for later.
 - Materials are the study's flat colours, without its noise and bump. Material and texture work waits until the model is final.
 
 These changed from the study:
@@ -161,6 +162,16 @@ The hull has four flush vernier banks, fore and aft on each side, of three outle
 - **Cutting head.** The laser's range and arc are measured from the cutting head under the cab's chin (`CUTTING_HEAD`, the `Laser` anchor). It's sent to the client in `Rules`, so the HUD's distances agree with the server's.
 - **Freed blocks** collide with four boxes instead (`HULL_PARTS`): the crew module, the forward frame, the aft housing and the deck slab. They leave the space over the deck open, so a block can settle onto the capture point (`CATCH_POINT`, the `Capture` anchor), which is sent to the client in `Rules` for the deck marker.
 - **Interiors at range.** Other tugs draw their interior only within 300 m (`INTERIOR_RANGE` in `client/src/render/ships.ts`).
+
+## Blocks on the deck
+
+A caught block stays on the tug, lashed to the cargo deck, until the Meridian has unloaded it. The block is the same chunk of rock that was drifting, at its real size.
+
+- **The server** keeps each tug's blocks in the order they were caught (`server/src/game/world/deck.rs`) and sends them as `ShipState.stowed`: `id`, `resource`, `mass` still aboard and `halfExtents`. The Meridian takes the last block on first, at 30 t/s, so no block is ever pulled from under another.
+- **The hold's rule is tonnes, not places.** The hold takes 60 t, and a face yields blocks of 15–35 t, so a full hold is usually two to four blocks and can be more. The deck has two pads. The first two blocks lie on those, aft then forward (the `StowAft` and `StowForward` anchors), and each block after them goes wherever it lies lowest: beside the others if there's room, on top of them if not (`restingPlace` in `client/src/game/deck.ts`). Nothing in the rules depends on where a block lies.
+- **Straps** run from the pads' tie-down sockets over whatever is under them, along the convex hull of the stone (`strapOver`). A block that lies between the straps' four planes isn't held by one.
+- **Drawing.** `client/src/render/deck.ts` eases a caught block from where it was caught to its place in 1.3 s, and lifts an unloaded one off. The local player's own deck is drawn with the cockpit, so its materials go through `Cockpit.dress`; the other tug's is drawn in the world.
+- **Views.** The forward load frame stands between both seats and the deck, so the crew see their own blocks only once the load is stacked higher than the frame. The other tug's crew see them plainly.
 
 ## Impacts
 

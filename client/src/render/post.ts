@@ -577,7 +577,10 @@ export interface GlareUniforms {
  * halo over it rather than cutting it off.
  */
 export function addGlare(material: THREE.MeshStandardMaterial, glare: GlareUniforms): void {
-  material.onBeforeCompile = (shader) => {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
     Object.assign(shader.uniforms, glare);
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -593,7 +596,7 @@ export function addGlare(material: THREE.MeshStandardMaterial, glare: GlareUnifo
         #include <tonemapping_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => "sun-glare";
+  material.customProgramCacheKey = () => `${key}+sun-glare`;
 }
 
 /**

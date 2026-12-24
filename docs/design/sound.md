@@ -21,6 +21,7 @@ Every sound is made in code (`client/src/audio/`); there are no audio files.
 
 - **Cues come from changes.** `Ears` compares each frame with the last one of the same tug, so joining, changing tug or reconnecting plays nothing by itself.
 - **Loops follow state.** A loop whose drive is at level 0 fades in a tenth of a second and gives its nodes back a second later, so no loop can be left on. Nobody aboard means every level is 0.
+- **A caught block** sounds when it reaches the deck, 1.3 s after the catch (`SETTLE_TIME`), and again when the berth lifts it off.
 - **Impacts** play `knock`, `hit` or `crash` by how hard the blow was (`impactStrength`), from the side of the hull that was struck.
 - **Console tones** (`console: true`) are heard as they are, in the middle. Everything else goes through the hull's filter and is panned.
 

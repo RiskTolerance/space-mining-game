@@ -306,6 +306,9 @@ pub struct ShipState {
     pub pilot: Option<PlayerId>,
     pub cutter: Option<PlayerId>,
     pub cargo: Tonnes,
+    /// The blocks `cargo` is, in the order they were caught. The Meridian
+    /// takes the last one off first.
+    pub stowed: Vec<StowedBlock>,
     /// Tonnes left in the tanks.
     pub propellant: f64,
     /// Velocity change the tanks can still buy at the tug's current mass, m/s.
@@ -416,6 +419,20 @@ pub struct BlockState {
     pub half_extents: Vec3,
     /// The rock it came from.
     pub parent: EntityId,
+}
+
+/// A caught block on a tug's deck, until it's unloaded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StowedBlock {
+    /// The id the block had when it was loose.
+    pub id: EntityId,
+    pub resource: Resource,
+    /// What's still aboard, t: the mass falls as the block is unloaded.
+    pub mass: f64,
+    /// Half its size along its own axes, longest first, m.
+    pub half_extents: Vec3,
 }
 
 /// One tug's scan of a face.

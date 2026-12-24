@@ -5,6 +5,7 @@ import type { DockPhase } from "./DockPhase";
 import type { EntityId } from "./EntityId";
 import type { JetState } from "./JetState";
 import type { PlayerId } from "./PlayerId";
+import type { StowedBlock } from "./StowedBlock";
 import type { Tonnes } from "./Tonnes";
 
 /**
@@ -16,6 +17,11 @@ export type ShipState = { id: EntityId,
  * Tug number, `0..tug count`. Picks the paint colour and launch slot.
  */
 tug: number, pilot: PlayerId | null, cutter: PlayerId | null, cargo: Tonnes, 
+/**
+ * The blocks `cargo` is, in the order they were caught. The Meridian
+ * takes the last one off first.
+ */
+stowed: Array<StowedBlock>, 
 /**
  * Tonnes left in the tanks.
  */

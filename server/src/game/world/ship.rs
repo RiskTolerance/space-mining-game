@@ -9,6 +9,7 @@
 use glam::{DQuat, DVec3};
 
 use super::Mothership;
+use super::deck::Deck;
 use super::docking::Dock;
 use super::impacts::Strikes;
 use super::jets::Jets;
@@ -42,6 +43,8 @@ pub(super) struct Ship {
     /// What the hull struck this tick.
     pub(super) strikes: Strikes,
     pub(super) cargo: Tonnes,
+    /// The blocks that `cargo` is.
+    pub(super) deck: Deck,
     /// Tonnes left in the tanks.
     pub(super) propellant: f64,
     /// Standard tonnes the hold counts for on the board (see `ShipState::haul`);
@@ -90,6 +93,7 @@ impl Ship {
             jets: Jets::default(),
             strikes: Strikes::default(),
             cargo: Tonnes::default(),
+            deck: Deck::default(),
             propellant: PROPELLANT_CAPACITY,
             haul: Tonnes::default(),
             delivered: Tonnes::default(),
@@ -164,6 +168,7 @@ impl Ship {
             pilot: self.pilot,
             cutter: self.cutter,
             cargo: self.cargo,
+            stowed: self.deck.state(),
             propellant: self.propellant,
             delta_v: self.delta_v(),
             propellant_home: self.propellant_home(ms.dock_centre()),

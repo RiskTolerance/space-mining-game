@@ -12,6 +12,7 @@
 //! - `flight.rs`: thrust, turning and collisions with the hull;
 //! - `jets.rs`: what a tug's manoeuvring jets do, for the client to show;
 //! - `impacts.rs`: blows to a tug's hull, reported as events;
+//! - `deck.rs`: the blocks a tug has aboard, from catch to unloading;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
 //! - `mission.rs`: starting a level, the quotas and the mission phases.
@@ -23,6 +24,7 @@
 //! berth holds it (`Ship::held`).
 
 mod crew;
+mod deck;
 mod docking;
 mod flight;
 mod impacts;

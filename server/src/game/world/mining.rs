@@ -337,8 +337,11 @@ impl World {
         for event in self.rocks.step(dt, &views) {
             match event {
                 RockEvent::Caught(caught) => {
-                    self.rocks.take(caught.block);
+                    let block = self.rocks.take(caught.block);
                     let Some(ship) = self.ships.get_mut(&caught.tug) else { continue };
+                    if let Some(block) = &block {
+                        ship.deck.stow(caught.block, block);
+                    }
                     ship.velocity += caught.tug_velocity_change;
                     ship.cargo[caught.resource] += caught.mass;
                     ship.haul[caught.resource] +=
@@ -766,6 +769,9 @@ mod tests {
         let s = ship(&world, P2);
         assert!((s.cargo.ice - mass).abs() < 1e-9);
         assert!((s.haul.ice - Material::Ice.standard_tonnes(mass, grade)).abs() < 1e-9);
+        let stowed = s.deck.state();
+        assert_eq!((stowed.len(), stowed[0].id, stowed[0].resource), (1, block, Resource::Ice), "on the deck");
+        assert!((stowed[0].mass - mass).abs() < 1e-9);
         assert!(world.events.iter().any(|e| matches!(e, MiningEvent::Caught { .. })));
         world.step(DT);
         assert_eq!(*ship(&world, P1).laser.job(), Job::Idle, "P1's despin ends with its block gone");

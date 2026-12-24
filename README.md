@@ -86,7 +86,7 @@ server/src/
   game/world/      the simulation. mod.rs: state, step order and messages; then a module per system:
                    ship.rs, crew.rs (players and seats), flight.rs (thrust, collisions), jets.rs (what the
                    manoeuvring jets do, for the client to show), impacts.rs (blows to a hull, reported as
-                   events), docking.rs (berths, launching, unloading, refuelling), mining.rs (each tug's cutter, blocks and catches),
+                   events), deck.rs (the blocks aboard a tug), docking.rs (berths, launching, unloading, refuelling), mining.rs (each tug's cutter, blocks and catches),
                    mission.rs (levels, quotas and phases)
   game/rocks.rs    spinning rocks, scars, freed blocks: their flight, despin aim and catch
   game/cutter.rs   the beam: scan, Kerf Line, Despin, the charge window and the auto-cutter
@@ -96,12 +96,13 @@ client/src/
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
   game/            the session (connection and what's learned over it), controls and actions → messages,
                    the cab's controls, snapshot interpolation, asteroid field store, targeting, crew
-                   seats, which manoeuvring jets fire, how hard a blow feels, the cutter's settings, building the HUD's state,
+                   seats, which manoeuvring jets fire, how hard a blow feels, where blocks lie on a
+                   tug's deck, the cutter's settings, building the HUD's state,
                    resource names/colours
   audio/           the tug's sounds, all made in code (docs/design/sound.md)
   render/view.ts   renderer, first-person camera, floating origin, frame timing
   render/          the cockpit, its clickable parts and focus camera, ships, mothership, procedural
-                   asteroids and their scars, freed blocks, drive plumes, jet puffs, the cutter's
+                   asteroids and their scars, freed blocks and the ones on a tug's deck, drive plumes, jet puffs, the cutter's
                    spot and plume, particles, the cab's shake, backdrop
   input/           keyboard, captured mouse, and who has them (flying, a panel or a text field)
   ui/              Svelte HUD: App.svelte and its panels, the marker layer,

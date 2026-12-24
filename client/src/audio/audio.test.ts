@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { SETTLE_TIME } from "../game/deck";
 import { TugJets } from "../game/jets";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { Rules } from "../net/protocol/Rules";
@@ -23,6 +24,7 @@ type Change = Partial<Omit<Heard, "ship">> & { ship?: Partial<ShipState> };
 const SHIP = {
   id: 1,
   cargo: { ice: 0, iron: 0, platinum: 0 },
+  stowed: [],
   propellant: 20,
   propellantHome: 2,
   dock: "out",
@@ -144,8 +146,31 @@ describe("Ears", () => {
       block: 9,
       at: [0, 0, 0],
     });
-    expect(heardIn(still(), [tug(), tug()], [caught(1)])[1]).toEqual(["blockDown", "toneCatch"]);
+    expect(heardIn(still(), [tug(), tug()], [caught(1)])[1]).toEqual(["toneCatch"]);
     expect(heardIn(still(), [tug(), tug()], [caught(2)])[1]).toEqual([]);
+  });
+
+  it("sets a caught block down when it reaches the deck, and hears it lifted off", () => {
+    const ears = still();
+    const stowed = [
+      {
+        id: 9,
+        resource: "iron" as const,
+        mass: 20,
+        halfExtents: [1, 1, 1] as [number, number, number],
+      },
+    ];
+    const aboard = tug({ ship: { stowed } });
+    ears.listen(tug(), [], 0.1);
+    ears.listen(aboard, [{ kind: "caught", ship: 1, block: 9, at: [0, 0, 0] }], 0.1);
+    const settling = Array.from({ length: 20 }, () => ears.listen(aboard, [], 0.1));
+    const landed = settling.findIndex((cues) => cues.some((c) => c.shot === "blockDown"));
+    expect((landed + 1) * 0.1).toBeCloseTo(SETTLE_TIME);
+    expect(settling.flat()).toHaveLength(1);
+    expect(ears.listen(tug(), [], 0.1).map((c) => c.shot)).toEqual(["blockOff"]);
+    // A new level empties the deck at a stroke; nobody lifts anything.
+    ears.listen(aboard, [], 0.1);
+    expect(ears.listen(tug({ phase: "departing" }), [], 0.1)).toEqual([]);
   });
 
   it("knocks, hits or crashes by how hard the blow is, from where the hull was struck", () => {
