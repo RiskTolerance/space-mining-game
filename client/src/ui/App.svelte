@@ -37,7 +37,10 @@
   const working = $derived(hud.mission?.phase === "onStation");
   /** The Meridian is between two stops, and the crew is in the shop. */
   const betweenStops = $derived(hud.mission?.phase === "shop");
-  /** The departure board or the shop is over the view, so the panels beside the view step aside. */
+  /** The panel with the keyboard. The board and the shop show only in front, and alone. */
+  const front = $derived(ui.panels.at(-1) ?? null);
+  const wide = $derived(front === "board" || front === "shop");
+  /** The departure board or the shop is open, so the panels beside the view step aside. */
   const covered = $derived(ui.showBoard || ui.showShop);
   const departure = $derived(hud.mission?.departure ?? null);
   /** The view is on a cab screen, which takes the place of the HUD. */
@@ -104,10 +107,10 @@
     <ScreenPanel {ui} focus={ui.focus} />
   {/if}
   <Banner {hud} />
-  {#if hud.mission && ui.showBoard && working && docked}
+  {#if hud.mission && front === "board" && working && docked}
     <BoardPanel {ui} board={hud.mission.board} />
   {/if}
-  {#if hud.mission && hud.campaign && hud.catalogue && ui.showShop}
+  {#if hud.mission && hud.campaign && hud.catalogue && front === "shop"}
     <ShopPanel {ui} campaign={hud.campaign} catalogue={hud.catalogue} mission={hud.mission} />
   {/if}
   {#if hud.mission?.phase === "complete" && departure}
@@ -128,10 +131,10 @@
   {#if ui.showDebug}
     <DebugPanel {hud} />
   {/if}
-  {#if ui.showSystems && myShip}
+  {#if ui.showSystems && myShip && !wide}
     <SystemsPanel systems={ui.systems} {hud} ship={myShip} act={(action) => ui.act(action)} />
   {/if}
-  {#if ui.showSettings}
+  {#if ui.showSettings && !wide}
     <SettingsPanel
       settings={ui.settings}
       renderSize={hud.renderSize}

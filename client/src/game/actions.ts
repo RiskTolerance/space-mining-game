@@ -154,12 +154,13 @@ export class Actions {
   /**
    * Closes the departure board and the shop once there is nothing to do at
    * them, opens the shop as the Meridian leaves a stop behind, and closes the
-   * shop as the next stop starts.
+   * shop as the next stop starts. A panel the player has open stays in front
+   * of the shop.
    */
   keepUp(s: Situation): void {
     if (!atBoard(s)) this.closePanel("board");
     const betweenStops = s.mission?.phase === "shop" && atShop(s);
-    if (betweenStops && !this.betweenStops) this.focus.openPanel("shop");
+    if (betweenStops && !this.betweenStops) this.focus.openBehind("shop");
     else if (!atShop(s) || (this.betweenStops && !betweenStops)) this.closePanel("shop");
     this.betweenStops = betweenStops;
   }

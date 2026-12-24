@@ -8,10 +8,12 @@
     ui: Ui;
     campaign: CampaignState;
     votes: MissionState["votes"];
+    /** A tug still waits for a repair, so a vote to start asks once more. */
+    held?: boolean;
   }
 
   /** The votes the crew takes in the shop: to start the next stop, or a new expedition. */
-  let { ui, campaign, votes }: Props = $props();
+  let { ui, campaign, votes, held = false }: Props = $props();
 
   const me = $derived(ui.hud.playerId);
   const players = $derived(ui.hud.players);
@@ -19,6 +21,12 @@
   const iRenew = $derived(me !== null && votes.newExpedition.includes(me));
   const startDecides = $derived(!iStart && wouldDecide(votes.start, players, me));
   const renewDecides = $derived(!iRenew && wouldDecide(votes.newExpedition, players, me));
+
+  const startConfirm = $derived.by(() => {
+    if (iStart) return undefined;
+    if (held) return `Press again: start stop ${campaign.stop} with repairs on hold`;
+    return startDecides ? `Press again: stop ${campaign.stop} starts now` : undefined;
+  });
 
   /** The player asked to see the vote for a new expedition. */
   let asked = $state(false);
@@ -52,7 +60,7 @@
         bind:this={start}
         key="G"
         label={iStart ? "Take back your vote to start" : `Vote to start stop ${campaign.stop}`}
-        confirm={startDecides ? `Press again: stop ${campaign.stop} starts now` : undefined}
+        confirm={startConfirm}
         onpress={() => ui.act({ kind: "voteStart", yes: !iStart })}
       />
     </div>

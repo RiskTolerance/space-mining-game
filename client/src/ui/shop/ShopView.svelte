@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldRepairs } from "../../game/shop";
   import Key from "../Key.svelte";
   import type {
     CampaignState,
@@ -56,6 +57,8 @@
   const project = $derived(
     chosen?.kind === "project" ? campaign.research.find((r) => r.id === chosen.id) : undefined,
   );
+
+  const held = $derived(heldRepairs(mission));
 
   let detail = $state<{ press: () => void }>();
   let vote = $state<{ press: () => void }>();
@@ -153,7 +156,12 @@
     {#if campaign.briefing}
       <div class="flex flex-col gap-3">
         <NextStop briefing={campaign.briefing} stop={campaign.stop} />
-        <CrewVote bind:this={vote} {ui} {campaign} votes={mission.votes} />
+        {#each held as repair (repair)}
+          <p class="border border-caution px-3 py-2 text-xs leading-snug text-caution">
+            ◆ Caution · {repair}
+          </p>
+        {/each}
+        <CrewVote bind:this={vote} {ui} {campaign} votes={mission.votes} held={held.length > 0} />
       </div>
     {/if}
   </div>

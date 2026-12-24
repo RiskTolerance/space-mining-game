@@ -3,16 +3,21 @@ import { describe, expect, it } from "vite-plus/test";
 import type { BuyBlock } from "../net/protocol/BuyBlock";
 import type { CampaignState } from "../net/protocol/CampaignState";
 import type { Catalogue } from "../net/protocol/Catalogue";
+import type { MissionState } from "../net/protocol/MissionState";
 import type { Rules } from "../net/protocol/Rules";
+import type { SpareOffer } from "../net/protocol/SpareOffer";
 import type { UpgradeState } from "../net/protocol/UpgradeState";
 import {
   blockText,
   fitted,
+  heldRepairs,
   labIsIdle,
   pricedLines,
   priceText,
   queuedProjects,
   researchList,
+  stripConfirm,
+  stripCosts,
   upgradeStatus,
 } from "./shop";
 
@@ -120,6 +125,55 @@ describe("the research queue", () => {
   it("names projects in a sentence", () => {
     expect(researchList(["machining", "pulsedMode"], CATALOGUE)).toBe("Machining and Pulsed mode");
     expect(researchList([], CATALOGUE)).toBe("");
+  });
+});
+
+describe("a spare stripped out of the Meridian", () => {
+  const offer = (owed: SpareOffer["owed"], panelsLost: number): SpareOffer => ({
+    spare: "electronics",
+    price: [{ line: "nickelIron", amount: 15 }],
+    owed,
+    panelsLost,
+    left: 1,
+  });
+
+  it("costs its price and nothing more while the stock covers it", () => {
+    expect(stripCosts(offer([], 0), true)).toEqual([]);
+    expect(stripConfirm(offer([], 0))).toBe("Press again to strip out one electronics spare");
+  });
+
+  it("says what a debt adds to and breaks, before the second press and on it", () => {
+    const debt = offer([{ line: "nickelIron", amount: 5 }], 1);
+    expect(stripCosts(debt, true)).toEqual([
+      "5.0 t of nickel-iron of the price goes on the next stop's targets.",
+      "Each tug loses 1 of its 3 radiator panels at once, until a stop pays the nickel-iron owed.",
+    ]);
+    expect(stripConfirm(debt)).toBe(
+      "Press again to strip out one electronics spare and lose a radiator panel on each tug",
+    );
+    const atStop = offer([{ line: "nickelIron", amount: 15 }], 0);
+    expect(stripCosts(atStop, false)).toEqual([
+      "15.0 t of nickel-iron of the price goes on this stop's targets.",
+    ]);
+  });
+});
+
+describe("repairs on hold", () => {
+  const note = (label: string, value: string, detail: string, caution: boolean) => ({
+    label,
+    value,
+    detail,
+    caution,
+  });
+
+  it("are told in the shop, tug by tug, and left to the board at a stop", () => {
+    const notes = [
+      note("Tug 1", "repairs on hold", "the laser won't fire", true),
+      note("Tug 2", "overhaul done", "every system is like new", false),
+    ];
+    const at = (phase: string) => ({ phase, board: { notes } }) as unknown as MissionState;
+    expect(heldRepairs(at("shop"))).toEqual(["Tug 1 repairs on hold: the laser won't fire."]);
+    expect(heldRepairs(at("onStation"))).toEqual([]);
   });
 });
 

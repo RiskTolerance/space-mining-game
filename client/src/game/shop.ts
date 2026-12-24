@@ -3,9 +3,11 @@ import type { CampaignState } from "../net/protocol/CampaignState";
 import type { Catalogue } from "../net/protocol/Catalogue";
 import type { Line } from "../net/protocol/Line";
 import type { LineAmount } from "../net/protocol/LineAmount";
+import type { MissionState } from "../net/protocol/MissionState";
 import type { ResearchId } from "../net/protocol/ResearchId";
 import type { Rules } from "../net/protocol/Rules";
 import type { Spare } from "../net/protocol/Spare";
+import type { SpareOffer } from "../net/protocol/SpareOffer";
 import type { Spares } from "../net/protocol/Spares";
 import type { TugFit } from "../net/protocol/TugFit";
 import type { UpgradeId } from "../net/protocol/UpgradeId";
@@ -160,4 +162,39 @@ export function queuedProjects(campaign: CampaignState, catalogue: Catalogue): Q
 /** Nobody has queued anything, though there is something left to learn: days pass for nothing. */
 export function labIsIdle(campaign: CampaignState): boolean {
   return campaign.queue.length === 0 && campaign.research.some((r) => !r.known);
+}
+
+/** What a spare on `offer` costs the crew beyond its price: the debt, and what the debt breaks. */
+export function stripCosts(offer: SpareOffer, inShop: boolean): string[] {
+  const costs: string[] = [];
+  if (offer.owed.length > 0) {
+    const targets = inShop ? "the next stop's targets" : "this stop's targets";
+    costs.push(`${priceText(offer.owed)} of the price goes on ${targets}.`);
+  }
+  if (offer.panelsLost > 0) {
+    costs.push(
+      `Each tug loses ${offer.panelsLost} of its 3 radiator panels at once, until a stop pays the nickel-iron owed.`,
+    );
+  }
+  return costs;
+}
+
+/** What the second press for a spare on `offer` does. */
+export function stripConfirm(offer: SpareOffer): string {
+  const part = `Press again to strip out one ${SPARE_INFO[offer.spare].one}`;
+  if (offer.panelsLost === 0) return part;
+  const panels =
+    offer.panelsLost === 1 ? "a radiator panel" : `${offer.panelsLost} radiator panels`;
+  return `${part} and lose ${panels} on each tug`;
+}
+
+/**
+ * The repairs the bay couldn't finish before the shop opened, a sentence for
+ * each tug. Between stops every caution on the board is one of them.
+ */
+export function heldRepairs({ phase, board }: MissionState): string[] {
+  if (phase !== "shop") return [];
+  return board.notes
+    .filter((note) => note.caution)
+    .map((note) => `${note.label} ${note.value}: ${note.detail}.`);
 }

@@ -149,6 +149,11 @@
     chosen = board.wait;
   }
 
+  /** The research queue and the spares are in the shop, which comes back here when it closes. */
+  function openShop() {
+    ui.act({ kind: "openPanel", panel: "shop" });
+  }
+
   function onkeydown(e: KeyboardEvent) {
     if (!front || e.metaKey || e.ctrlKey || e.altKey) return;
     const step = e.shiftKey ? 5 : 1;
@@ -159,6 +164,7 @@
     else if (e.code === "KeyG") voteLeave();
     else if (e.code === "KeyT" && board.wait !== null) showTable();
     else if (e.code === "KeyL" && pilot) ui.act({ kind: "launch" });
+    else if (e.code === "KeyU") openShop();
     else if (e.code === "KeyB") onclose();
     else return;
     e.preventDefault();
@@ -178,6 +184,9 @@
           onclick={() => ui.act({ kind: "launch" })}><Key label="L" /> launch</button
         >
       {/if}
+      <button type="button" class="cursor-pointer label text-dim hover:text-ink" onclick={openShop}
+        ><Key label="U" /> research · spare parts</button
+      >
       <button type="button" class="cursor-pointer label text-dim hover:text-ink" onclick={onclose}>
         <Key label="B" /> close
       </button>

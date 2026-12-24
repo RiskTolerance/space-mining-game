@@ -19,6 +19,7 @@ function game() {
   const sent: ClientMsg[] = [];
   const session = {
     send: (msg: ClientMsg) => sent.push(msg) > 0,
+    leaveSystems: () => {},
     inputIntervalMs: 0,
   } as unknown as Session;
   const focus = new InputFocus<PanelName>();
@@ -86,6 +87,31 @@ describe("the shop", () => {
       g.at("docked", "shop");
       expect(g.focus.panels).toEqual(["shop"]);
     }
+  });
+
+  it("comes up behind a panel the player has open, and shows once that panel closes", () => {
+    for (const panel of ["settings", "systems"] as const) {
+      const g = game();
+      g.at("docked", "complete");
+      g.focus.openPanel(panel);
+      g.at("docked", "shop");
+      expect(g.focus.panels).toEqual(["shop", panel]);
+      g.at("docked", "shop");
+      expect(g.focus.panels).toEqual(["shop", panel]);
+      g.press("Escape");
+      expect(g.focus.panels).toEqual(["shop"]);
+    }
+  });
+
+  it("opened from the departure board gives way to the board again", () => {
+    const g = game();
+    g.at("docked");
+    g.press("KeyB");
+    g.act({ kind: "openPanel", panel: "shop" });
+    g.at("docked");
+    expect(g.focus.panels).toEqual(["board", "shop"]);
+    g.press("Escape");
+    expect(g.focus.panels).toEqual(["board"]);
   });
 
   it("opens with U at a stop only while docked, and closes when the tug launches", () => {

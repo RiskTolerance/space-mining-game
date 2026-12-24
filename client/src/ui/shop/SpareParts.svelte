@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { priceText, SPARE_INFO, spareCount } from "../../game/shop";
+  import { priceText, SPARE_INFO, spareCount, stripConfirm, stripCosts } from "../../game/shop";
   import AskButton from "../AskButton.svelte";
   import type { CampaignState, SpareOffer } from "../state.svelte";
 
@@ -30,20 +30,16 @@
         <div class="mt-1">
           <AskButton
             label="Strip out one {one}"
-            confirm="Press again to strip out one {one}"
+            confirm={stripConfirm(offer)}
             onpress={() => onstrip(offer.spare)}
           />
         </div>
         <p class="mt-1 text-xs leading-snug text-dim">
           One costs {priceText(offer.price)}.
-          {#if offer.owed.length > 0}
-            <span class="text-caution"
-              >◆ {priceText(offer.owed)} of the price goes on {inShop
-                ? "the next stop's targets"
-                : "this stop's targets"}.</span
-            >
-          {/if}
         </p>
+        {#each stripCosts(offer, inShop) as cost (cost)}
+          <p class="mt-1 text-xs leading-snug text-caution">◆ {cost}</p>
+        {/each}
       {:else}
         <p class="text-xs leading-snug text-dim">
           The Meridian gives up another only once the stores hold none.
