@@ -101,8 +101,8 @@ client/src/
   audio/           the tug's sounds, all made in code (docs/design/sound.md)
   render/view.ts   renderer, first-person camera, floating origin, frame timing
   render/          the cockpit, its clickable parts and focus camera, ships, mothership, procedural
-                   asteroids and their scars, freed blocks, drive plumes, the cutter's spot and
-                   plume, particles, backdrop
+                   asteroids and their scars, freed blocks, drive plumes, jet puffs, the cutter's
+                   spot and plume, particles, backdrop
   input/           keyboard, captured mouse, and who has them (flying, a panel or a text field)
   ui/              Svelte HUD: App.svelte and its panels, the marker layer,
                    state.svelte.ts (the game ↔ UI bridge), actions.ts (what the UI can ask of the

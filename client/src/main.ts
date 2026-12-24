@@ -146,6 +146,7 @@ view.start((dt, now) => {
           ? { seat: me.seat, head: head.look.head, attitude: ownShip.orientation }
           : null,
       gaze: head.look.gaze,
+      jets,
       field: session.field,
       tickSeconds: session.tickSeconds,
       dockEmphasis: dockEmphasis(s),

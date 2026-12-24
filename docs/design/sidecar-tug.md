@@ -147,6 +147,14 @@ It confirmed:
 - **Your own tug** is drawn whole in the cockpit pass (`client/src/render/cockpit.ts`), not just the cab. From the seats you see the bumper, the cargo deck and the radiators through the glass. The cockpit's sun shadows cover the whole tug, so the window frames' shadows sweep across the cab as the tug turns. Spread over the whole tug, that map's texels are about 1.4 cm, which showed as steps along the frames' shadows on the dash. So a second, fine map covers 3 m round the seat's eye at about 3 mm a texel; the cab's materials read it there and fade to the whole-tug map towards its edge. It costs about 0.2 ms of GPU time. It draws straight onto the screen after the world's composite and costs about 0.3 ms at 1080p on the development machine. It used to have a multisampled target of its own, which cost about 3 ms (see the performance notes in [belt-rendering.md](belt-rendering.md)).
 - **The bay.** Docked tugs ride in the Meridian's ventral bay, nose down out of its mouth, in the berths the Foundry study placed them in. The pilot launches with **L**, and docks by flying back into the bay slowly enough for the berth to catch the tug ([meridian.md](meridian.md)). While a berth turns the tug, the crew's view turns with their seats.
 
+## Manoeuvring jets
+
+The hull has four flush vernier banks, fore and aft on each side, of three outlets each. `tug.glb` has no anchors for the outlets, so `JETS` in `client/src/game/jets.ts` lists all twelve, measured from `flush_control_bank` in the build script: move a bank there, and that table has to follow.
+
+- **Which outlet blows which way is that table's choice.** In each bank one outlet blows fore (fore banks) or aft (aft banks), one up and one down, all slanted 40° off the skin. Together the twelve can push and turn the tug about every axis.
+- **The server says how hard the jets work** (`ShipState.jets`: the push and the turn), since only the server knows a jet's push from a bump against a rock. `shareOut` shares that work out among the outlets, and `TugJets` holds an outlet open for a hard push or pulses it for a gentle one.
+- **The puffs** (`render/jet-puffs.ts`) and the valves' ticks and hiss ([sound.md](sound.md)) both follow `JetWorks`, so what the crew sees and hears agree.
+
 ## Collisions and the cutting head
 
 - **Hull box.** The server treats a tug as a box round its hull, 13.0 × 5.3 × 20.3 m, centred off the tug's origin (`HULL_BOX_CENTRE`, `HULL_BOX_HALF` in `server/src/game/world/flight.rs`). Rocks meet it as they're drawn: the server tests their surface at the box's point nearest the rock's centre and at its corners, edge midpoints and face centres, and pushes the tug out along the face's normal, so it slides along a slanted face. The Meridian is a sphere at the closest point of its spine, and a landmark is a sphere as tall as its surface towards the tug. Before this it was a 6 m sphere, so rocks could reach 5 m into the crew module and the drives.

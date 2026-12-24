@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { SunLight } from "three/addons/lights/SunLight.js";
 
 import type { AsteroidField } from "../game/field";
+import type { JetWorks } from "../game/jets";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame, Frame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
@@ -16,6 +17,7 @@ import { createDistantBelt, createEnvironment, Dust, Sun, SUN_DIRECTION } from "
 import { Cockpit, type FocusedScreen } from "./cockpit";
 import { FrameTimer, type FrameStats } from "./frame-timer";
 import { GravelRenderer } from "./gravel";
+import { JetPuffs } from "./jet-puffs";
 import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
 import { LandmarkRenderer } from "./landmarks";
 import { MothershipRenderer } from "./mothership";
@@ -63,6 +65,8 @@ export interface ViewState {
    */
   seat: { seat: Seat; head: THREE.Quaternion; attitude: THREE.Quaternion } | null;
   gaze: THREE.Quaternion;
+  /** Every tug's manoeuvring jets as they fire. */
+  jets: JetWorks;
   field: AsteroidField;
   /** Seconds per server tick: rocks spin on the server's clock. */
   tickSeconds: number;
@@ -126,6 +130,7 @@ export class View {
   private readonly gravel: GravelRenderer;
   private readonly landmarks: LandmarkRenderer;
   private readonly ships: ShipRenderer;
+  private readonly jetPuffs = new JetPuffs();
   private readonly mothership = new MothershipRenderer();
   /** The belt's rocks round the field: scenery, but they shed dust too. */
   private readonly outskirts: OutskirtRock[] = planOutskirts();
@@ -191,6 +196,7 @@ export class View {
       this.gravel.group,
       this.mothership.root,
       this.ships.group,
+      this.jetPuffs.mesh,
       this.particles.points,
     );
     this.scene.add(this.world);
@@ -380,6 +386,7 @@ export class View {
       own ? own.id : null,
       this.cameraWorld(new THREE.Vector3()),
     );
+    this.jetPuffs.sync(ships, state.jets, dt);
     this.particles.update(dt);
   }
 
