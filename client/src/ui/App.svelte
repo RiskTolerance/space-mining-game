@@ -15,6 +15,8 @@
   import ShipPanel from "./ShipPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
+  import SystemLights from "./systems/SystemLights.svelte";
+  import SystemsPanel from "./systems/SystemsPanel.svelte";
 
   let { ui }: { ui: Ui } = $props();
 
@@ -35,7 +37,7 @@
 <div class="pointer-events-none fixed inset-0 overflow-hidden text-[13px] text-ink text-shadow-hud">
   {#if !onScreen}
     <Markers markers={ui.markers} />
-    {#if me && !ui.showSettings}
+    {#if me && ui.panels.length === 0}
       <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
     {/if}
 
@@ -43,6 +45,9 @@
       <MissionPanel mission={hud.mission} />
     {/if}
     <CrewPanel ships={hud.ships} players={hud.players} playerId={hud.playerId} rules={hud.rules} />
+    {#if me && working && ui.systems.own}
+      <SystemLights tug={ui.systems.own} />
+    {/if}
     {#if me && myShip && working && hud.rules}
       <ShipPanel
         {me}
@@ -76,6 +81,9 @@
   {/if}
   {#if ui.showDebug}
     <DebugPanel {hud} />
+  {/if}
+  {#if ui.showSystems && myShip}
+    <SystemsPanel systems={ui.systems} {hud} ship={myShip} act={(action) => ui.act(action)} />
   {/if}
   {#if ui.showSettings}
     <SettingsPanel

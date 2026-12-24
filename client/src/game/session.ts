@@ -8,12 +8,15 @@ import type { Resource } from "../net/protocol/Resource";
 import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { SystemsState } from "../net/protocol/SystemsState";
+import type { TugSystem } from "../net/protocol/TugSystem";
 import { Connection, type ConnectionStatus, type InboundMsg } from "../net/connection";
 import { controls } from "./crew";
 import { held } from "./dock";
 import { AsteroidField } from "./field";
 import { totalTonnes } from "./resources";
 import { type EntityFrame, type Frame, SnapshotBuffer } from "./snapshots";
+import { Upkeep } from "./upkeep";
 
 /** Wait this long before retrying when the crew is full. */
 const FULL_RETRY_MS = 5000;
@@ -54,6 +57,8 @@ export interface Situation {
   flies: boolean;
   /** Our tug's last scan. */
   scan: ScanState | null;
+  /** Our tug's systems, as far as this player may know them; null until the server says. */
+  systems: SystemsState | null;
   /** Tonnes in our tug's hold, and whether the hold is full. */
   load: number;
   hauling: boolean;
@@ -69,6 +74,8 @@ export class Session {
   readonly snapshots = new SnapshotBuffer();
   /** What each freed block is made of, kept after it's caught so effects can colour it. */
   readonly blockResources = new Map<EntityId, Resource>();
+  /** What we know of the tugs' systems. */
+  readonly upkeep = new Upkeep();
 
   playerId: PlayerId | null = null;
   rules: Rules | null = null;
@@ -110,6 +117,22 @@ export class Session {
     return this.connection.send(msg);
   }
 
+  /** Opens the panel of `system`, or the overview with null. */
+  openSystem(system: TugSystem | null): void {
+    if (this.send({ type: "openSystem", system })) this.upkeep.open(system);
+  }
+
+  /** Reads the systems of `ship`, or of our own tug again with null. */
+  patchIn(ship: EntityId | null): void {
+    if (this.send({ type: "patchIn", ship })) this.upkeep.patchIn(ship);
+  }
+
+  /** The systems panel closed: the server stops sending gauges. */
+  leaveSystems(): void {
+    this.openSystem(null);
+    this.patchIn(null);
+  }
+
   get status(): ConnectionStatus {
     return this.connection.status;
   }
@@ -133,6 +156,7 @@ export class Session {
     const canPilot = me !== null && myShip !== null && controls(myShip, me.id, "pilot");
     const canCut = me !== null && myShip !== null && controls(myShip, me.id, "cutter");
     const load = myShip ? totalTonnes(myShip.cargo) : 0;
+    const systems = this.upkeep.at(now).own;
     return {
       frame,
       rules,
@@ -149,6 +173,7 @@ export class Session {
       canCut,
       flies: canPilot && me?.seat === "pilot",
       scan: myShip ? (this.scans.get(myShip.id) ?? null) : null,
+      systems: systems?.ship === myShip?.id ? systems : null,
       load,
       hauling: rules !== null && load >= rules.cargoCapacity - 1e-6,
     };
@@ -176,6 +201,7 @@ export class Session {
         this.field.clear();
         this.scans.clear();
         this.blockResources.clear();
+        this.upkeep.reset();
         this.lastFrame = null; // the old world, read with the new player id, would mislead
         this.lastOwnShip = null;
         this.onWelcome(msg.rules);
@@ -196,6 +222,12 @@ export class Session {
         this.field.update(msg.asteroids, msg.tick);
         for (const block of msg.blocks) this.blockResources.set(block.id, block.resource);
         this.snapshots.push(msg, performance.now());
+        break;
+      case "systems":
+      case "systemEvent":
+      case "probe":
+      case "systemRefused":
+        this.upkeep.receive(msg, performance.now());
         break;
     }
   }

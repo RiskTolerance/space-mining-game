@@ -2,6 +2,7 @@ import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
 import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
+import type { EntityId } from "../net/protocol/EntityId";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
@@ -11,6 +12,7 @@ import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import { ActionQueue, type PanelName, type UiAction } from "./actions";
 import { loadSettings, saveSettings, type Settings } from "./settings";
+import { NO_SYSTEMS, type SystemsView } from "./systems/view";
 
 export type { PanelName, UiAction };
 
@@ -25,7 +27,40 @@ export type { SegmentState } from "../net/protocol/SegmentState";
 export type { CutterState } from "../net/protocol/CutterState";
 export type { DockPhase } from "../net/protocol/DockPhase";
 export type { Regime } from "../net/protocol/Regime";
-export type { MissionState, PlayerId, PlayerState, Rect, Rules, ScanState, Seat, ShipState };
+export type { BayJob } from "../net/protocol/BayJob";
+export type { BayState } from "../net/protocol/BayState";
+export type { Circuit } from "../net/protocol/Circuit";
+export type { Deposit } from "../net/protocol/Deposit";
+export type { HullPage } from "../net/protocol/HullPage";
+export type { HullPatch } from "../net/protocol/HullPatch";
+export type { JetsPage } from "../net/protocol/JetsPage";
+export type { OpticsPage } from "../net/protocol/OpticsPage";
+export type { PowerPage } from "../net/protocol/PowerPage";
+export type { RepairStock } from "../net/protocol/RepairStock";
+export type { Resource } from "../net/protocol/Resource";
+export type { SwitchStates } from "../net/protocol/SwitchStates";
+export type { Symptom } from "../net/protocol/Symptom";
+export type { SystemAlert } from "../net/protocol/SystemAlert";
+export type { SystemHint } from "../net/protocol/SystemHint";
+export type { SystemStatus } from "../net/protocol/SystemStatus";
+export type { ThermalPage } from "../net/protocol/ThermalPage";
+export type { SystemAction } from "../net/protocol/SystemAction";
+export type { SystemEvent } from "../net/protocol/SystemEvent";
+export type { SystemRefusal } from "../net/protocol/SystemRefusal";
+export type { SystemsState } from "../net/protocol/SystemsState";
+export type { TugSystem } from "../net/protocol/TugSystem";
+export type { ProbeReading, SystemLogEntry, SystemsView } from "./systems/view";
+export type {
+  EntityId,
+  MissionState,
+  PlayerId,
+  PlayerState,
+  Rect,
+  Rules,
+  ScanState,
+  Seat,
+  ShipState,
+};
 
 /**
  * The bridge between the game loop and the Svelte UI.
@@ -54,6 +89,8 @@ export class Ui {
   aimed = $state.raw<AimedControl | null>(null);
   /** The cab screen the view is on, for the panel drawn over that screen. Refreshed every frame. */
   focus = $state.raw<FocusView | null>(null);
+  /** What this player knows of the tugs' systems. Refreshed with `hud`. */
+  systems = $state.raw<SystemsView>(NO_SYSTEMS);
   settings = $state.raw<Settings>(loadSettings());
 
   private readonly actions = new ActionQueue<UiAction>();
@@ -70,6 +107,10 @@ export class Ui {
 
   get showSettings(): boolean {
     return this.panels.includes("settings");
+  }
+
+  get showSystems(): boolean {
+    return this.panels.includes("systems");
   }
 
   /** Applies a change and saves it, so it survives a reload. The game loop calls this. */
