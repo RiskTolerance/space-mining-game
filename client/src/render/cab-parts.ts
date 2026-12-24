@@ -1,11 +1,11 @@
 import * as THREE from "three";
 
 /**
- * How far from the seat's eye a hand reaches, m: the console in front of the
- * seat (its screens are 1.0 m from the eye) and what's between the seats, but
- * not the other seat's console (1.9 m).
+ * How far from the seat's eye a hand reaches, m: the bands of screens over and
+ * under the glass (their outer corners are 1.7 m off) and the seat's own repair
+ * panels, but not the other seat's (2.8 m).
  */
-const REACH = 1.5;
+export const REACH = 1.8;
 
 const READY_TINT = 0x4fd1ff; // --color-signal
 const BLOCKED_TINT = 0xffb347; // --color-warn

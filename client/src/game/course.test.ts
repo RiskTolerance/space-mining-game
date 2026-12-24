@@ -1,0 +1,131 @@
+import { MathUtils, Quaternion, Vector3 } from "three";
+import { describe, expect, it } from "vite-plus/test";
+
+import { Course } from "./course";
+import { Look } from "./look";
+
+const DEG = MathUtils.DEG2RAD;
+const DT = 1 / 60;
+/** A cab with only a lower band: everything more than 19° down. */
+const onCab = (d: Vector3) => Math.asin(MathUtils.clamp(d.y, -1, 1)) < -19 * DEG;
+
+function pilot(steering = true) {
+  const look = new Look();
+  const course = new Course();
+  const attitude = new Quaternion();
+  look.reset(attitude);
+  course.reset(look.gaze);
+  /** Degrees the course has moved, a frame at a time. */
+  const steps: number[] = [];
+  const frame = (dx = 0, dy = 0) => {
+    look.update(dx, dy, attitude);
+    const before = course.direction.clone();
+    course.update(DT, look, dx, dy, onCab, steering);
+    steps.push(course.direction.angleTo(before) / DEG);
+  };
+  return {
+    look,
+    course,
+    attitude,
+    steps,
+    /** Turns the head by degrees right and down over `seconds`. */
+    turn(right: number, down: number, seconds: number) {
+      const frames = Math.round(seconds / DT);
+      for (let i = 0; i < frames; i++) frame((right * DEG) / frames, (down * DEG) / frames);
+    },
+    wait(seconds: number) {
+      for (let i = 0; i < seconds / DT; i++) frame();
+    },
+    /** Degrees between the course and a direction `down` from level and `right` of ahead. */
+    off(right: number, down: number) {
+      const wanted = new Vector3(
+        Math.sin(right * DEG) * Math.cos(down * DEG),
+        -Math.sin(down * DEG),
+        -Math.cos(right * DEG) * Math.cos(down * DEG),
+      );
+      return course.forward().angleTo(wanted) / DEG;
+    },
+  };
+}
+
+describe("Course", () => {
+  it("is the gaze while the pilot looks out of the window", () => {
+    const p = pilot();
+    p.turn(30, 10, 0.5);
+    expect(p.course.held).toBe(false);
+    expect(p.off(30, 10)).toBeLessThan(0.01);
+    p.turn(-60, -20, 0.4);
+    expect(p.off(-30, -10)).toBeLessThan(0.01);
+  });
+
+  it("stays where the pilot last looked out while they read a screen", () => {
+    for (const seconds of [0.15, 0.25, 0.5]) {
+      const p = pilot();
+      p.turn(12, 2, 0.4);
+      p.wait(0.5);
+      p.turn(3, 26, seconds);
+      expect(p.off(12, 2)).toBeLessThan(0.01);
+      p.wait(5);
+      expect(p.course.held).toBe(true);
+      expect(p.off(12, 2)).toBeLessThan(0.01);
+    }
+  });
+
+  it("hardly moves on the way to the screen", () => {
+    const p = pilot();
+    p.wait(0.2);
+    p.steps.length = 0;
+    p.turn(0, 26, 0.25);
+    // The way out and the way back, added up.
+    expect(p.steps.reduce((sum, step) => sum + step, 0)).toBeLessThan(12);
+  });
+
+  it("holds through a slow look down too", () => {
+    const p = pilot();
+    p.turn(0, 25, 1.5);
+    p.wait(1);
+    expect(p.course.held).toBe(true);
+    expect(p.off(0, 19)).toBeLessThan(1);
+  });
+
+  it("eases back without a jump when the pilot looks up", () => {
+    const p = pilot();
+    p.turn(0, 26, 0.25);
+    p.wait(2);
+    p.steps.length = 0;
+    p.turn(20, -26, 0.25);
+    p.wait(1);
+    expect(p.course.held).toBe(false);
+    expect(p.off(20, 0)).toBeLessThan(0.01);
+    expect(Math.max(...p.steps)).toBeLessThan(3);
+  });
+
+  it("takes the gaze at once when nothing is under way", () => {
+    const p = pilot(false);
+    p.turn(0, 26, 0.25);
+    p.turn(20, -26, 0.25);
+    p.wait(0.12);
+    expect(p.course.held).toBe(false);
+    expect(p.off(20, 0)).toBeLessThan(0.01);
+  });
+
+  it("holds when the tug turns a screen under a still gaze", () => {
+    const p = pilot();
+    p.turn(0, 10, 0.5);
+    p.wait(0.5);
+    // The nose comes up 15°, so the gaze is 25° down in the cab.
+    for (let i = 1; i <= 30; i++) {
+      p.attitude.setFromAxisAngle(new Vector3(1, 0, 0), (i / 30) * 15 * DEG);
+      p.wait(DT);
+    }
+    expect(p.course.held).toBe(true);
+    expect(p.off(0, 10)).toBeLessThan(0.01);
+  });
+
+  it("goes on steering through a quick turn that stays on the glass", () => {
+    const p = pilot();
+    p.turn(60, 0, 0.3);
+    expect(p.course.held).toBe(false);
+    expect(p.off(60, 0)).toBeLessThan(0.01);
+  });
+});

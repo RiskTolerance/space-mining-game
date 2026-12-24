@@ -1,0 +1,115 @@
+import { voteCall } from "../game/board";
+import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
+import type { Seat } from "../net/protocol/Seat";
+import { BLOCKED, CATCH_NEAR, mustMoveRound, REGIME } from "../ui/cutting";
+import type { CabData } from "./cab-data";
+import type { Tone } from "./readouts";
+
+export interface Status {
+  text: string;
+  tone: Tone;
+}
+
+/** The one line on `seat`'s Main screen that tells its crew what to do next. */
+export function statusOf(data: CabData, seat: Seat): Status {
+  const { s, ship, target, approach, tasks } = data;
+  const { rules, scan, load } = s;
+  const c = ship.cutting;
+  const lone = s.canPilot && s.canCut;
+  const flies = seat === "pilot";
+  const pilot = flies || lone;
+  const cutter = !flies || lone;
+  if (ship.dock === "docked") {
+    const call = s.mission && voteCall(s.mission.board, s.players, s.me?.id ?? null);
+    if (call) return { text: `${call} · B to vote`, tone: "accent" };
+    return {
+      text: pilot
+        ? "Docked · L to launch · B for the departure board"
+        : "Docked · your pilot launches · B for the departure board",
+      tone: "nominal",
+    };
+  }
+  if (ship.dock === "berthing") {
+    return { text: "Berthing · the Meridian draws the tug in", tone: "accent" };
+  }
+  if (tasks[seat] === "docking" && approach) {
+    return {
+      text: `Fly up the bay · the berth takes the tug under ${rules?.berthSpeed ?? 5} m/s`,
+      tone: "ink",
+    };
+  }
+  if (c.mode === "kerf") {
+    if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "caution" };
+    if (!cutter) return { text: "Your cutter is cutting · hold the tug here", tone: "ink" };
+    const auto = c.auto ? "The auto-cutter holds the window" : REGIME[c.regime].cue;
+    return { text: auto, tone: c.regime === "window" ? "ink" : "caution" };
+  }
+  if (c.mode === "despin") {
+    if (mustMoveRound(c)) {
+      return {
+        text: flies
+          ? "The block spins along the beam · fly round the block"
+          : "The block spins along the beam · your pilot flies round",
+        tone: "caution",
+      };
+    }
+    return {
+      text: c.auto
+        ? "The auto-cutter stops the block's spin"
+        : "Aim at the mark · Space fires a pulse",
+      tone: "ink",
+    };
+  }
+  const block = ship.catch;
+  if (block && block.distance <= CATCH_NEAR) {
+    const text = {
+      ready: "Catching the block",
+      noRoom: "The hold is too full for the block",
+      outOfReach: `Bring the deck under the block · ${formatDistance(block.distance)} to go`,
+      tooFast: `Match the block's drift · under ${rules?.catchSpeed ?? 0.5} m/s`,
+      tumbling: cutter
+        ? "The block tumbles · G to stop its spin"
+        : "The block tumbles · your cutter stops its spin",
+    }[block.check];
+    return { text, tone: block.check === "ready" ? "nominal" : "ink" };
+  }
+  if (ship.dock === "alongside" && load > 0) {
+    return { text: "Alongside · unloading into the Meridian", tone: "accent" };
+  }
+  if (s.hauling)
+    return { text: "Hold full · take the load to the Meridian's bay", tone: "caution" };
+  if (scan && scan.blocks.length > 0 && target?.asteroid.id === scan.rock) {
+    const name = RESOURCE_INFO[scan.resource].name;
+    return cutter
+      ? { text: `${name} face scanned · 1, 2 or 3 cuts a block`, tone: "nominal" }
+      : { text: `${name} face scanned · your cutter picks a block`, tone: "ink" };
+  }
+  if (target) {
+    const name = RESOURCE_INFO[target.asteroid.resource].name;
+    if (target.inRange && target.inArc) {
+      return cutter
+        ? { text: `${name} in reach · F scans the face`, tone: "nominal" }
+        : { text: `${name} in reach · hold here while your cutter scans`, tone: "ink" };
+    }
+    if (target.inRange) {
+      return {
+        text: flies
+          ? `${name} is behind the beam's arc · look at the rock and tap W`
+          : `${name} is behind the beam's arc · your pilot turns the nose`,
+        tone: "ink",
+      };
+    }
+    const left = `${name} · ${formatTonnes(target.asteroid.remaining)} t`;
+    const range = `${rules?.beamRange ?? 100} m`;
+    return {
+      text: flies
+        ? `${left} · close to ${range} to scan`
+        : `${left} · your pilot closes to ${range}`,
+      tone: "ink",
+    };
+  }
+  if (ship.dock === "alongside" && flies) {
+    return { text: "Alongside · look where you want to go and hold W", tone: "ink" };
+  }
+  return { text: "Look at a rock to pick it out", tone: "ink" };
+}

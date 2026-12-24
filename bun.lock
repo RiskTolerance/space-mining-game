@@ -13,6 +13,9 @@
       "name": "client",
       "version": "0.0.0",
       "dependencies": {
+        "@fontsource/b612": "^5.3.1",
+        "@fontsource/b612-mono": "^5.3.1",
+        "@fontsource/sofia-sans-extra-condensed": "^5.3.1",
         "svelte": "^5.58.0",
         "three": "^0.187.0",
       },
@@ -45,6 +48,12 @@
     "@blazediff/core": ["@blazediff/core@1.10.0", "", {}, "sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ=="],
 
     "@dimforge/rapier3d-compat": ["@dimforge/rapier3d-compat@0.12.0", "", {}, "sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow=="],
+
+    "@fontsource/b612": ["@fontsource/b612@5.3.1", "", {}, "sha512-Vq7gDC4OlNDArQNBNa/6Uy57ft6eOVfUwTnzDGt4n2pbYQ5zV/LrQNG62C21SFGk/CaILbsTpUBg0J3eyKo7Mg=="],
+
+    "@fontsource/b612-mono": ["@fontsource/b612-mono@5.3.1", "", {}, "sha512-p2HeU6635VTmoCntMHDGeGHLiP5b0Mv7NSNDYy5aN1sKWmwhmOiou8EPI4qRyjpGCuVvJFUZLf5/EmuHNxa2Ag=="],
+
+    "@fontsource/sofia-sans-extra-condensed": ["@fontsource/sofia-sans-extra-condensed@5.3.1", "", {}, "sha512-qWvJPxdYLx4mo86DGDHqZjgHWt92alW3v200vuEs86sbgNqJy/F4LzjEc3HKvwyY/Wn8FgK/jIl5JQfWgRKmBA=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

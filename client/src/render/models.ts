@@ -14,6 +14,14 @@ export interface Model {
    * cutting head's output), `EyePilot` and `EyeCutter` (the seated eyes).
    */
   anchors: Map<string, THREE.Vector3>;
+  /** The `Cam…` empties, in the model's frame: each camera looks along its -Z, with +Y up. */
+  cameras: Map<string, CameraAnchor>;
+}
+
+/** Where a camera stands on a model, and which way it looks. */
+export interface CameraAnchor {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
 }
 
 const MODELS_URL = `${import.meta.env.BASE_URL}models/`;
@@ -32,6 +40,7 @@ export async function loadModel(name: string): Promise<Model> {
 function prepare(scene: THREE.Object3D): Model {
   scene.updateMatrixWorld(true);
   const anchors = new Map<string, THREE.Vector3>();
+  const cameras = new Map<string, CameraAnchor>();
   scene.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       const material = obj.material as THREE.MeshStandardMaterial;
@@ -42,9 +51,15 @@ function prepare(scene: THREE.Object3D): Model {
       obj.castShadow = obj.receiveShadow = !glass;
     } else if (obj !== scene && obj.children.length === 0) {
       anchors.set(obj.name, obj.getWorldPosition(new THREE.Vector3()));
+      if (obj.name.startsWith("Cam")) {
+        cameras.set(obj.name, {
+          position: obj.getWorldPosition(new THREE.Vector3()),
+          quaternion: obj.getWorldQuaternion(new THREE.Quaternion()),
+        });
+      }
     }
   });
-  return { scene, anchors };
+  return { scene, anchors, cameras };
 }
 
 /** Each nozzle's exit: the `Drive…` anchors, or `Drive` alone if there's one nozzle. */

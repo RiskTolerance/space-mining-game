@@ -1,0 +1,58 @@
+/**
+ * Where the windscreen's readouts sit round the crosshair, in units of a
+ * pixel of the 1920-wide view: x to the right of the crosshair, y down.
+ * Everything keeps within 12° of the line of sight at every window size, and
+ * clear of the middle, where the pilot looks.
+ */
+
+/** Everything fits in a circle of this radius round the crosshair. */
+export const VISOR_RADIUS = 146;
+/** Half the side of the canvas: the circle, and room for the dark edges. */
+export const VISOR_HALF = 152;
+/** Nothing is drawn nearer the crosshair than this, except the kerf's outline, which goes round it. */
+export const CLEAR_RADIUS = 44;
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The numbers left and right of the crosshair: label, number and foot, each `width` wide at most. */
+export const NUMBERS: Record<"left" | "right", Box> = {
+  left: { x: -141, y: -34, width: 78, height: 67 },
+  right: { x: 63, y: -34, width: 78, height: 67 },
+};
+/** The warnings over the crosshair, the worst nearest to it. */
+export const WARNINGS: readonly Box[] = [
+  { x: -108, y: -87, width: 216, height: 22 },
+  { x: -92, y: -111, width: 184, height: 22 },
+];
+/** The docking scale under the crosshair, and its words. */
+export const SCALE: Box = { x: -72, y: 82, width: 144, height: 22 };
+export const SCALE_TEXT: Box = { x: -82, y: 107, width: 164, height: 12 };
+/** Half the side of the kerf's outline, a square round the crosshair, and its words under it. */
+export const KERF_HALF = 50;
+export const KERF_TEXT: Box = { x: -60, y: 64, width: 120, height: 13 };
+
+/** Pixels to the unit slope of the view at 1920 × 1080: 1 / tan(50°) of half the width. */
+const FOCAL_1080 = 960 / Math.tan((50 * Math.PI) / 180);
+/** The readouts never get smaller than this, however small the window. */
+const SMALLEST = 0.78;
+
+/**
+ * Pixels to the unit for a view `height` pixels tall with a vertical field of
+ * view of `fov` degrees. Down to a 1500-wide window the readouts keep their
+ * size in degrees; below that they keep their size in pixels.
+ */
+export function visorScale(height: number, fov: number): number {
+  const focal = height / 2 / Math.tan((fov * Math.PI) / 360);
+  return Math.max(focal / FOCAL_1080, SMALLEST);
+}
+
+/** How far from the line of sight `units` are, in degrees, in the same view. */
+export function visorAngle(units: number, height: number, fov: number): number {
+  const focal = height / 2 / Math.tan((fov * Math.PI) / 360);
+  return (Math.atan((units * visorScale(height, fov)) / focal) * 180) / Math.PI;
+}
