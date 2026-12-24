@@ -41,8 +41,8 @@
     {#each cells as cell, i (i)}
       <div
         class={[
-          "relative bg-white/6",
-          cell.loose && "bg-(--res)/70",
+          "relative",
+          cell.loose ? "bg-(--res)/70" : "bg-white/6",
           cell.aimed && "outline-[1.5px] outline-laser",
         ]}
       >

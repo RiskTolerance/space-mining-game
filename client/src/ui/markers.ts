@@ -22,8 +22,8 @@ export interface MarkerInput {
   target: Target | null;
   /** The rock our tug last scanned. */
   scanned: EntityId | null;
-  /** The cut under way: which rock, and how far along (0–1). */
-  cut: { rock: EntityId; progress: number } | null;
+  /** The cut or crazing under way: which rock, and how far along (0–1). */
+  cut: { rock: EntityId; progress: number; crazing: boolean } | null;
   /** The free block nearest the deck, or the one being despun. */
   block: {
     position: Vector3;
@@ -141,7 +141,7 @@ function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView[
         : "far",
     label: `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`,
     hint: cutting
-      ? `cutting · ${Math.round(cut.progress * 100)}%`
+      ? `${cut.crazing ? "crazing" : "cutting"} · ${Math.round(cut.progress * 100)}%`
       : ready && scanned === target.asteroid.id
         ? `${formatDistance(target.distance)} · scanned`
         : where,

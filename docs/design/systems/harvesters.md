@@ -1,6 +1,6 @@
 # Harvesters and refinery
 
-First draft, 2026-11-19, reworked the same day for the wait model. Code: `server/src/game/harvesters.rs`, built only with `--features draft-harvesters` and not yet wired into the world. It implements the water line from [core-loop.md](../core-loop.md) §2 (decided: tugs crack ice faces, the Meridian's harvesters process them), on the time gate of §1 (real time, plus the crew's waits), with the refinery and drone upgrades of §6. Numbers come from [time-gate-and-progression.md](../../research/time-gate-and-progression.md), [mothership.md](../../research/mothership.md) and [asteroid-resources.md](../../research/asteroid-resources.md).
+The Meridian's water line: the ice faces the tugs crack, the drones that fetch the ice, the refinery and the tanks. First draft 2026-11-19, reworked the same day for the wait model, in the game since 2026-12-24 ([In the game](#in-the-game)). The rules are in `server/src/game/harvesters.rs` and the world's side is in `server/src/game/world/harvest.rs`. The module implements the water line from [core-loop.md](../core-loop.md) §2 (decided: tugs crack ice faces, the Meridian's harvesters process them), on the time gate of §1 (real time, plus the crew's waits), with the refinery and drone upgrades of §6. Numbers come from [time-gate-and-progression.md](../../research/time-gate-and-progression.md), [mothership.md](../../research/mothership.md) and [asteroid-resources.md](../../research/asteroid-resources.md).
 
 ## What it models
 
@@ -20,7 +20,7 @@ The refinery is the real limit while faces are close. Far faces leave the drones
 
 **The swarm spreads only during waits.** Every distance in the swarm grows with its spread, so a trip is priced when the drone sets out: distance as laid × spread now ÷ spread when laid ÷ drone speed. After the wait, the world re-lays the rocks and the sites move with them (`relay`), so the ratio is back to 1. A face's yield doesn't change: a spreading swarm moves rocks apart without making them smaller.
 
-**Stage 1 has no water line.** `HarvestConfig::for_stage(1)` turns it off: no sites and no drones, and the tanks start with the 27 kt carried from cislunar space. Tugs still refuel from it, and hauled ice still counts.
+**Stage 1 has no water line.** `HarvestConfig::for_plan` turns the line off there: no sites and no drones, and the tanks start with the 27 kt carried from cislunar space. Tugs still refuel from it, and hauled ice still counts.
 
 ## Key numbers
 
@@ -66,62 +66,59 @@ Stage 2's water target is 19.6 kt on day 0, rising to 30.7 kt at the 60-day clos
 
 **Accuracy and cost.** A 6-day wait lands within 1% of one-minute real-time steps (3.95 kt against 3.98 kt), and within 1% of 600 short waits in a spreading swarm. A 60-day projection takes about 1.7 ms in a debug build.
 
-## API
+## In the game
 
-- `HarvestConfig { water_line, refinery_rate, drones, drone_capacity, starting_water }`, and `HarvestConfig::for_stage(stage)` for the stock Meridian. The campaign raises `refinery_rate` (melters), `drones` (drone flight) or `drone_capacity` independently, and sets `starting_water`.
-- `Harvest::new(config, intake)`. `intake` is the refinery's position in the world, next to the bay. The swarm starts at spread 1. `Harvest` is `Clone`, and cheap to clone.
-- `crack_face(FaceCracked { rock, position, loose, burst }) -> Option<SiteId>`. Refused at stage 1, for a position that isn't finite, or below 75% loose. `face_water(loose, burst)` gives a face's ice.
-- `deposit(kt)` for hauled clean ice, and `draw(kt) -> kt` for tug propellant and the burn. A draw never takes more than the tanks hold.
-- `step(seconds)` during play.
-- `advance(days, spread_at)` for a wait. `spread_at(t)` is the swarm's spread `t` days from now, for `t` from 0 to `days` (see the spread convention below).
-- `project(&self, days, spread_at) -> HarvestProjection`, which leaves `self` unchanged:
-  - `by_day: [ProjectedDay { day, water, limit }]`, the tanks at each whole day from now (day 0 first), and at the end of a part day;
-  - `faces: [FaceYield { site, rock, delivered, left }]` for each face with ice still to come in: kt handed to the refinery during the wait, and kt still on the face at the end;
-  - `dry`: days from now when the last face is worked out, to the hour. `Some(0.0)` with none open, `None` if they outlast the wait. The tanks fill for one more trip after it;
-  - `water()`, the tanks at the end.
-- `relay(centre, spread)` after the world re-lays the rocks: every site, and every drone's trip, scales its offset from `centre` to the new absolute `spread`. Relaying to the same spread again does nothing.
-- `move_rock(rock, by)` for a rock moved some other way, and `set_intake(position)` if the Meridian moves.
-- `recall()` at the burn: everything in hand goes to the tanks, the faces are left behind, and the line stops.
-- `water()`, `in_hand()` (ice in bags and the bunker), `sites() -> &[Site]` (every face this stage, with `water`, `remaining` and `delivered`), `drones() -> &[Drone]`, `drone_position(&drone)`, `spread()`, `laid_spread()` and `config()`.
-- `board() -> WaterBoard`:
-  - `water`; `rate`, the refinery's output over about the last day; `refinery_rate`;
-  - `limit`: `Off`, `Refinery`, `Drones` or `Faces` (none left);
-  - `faces` (open ones), `backlog` (kt on the faces, in bags and in the bunker) and `backlog_days`, which works each face at its own trip's pace;
-  - `drones`, a count per `DronePhase`: `Idle`, `Outbound`, `Loading`, `Inbound`, `Holding` (back with a full bag, waiting for the bunker) and `Unloading`.
+**A stop, from the first face to the burn.** The Meridian arrives with 3 kt of water, a floor of 9.6 kt and a target of 19.6 kt that rises every day.
 
-## Plugging into `World::step`
+1. A tug holds station 35–90 m off an ice rock, on a side the rock is slow to turn away. The cutter scans the face (**F**) and picks crazing with **4**. In a tug with one player, the auto-cutter crazes the face the pilot scanned.
+2. The beam works a grid of 8 × 8 cells. Heating every other cell cracks the ice between hot and cold, so a checkerboard loosens the whole face. From 75% loose the cutter can call the face done with **4** again. Crazing on is worth up to a third more ice, and overheating a gas pocket costs 5%.
+3. The cracked face goes to the drones. The eight of them leave their cells under the Meridian's keel, fly out at 0.25 m/s, scoop 15 t each, fly home, and hand the bag over on one of the two saddles by the ice gantry. A face 650 m out is 43 minutes away at that pace, so the first bag lands about two hours after the first face cracks: longer than a whole stop. Before the first wait a crew sees the drones leave, fly and perhaps scoop. A wait ends with the drones wherever their trips have got to, so after one the crew sees them load, fly home and unload too.
+4. The crew docks and waits. The departure board gives, for every length of wait, the water aboard at the end of it, each face's share and the day the last face runs dry.
 
-- **World field.** `harvest: Harvest`, built in `start_level` from the campaign's `HarvestConfig` and `mothership.dock_centre()`. It replaces `Mission::propellant_issued`.
-- **Face events.** The cutter's Crazing reports a cracked face with `loose` (the share loose when it called the face done) and `burst` (pockets burst while crazing). The world forwards each one to `crack_face`. The rocks module decides how many faces a rock can give, from its surface.
-- **In play.** `fly_ships`, the cutter (face events to `crack_face`), `unload` (clean ice to `deposit(tonnes / 1000)`), `refuel`, then `harvest.step(dt)`. Skip it while the server is empty.
-- **A wait.** When the crew votes to wait `days`, the world calls `harvest.advance(days, |t| swarm_spread(day + t))`, advances the burn window, re-lays the rocks, then calls `harvest.relay(centre, swarm_spread(day + days))`.
-- **The wait screen.** `harvest.project(days, |t| swarm_spread(day + t))`. The world sets each day's water against the burn window's target to draw the surplus curve, and marks `dry` as the peak.
-- **Propellant.** `refuel` calls `harvest.draw(pumped / 1000.0)` and pumps only what it got. The tanks are the one record, so the burn window's `held` water is just `harvest.water()`.
-- **The burn.** Call `recall()`, then read `water()` for the outcome.
+**Who owns a face.** A face counts as taken while a tug crazes it: another tug can't craze within 25 m of it, nor craze a rock's last free face. A face that's already cracked can't be cracked again and gives no clean blocks. `World::craze_check_at` decides, and the scan card says which of these applies (`CrazeCheck`).
 
-**Contracts with the other modules:**
+**In real time and in waits.** `World::work_harvest` steps the drones every tick, while anyone is connected. A wait runs `Harvest::advance` inside `World::skip_time`. The board reads `Harvest::project`, which runs the same code on a copy, so what the board promises is what the wait brings, to the bit. `every_wait_on_the_board_brings_what_it_promised` checks that for every wait on the board, over several belts.
 
-- **Spread convention.** The swarm's spread is its size relative to window open: 1.0 on day 0, about 2.7 at the window's close. `spread_at` takes days from now and returns the absolute spread. `relay` takes the absolute spread too.
-- **Every distance grows with the spread, the Meridian's included.** That is what the trip pricing assumes. Either re-lay the rocks about the Meridian, or re-lay them about the swarm's centre, move the Meridian with them, and call `set_intake`. The rocks draft's swarm is centred 1,450 m out, so scaling about that centre with the Meridian held still would bring some rocks closer and make the projection wrong.
-- **Face events** carry `rock`, `position`, `loose` (0.75 to 1.0) and `burst`. Sites track their rock's centre, not its spin; the error is under a rock's radius.
+**The tanks** are the one record of the Meridian's water. Tugs refuel from them, hauled clean ice goes into them (`deposit`), and the burn window reads them. At the burn, `recall` counts what is in the bags and the bunker, leaves the faces behind, and puts every drone in its cell.
 
-## Protocol
+**Dirt and heat.** Crazing sends the same waste heat, fouling and ejecta to the tug's systems as cutting does. Ice in a cell that hasn't reached the vapour window gives off nothing, so a crazed face frosts the laser's window about two thirds as fast as cutting ice for the same time.
 
-Nothing changes until the world wires it in. Then, in `protocol.rs`:
+**A weak beam** still finishes: the auto-crazer stays on each cell for longer, by the square of the lost power. A face takes 92 s at full power, 149 s at 70% and 308 s at 45%.
 
-- **`WaterState`** in the snapshot, or inside the burn window's board: `water`, `rate`, `refineryRate`, `limit` (`off | refinery | drones | faces`), `faces`, `backlog`, `backlogDays`, and a drone count per phase. About 100 bytes a tick.
-- **`HarvestSite { id, rock, position, water, remaining }`**, the whole list in each snapshot. A stage cracks a dozen or so.
-- **`HarvestDrone { phase, site, progress }`**, 8–12 of them, so the client can fly the drones between the intake and the faces.
-- **`WaitProjection { days, byDay: [{ day, water, limit }], faces: [{ site, delivered, left }], dry }`**, sent when a player sets a wait length on the board, not every tick. The burn window adds its target series.
-- **`Rules.siteWater`** (3.5 kt) and **`Rules.minLoose`** (0.75).
-- The face-cracked event stays inside the server. Bump `PROTOCOL_VERSION`.
+### What the crew sees
 
-## Client
+- **Drones** (`render/drones.ts`, `game/drone-path.ts`): the [Clamshell](../clamshell.md) at two levels of detail, with the bucket, the bag, the work lamps and the nozzles moving by phase. The client works out where each drone is from its phase, its face, its saddle and how long it has left, so no positions cross the wire. The drones are only drawn: a tug flies through one.
+- **Loose ice** (`render/loose-ice.ts`): rubble lies on the cells that came loose, and shrinks as the drones take it.
+- **The crazing grid** (`render/craze-grid.ts`) lies on the rock while a tug crazes the face, with the cell under the beam and the pockets marked.
+- **Markers** stand on each cracked face with the face's number and what's left on it. The Meridian panel says how much loose ice there is and what the drones are doing. The board lists the faces.
+- **Sounds** ([sound.md](../sound.md)): ice snaps under the tug's own beam, a whole face lets go, and a docked crew feels a drone land on the intake.
 
-- **The board.** The water row gains the rate per day with the limit as a tag (REFINERY, DRONES, or NO FACES in amber), the backlog as "3 faces · 9.1 kt · 13 d", and a drone strip such as "3 out · 2 loading · 3 back". NO FACES is the call to action, so it is the loudest state.
-- **The wait screen.** The projected water against the target, with the surplus between them, the limit as colour bands along the curve, and the peak marked where the faces run dry. Under it, each face's kt. Presets: "until the faces are worked out" uses `dry`.
-- **Sites.** A marker on each cracked face in `Markers.svelte`, with the share of ice left, so the cutter can see which rocks are already worked.
-- **Drones.** Fly them one by one: they move at a real 0.25 m/s, so a small craft with a work light on the line from the intake to its face reads right beside the tugs. During a wait's time-lapse, show clusters of work lights at the active faces instead.
+**`HudState.harvest`** (`HarvestView`, from `game/harvest.ts`) is the one record that every panel, marker and cab screen reads: each face's number, rock, loose share and cells, ice left, distance, drones and dry day; and each drone's phase, face, load and progress.
+
+### Protocol
+
+- `ServerMsg::Harvest(HarvestState)` goes out when a face or a drone's phase changes: `tick`, `limit`, `refineryRate`, `sites` and `drones`. Times left in a phase are as of `tick`. The message is 1.3 kB with one face and eight drones.
+- `CutterJob::Craze { rock }` starts crazing the scanned face and `CutterJob::Finish` calls the face done. `ClientMsg::Cutter.cell` is the cell a hand on the beam aims at.
+- `CutterState.craze` (`CrazeState`) is the face as the cutter sees it, and `CutterState.crazeCheck` says whether the scanned face can be crazed.
+- `Outlook.harvest` says in how many days each face runs dry, and `WaitPreview.faces` what each face gives for that wait.
+- `MiningEvent::FaceCracked` sets off the burst of ice and the sound. `Rules` carries `minLoose`, `droneCells` and `droneSaddles`.
+
+### Hooks for upgrades
+
+`HarvestConfig::for_plan(&StagePlan, scale)` reads two fields of the campaign's `Loadout`:
+
+- `refinery_rate`, kt of water a day (0.7 stock);
+- `extra_drones`, added to the stock eight. The Meridian has 12 cells, so four more drones fit. The Clamshell model has the numbers H01 to H08 only.
+
+The plan's `carried.water` is what the tanks start with. `Loadout::cutter_power_kw` and the other cutter heads change crazing only through the cutter. More refinery without more drones pays only for faces nearer than about 1.5 km, and more drones without more refinery pays only for faces further out.
+
+### API
+
+- `Harvest::new(config, intake)`, `crack_face(FaceCracked) -> Option<SiteId>`, `deposit(kt)`, `draw(kt)`, `step(seconds)`, `advance(days, spread_at)`, `project(days, spread_at) -> HarvestProjection` and `recall()`.
+- `relay(spread, place)` after the world has moved the rocks: `place(&site)` gives each face's new position.
+- `water()`, `in_hand()`, `sites()`, `drones()`, `board() -> WaterBoard`, `revision()` (goes up when a face or a drone's phase changes) and `distance(&site)`.
+
+**Spread convention.** The swarm's spread is its size relative to window open: 1.0 on day 0, 2.7 at the window's close. `spread_at` takes days from now and returns the absolute spread, and `relay` takes the absolute spread too. The rocks are re-laid about the Meridian, so every face's distance grows with the spread, which is what the trip pricing assumes.
 
 ## Tuning values
 
@@ -147,4 +144,4 @@ The user settled this note's open questions, and the time gate changed under it.
 - **Stage 1** has no drones and no waiting. Its water row shows as already met. **Done** here; not waiting is the burn window's.
 - **Hauled clean ice** counts toward the water line. **Done:** `deposit`. **Deferred:** it skips the refinery for now. A full hold is 60 t, about two hours of the stock melters, so queueing it would matter only once tugs haul a lot of ice.
 
-**Also deferred:** drones fly straight lines, through rocks if one is in the way, and sites ignore their rock's spin.
+**Also deferred:** a trip is priced as a straight line from the intake to the face's place when cracked. The drawn drone flies round the Meridian's hull and follows the face as the rock turns, and may pass through a rock in between.

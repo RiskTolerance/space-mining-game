@@ -76,7 +76,11 @@ export function markerInput(
     scanned: s.scan?.rock ?? null,
     cut:
       working && cutting.target !== null
-        ? { rock: cutting.target, progress: cutting.progress }
+        ? {
+            rock: cutting.target,
+            progress: cutting.progress,
+            crazing: cutting.mode === "crazing",
+          }
         : null,
     block:
       blockEntity && blockState && ownShip

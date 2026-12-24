@@ -628,9 +628,15 @@ struct Stop {
     /// The best wait, days, and the water it leaves over what the goal needs, kt.
     wait: f64,
     over: f64,
+    /// Nickel-iron and platinum ore over what the goal needs, t, once the
+    /// wait's overhaul is paid for.
+    spare: [f64; 2],
     /// Repairs made, and minutes at the panels.
     repairs: f64,
     repairing: f64,
+    /// What came in and when: minutes, faces cracked so far, and the tonnes
+    /// of nickel-iron and ore aboard the Meridian.
+    log: Vec<(f64, usize, [f64; 2])>,
 }
 
 /// Plays a stop until `pilots` players, each alone in a tug, have done what
@@ -650,17 +656,24 @@ fn play_stop(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Option<Stop> {
         miners.push(Miner::new(P2, Resource::Ice));
     }
     let mut crew = Crew::new(world, miners, Some(goal));
+    let mut log: Vec<(f64, usize, [f64; 2])> = Vec::new();
     while crew.clock < 120.0 * 60.0 {
         crew.work();
         let world = &crew.world;
+        let aboard = [Line::NickelIron, Line::PgmOre].map(|l| world.held()[l]);
+        let faces = world.harvest.sites().len();
+        // A tug alongside unloads over many ticks: one entry a minute is enough.
+        let news = |&(at, had, tonnes): &(f64, usize, [f64; 2])| {
+            faces > had || (aboard[0] + aboard[1] > tonnes[0] + tonnes[1] + 1.0 && crew.clock / 60.0 > at + 1.0)
+        };
+        if log.last().map_or(faces > 0 || aboard[0] + aboard[1] > 0.0, news) {
+            log.push((crew.clock / 60.0, faces, aboard));
+        }
         let home = world.ships.values().all(|s| world.mothership.dock_phase(s) != DockPhase::Out);
         // A wait overhauls the tugs, and the nickel-iron for that is off the board.
         let bill = |l| if l == Line::NickelIron { world.overhaul_bill().nickel_iron } else { 0.0 };
-        let hauled = || {
-            let full = |&l: &Line| world.held()[l] - bill(l) >= goal.needs(world, l, 0.0);
-            [Line::NickelIron, Line::PgmOre].iter().all(full)
-        };
-        if home && hauled() {
+        let spare = [Line::NickelIron, Line::PgmOre].map(|l| world.held()[l] - bill(l) - goal.needs(world, l, 0.0));
+        if home && spare.iter().all(|&t| t >= 0.0) {
             let (wait, over) = best_wait(world, goal);
             if over >= 0.0 {
                 return Some(Stop {
@@ -668,8 +681,10 @@ fn play_stop(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Option<Stop> {
                     faces: world.harvest.sites().len() as f64,
                     wait,
                     over,
+                    spare,
                     repairs: f64::from(crew.repairs),
                     repairing: crew.repairing / 60.0,
+                    log,
                 });
             }
         }
@@ -710,6 +725,12 @@ fn a_crew_can_fill_the_board() {
         println!("{pilots} pilot(s), {goal:?}: {mean:.0} min on average, {minutes:.0?}");
         println!("  {:.0?} repairs, {:.1?} min at the panels", of(|s| s.repairs), of(|s| s.repairing));
         println!("  {:.0?} faces, best wait {waits:.0?} days, {:.1?} kt over", of(|s| s.faces), of(|s| s.over));
+        println!("  {:.0?} t nickel-iron over, {:.0?} t ore over", of(|s| s.spare[0]), of(|s| s.spare[1]));
+        if matches!(goal, Goal::Targets) {
+            for (at, faces, [iron, ore]) in &stops[0].log {
+                println!("    minute {at:2.0}: {faces} faces, {iron:.0} t nickel-iron, {ore:.0} t ore");
+            }
+        }
         assert!(average.contains(&mean), "{mean:.0} min on average, not in {average:?}");
         assert!(minutes.iter().all(|m| single.contains(m)), "{minutes:.0?} min, not in {single:?}");
         assert!(waits.iter().all(|w| (20.0..55.0).contains(w)), "neither no wait nor the longest: {waits:.0?}");

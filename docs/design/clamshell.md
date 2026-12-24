@@ -98,7 +98,6 @@ Differences made for the game:
 
 ## Known gaps in the Clamshell
 
-- The client doesn't load the model yet, so the model has been checked in Blender and in three.js's loader but not in the game's own light.
 - The four jet banks fire sideways only. Nothing on the model fires up or down.
 - The bag's frame is part of `LowDetail` itself, so the low-detail bag can't slide and a drone at handover needs `HighDetail`.
 - The bucket stops 9.9 cm short of the cowl's lip at 80° and touches the work lamps at 84°, so the hinge has no room for a wider swing.

@@ -1,6 +1,6 @@
 # Burn window
 
-The burn window is the game's mission flow: it decides when the Meridian leaves a stop. First draft 2026-11-19, reworked the same day to the [decisions](#decisions-2026-11-19) below, in the game since 2026-12-24. The rules are in `server/src/game/burn_window.rs`, the world's side in `server/src/game/world/window.rs` and `world/mission.rs`, and the interim numbers the game plays on today in `server/src/game/mid_belt.rs` ([In the game](#in-the-game)). The burn window implements [core-loop.md](../core-loop.md) §1 (the time gate), with §7 for what leaving below a target means. Numbers come from [time-gate-and-progression.md](../../research/time-gate-and-progression.md).
+The burn window is the game's mission flow: it decides when the Meridian leaves a stop. First draft 2026-11-19, reworked the same day to the [decisions](#decisions-2026-11-19) below, in the game since 2026-12-24. The rules are in `server/src/game/burn_window.rs`, the world's side in `server/src/game/world/window.rs` and `world/mission.rs`, and the mid belt's own numbers in `server/src/game/mid_belt.rs` ([In the game](#in-the-game)). The burn window implements [core-loop.md](../core-loop.md) §1 (the time gate), with §7 for what leaving below a target means. Numbers come from [time-gate-and-progression.md](../../research/time-gate-and-progression.md).
 
 ## What it models
 
@@ -50,39 +50,50 @@ The campaign's `StagePlan` holds the numbers: each line's floor and target on an
 
 ### Interim numbers for the mid belt
 
-The stage table asks for 19.6 kt of water here and a floor of 9.6 kt. Only the harvester drones can gather that much, and the drones aren't connected yet: the belt holds 6–7 kt of clean ice, and a tug hauls about 11 t of it a minute after propellant. `mid_belt.rs` replaces the table's amounts with ones a crew can meet by hand:
+Water is the stage table's own: a floor of 9.6 kt, and a target of 19.6 kt that rises to 30.7 kt at the close. The [harvester drones](harvesters.md#in-the-game) fill it from the faces the crew cracks. Metal and ore are still hauled by hand, a tonne at a time, so `mid_belt.rs` replaces the table's amounts with ones a crew can meet:
 
-| Line         | Target on day 0 | Floor | Aboard on arrival | Stage table's target | When harvesters are connected        |
-| ------------ | --------------- | ----- | ----------------- | -------------------- | ------------------------------------ |
-| Water        | 300 t           | 180 t | 60 t              | 19,600 t             | the table's, and the drones fill it  |
-| Nickel-iron  | 120 t           | 72 t  | 0                 | 900 t                | the table's, or a new number by hand |
-| Platinum ore | 90 t            | 54 t  | 0                 | 240 t                | the table's, or a new number by hand |
+| Line         | Target on day 0 | Floor   | Aboard on arrival | Stage table's target |
+| ------------ | --------------- | ------- | ----------------- | -------------------- |
+| Water        | 19,600 t        | 9,600 t | 3,000 t           | 19,600 t             |
+| Nickel-iron  | 75 t            | 45 t    | 0                 | 900 t                |
+| Platinum ore | 70 t            | 42 t    | 0                 | 240 t                |
 
-Three more numbers are interim: a shield loan lends at most 120 t and the shield at most three of them, the drones gather 15 t of loose ice for each day waited (`LOOSE_ICE_PER_DAY`, thinning with the swarm's density), and the long way round is offered only while it leaves 20 days of the next window. All of them go when the harvesters are connected, and with them `mid_belt::adjust` and `mid_belt::loose_ice`. The window's length, the swarm's spread and the way water's target rises are the campaign's own.
+One more number is interim: the long way round is offered only while it leaves 20 days of the next window. The shield loan (10 kt), the window's length, the swarm's spread and the way water's target rises are the campaign's own.
 
-**The arithmetic.** The test-only pilot in `world/pacing.rs` flies the real world alone with the auto-cutter. Over seeds 1–3 it delivered, for each minute of work:
+**The measured stop.** The test-only pilot in `world/pacing.rs` flies the real world alone with the auto-cutter, repairs the tug from the messages a player gets, and holds fire when the heat sink's warning lights. Over seeds 1–8, with faults on:
 
-- 14–16 t of ice, less about 4 t of propellant, so about 11 t net;
-- 5.2 t of nickel-iron;
-- 11 t of platinum ore, until the slowly spinning rocks run out at about 120 t.
+| Crew                    | Goal    | Minutes until the crew can vote | Average | Faces cracked | Best wait  | Water over the goal | Repairs |
+| ----------------------- | ------- | ------------------------------- | ------- | ------------- | ---------- | ------------------- | ------- |
+| One pilot               | Targets | 47–57                           | 51      | 6             | 35–39 days | 1.3–2.3 kt          | 3.3     |
+| One pilot               | Floors  | 21–33                           | 25      | 2             | 36 days    | 1.4–1.5 kt          | 1.5     |
+| Two pilots, one per tug | Targets | 23–32                           | 27      | 6–7           | 35–47 days | 1.8–5.0 kt          | 3.3     |
+| Two pilots, one per tug | Floors  | 11–20                           | 16      | 2–3           | 36 days    | 1.4–5.5 kt          | 2.1     |
 
-One pilot's time to every target is then about 28 min for water ((300 − 60 aboard + 64 of propellant for the metal and ore) ÷ 11), 23 min for nickel-iron (120 ÷ 5.2) and 8 min for ore (90 ÷ 11): an hour. Flown through over five seeds:
+Metal and ore come in blocks of 15–35 t, so a crew that stops at the target is usually a little over. A lone pilot ends 0–24 t of nickel-iron over (11 t on average) and 0–8 t of ore (3 t). A pair ends 1–35 t of nickel-iron over (13 t) and 1–20 t of ore (8 t). The nickel-iron is counted after the wait's overhaul is paid for.
 
-| Crew                    | To every floor | To every target |
-| ----------------------- | -------------- | --------------- |
-| One pilot               | 32–40 min      | 57–72 min       |
-| Two pilots, one per tug | 17–23 min      | 28–42 min       |
+**What slows a pilot down.** In 20 minutes one pilot cracks 8–9 faces, or brings in 2.4–4.6 t of nickel-iron a minute, or 7–11 t of ore a minute. Heat is what limits nickel-iron: the sink fills after about two blocks. Faults add 3 minutes to a lone pilot's stop and 1 minute to a pair's.
 
-A lone pilot leaves on the floors, or waits for the water, in about 35 minutes. A crew of two reaches every target in about the same time. Four players in two paired tugs should need 23–28 minutes, which is an estimate: the pilot in `pacing.rs` doesn't cut by hand. Re-run the figures with `cargo test --release -p server pacing -- --ignored --nocapture`.
+**What waiting is worth.** Without a wait no crew is within 16 kt of the target, so every crew waits. How long depends on the faces cracked:
 
-**What waiting is worth.** The drones' ice outruns the rising target until about day 27, when waiting has gained some 120 t of water over the target. By the close, more than half of that is gone again, water's target stands at 470 t, and the belt is 2.7 times as wide.
+| Faces cracked | Target met | Best wait       | Over the target then | At the close   |
+| ------------- | ---------- | --------------- | -------------------- | -------------- |
+| 5             | never      | day 29          | −0.7 kt              | −7.6 kt        |
+| 6             | day 30–32  | day 35–37       | +1.7 to +2.2 kt      | −3.6 kt        |
+| 7             | day 30–32  | day 40–46       | +3.9 to +5.1 kt      | +0.4 kt        |
+| 8             | day 30–32  | day 46–55       | +5.7 to +7.9 kt      | +4.4 kt        |
+| 9             | day 30–32  | day 52–60       | +6.6 to +10.4 kt     | +6.6 to +8.4   |
+| 10 or more    | day 30–32  | day 59 or later | +6.6 to +13.1 kt     | about the same |
+
+A crew that cracks six to eight faces has a best day well short of the close. A crew that cracks ten or more does best to wait for the close, which takes a lone pilot about 25 minutes of crazing.
+
+Re-run every figure with `cargo test --release -p server pacing -- --ignored --nocapture --test-threads=1` (about ten seconds). `a_crew_can_fill_the_board` fails if the averages leave the owner's range.
 
 ### Hooks for later systems
 
 A system joins a stop through four functions in `server/src/game/world/window.rs`, each marked HOOK:
 
-- `World::skip_time(&mut self, from_day: f64, days: f64)` runs when time is skipped. The harvesters' `advance` replaces `loose_ice` there, and maintenance's overhaul goes after `stow_tugs`.
-- `World::wait_brings(&self, from_day: f64, days: f64) -> Lines` is what the preview says a wait will bring. A system that gathers or spends during a wait changes `wait_brings` and `skip_time` together, so the preview stays true.
+- `World::skip_time(&mut self, from_day: f64, days: f64)` runs when time is skipped, in this order: tugs and blocks come in, the tugs are overhauled, the harvest runs forward, the belt spreads, and the tugs fill up.
+- `World::wait_brings(&self, harvest: &ProjectedDay) -> Lines` is what the preview says a wait will bring, given the harvest at the end of it. A system that gathers or spends during a wait changes `wait_brings` and `skip_time` together, so the preview stays true.
 - `World::board_notes(&self) -> Vec<BoardNote>` adds rows to the board, each with a label, a value, a detail and whether the crew should look at the row before voting. The client draws any row without changes.
 - `World::departure_blocks(&self) -> Vec<String>` lists reasons the Meridian can't leave, in words for the crew. The board shows each reason, and nobody can vote to leave until the list is empty. The window's close overrides the list.
 
@@ -90,7 +101,7 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 
 `World::step` flies, mines, unloads and refuels first. `work_window` then steps the burn window with what the Meridian holds and acts on its event. The window stands still while nobody is connected, and after an empty minute the expedition starts over.
 
-`Waited` runs `skip_time`: every tug is docked and unloaded, uncrewed ones included, blocks adrift are brought in, the tanks are filled, the drones' ice is added, and the belt moves out from the Meridian. The Meridian drifts with the debris around her, so in the game's coordinates she stays where she is and every rock's distance from her grows by the ratio of the spreads. The field is then sent again. A wait takes one tick: in a debug build the longest gap between snapshots round a wait was 43 ms, against the usual 33.
+`Waited` runs `skip_time`: every tug is docked and unloaded, uncrewed ones included, blocks adrift are brought in, both tugs are overhauled, the harvest runs forward, the belt moves out from the Meridian, and the tugs fill up. The Meridian drifts with the debris around her, so in the game's coordinates she stays where she is and every rock's distance from her grows by the ratio of the spreads. The field is then sent again. A wait takes one tick: in a debug build the longest gap between snapshots round a wait was 43 ms, against the usual 33.
 
 ### API
 
@@ -131,7 +142,7 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 The user settled this note's open questions. The rework follows them:
 
 - **No expedition clock.** Done: `days_per_minute`, `real_minutes` and `days_per_second` are gone; the day advances at the real rate and by whole waits.
-- **The wait screen.** Done, on the departure board. The drones' harvest face by face waits for the harvesters. A wait can't run past the close, and reaching it forces the burn: done.
+- **The wait screen.** Done, on the departure board. The board lists the drones' harvest face by face. A wait can't run past the close, and reaching it forces the burn: done.
 - **Waiting and leaving** are unanimous votes of the connected players at the docked board, skipping idle ones since 2026-12-24; a solo player decides alone. Done. The T-minus, the 10 s minimum and refuelling during the countdown are gone. The world reels in uncrewed tugs before a wait or the burn.
 - **A floor and a target on every line.** Done: LEAVE lights on the floors, water's target is R(x), its floor is the long way round's R₀ less the jacket's lendable headroom (supplied by the campaign's plan), and metal and ore floors are 0.6 of their targets.
 - **Thinning happens only during waits** (and imperceptibly in real time), with a drift per stage that makes the swarm 2.7× wider at its close. Done: `spread(day)`, replacing `SWARM_DRIFT_SPEED`. The rocks move apart on `Waited` (`Rocks::relay`).
