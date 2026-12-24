@@ -25,7 +25,7 @@ export interface PlanetPicture {
   extent: THREE.Vector2;
 }
 
-/** The picture's longer side, texels. A 56° world gets about 2.6 texels per pixel at 1080p. */
+/** The picture's longer side, texels. An 80° world gets about 1.9 texels per pixel at 1080p. */
 const PICTURE_SIZE = 2048;
 
 const quadVertex = /* glsl */ `
@@ -243,7 +243,8 @@ const crateredFragment = /* glsl */ `
       vec3 q = p + uSun * t;
       float above = length(q) - 1.0;
       if (above > 0.02 || dot(q, viewer() - q) < 0.0) break;
-      lit = min(lit, 0.5 + (above - height(toDisc(q))) / (0.03 * t + 0.0002));
+      // The relief is laid out by the ground straight below, not by where q is seen.
+      lit = min(lit, 0.5 + (above - height(toDisc(normalize(q)))) / (0.03 * t + 0.0002));
       if (lit <= 0.0) return 0.0;
     }
     return clamp(lit, 0.0, 1.0);

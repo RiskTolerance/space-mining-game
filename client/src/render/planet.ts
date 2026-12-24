@@ -104,28 +104,30 @@ export interface Ring {
 const WORLDS: Record<Exclude<WorldId, "none">, World> = {
   /**
    * Ceres, the belt's one dwarf planet, 940 km across, as if from about
-   * 640 km up. Dark grey, no air, salt in Occator crater.
+   * 260 km up. Dark grey, no air, salt in Occator crater. From a tug facing the
+   * belt, the rocks skim the horizon of Ceres; from one leaving the Meridian's
+   * bay nose down, Ceres rises into the top of the windscreen.
    */
   ceres: {
-    size: 56,
-    bearing: -35,
-    elevation: 7,
+    size: 80,
+    bearing: -26,
+    elevation: -40,
     surface: {
       kind: "cratered",
       seed: 1801,
       albedo: [0.0405, 0.041, 0.0415],
       mottle: 0.75,
-      flatness: 0.95,
+      flatness: 0.8,
       swell: 0.004,
-      roughness: 0.0055,
-      relief: 1.1,
+      roughness: 0.0065,
+      relief: 1.5,
       craters: 10_000,
       largest: 0.12,
       saltAlbedo: [0.3, 0.3, 0.3],
       features: [
         // Occator: 92 km across, one bright dome and a scatter of spots east of it.
         {
-          at: [0.52, 0.2],
+          at: [0.5, 0.06],
           radius: 0.095,
           freshness: 0.92,
           rays: 0.12,
@@ -143,7 +145,7 @@ const WORLDS: Record<Exclude<WorldId, "none">, World> = {
         { at: [0.62, -0.45], radius: 0.08, freshness: 0.75, secondaries: 80 },
         // Young, small and rayed, like Haulani and Oxo.
         { at: [0.3, 0.4], radius: 0.026, freshness: 1, rays: 1.3, secondaries: 40 },
-        { at: [0.36, -0.12], radius: 0.014, freshness: 1, rays: 0.9 },
+        { at: [0.3, -0.14], radius: 0.014, freshness: 1, rays: 0.9 },
         { at: [0.76, -0.2], radius: 0.02, freshness: 1, rays: 1 },
       ],
     },
