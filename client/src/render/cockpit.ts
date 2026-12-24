@@ -5,6 +5,7 @@ import { CabParts } from "./cab-parts";
 import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
+import { Shake } from "./shake";
 import { type Rect, rectOnView, screenPlane } from "./screen-plane";
 
 /** Near and far planes for the tug: it's drawn in its own pass, so it can sit right at the eye. */
@@ -64,6 +65,9 @@ export class Cockpit implements CabPass {
   readonly camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
   /** The switches and screens the player can aim at. */
   readonly parts = new CabParts();
+
+  /** The crew's heads swaying after a blow; `View` turns it off for players who ask. */
+  readonly shake = new Shake();
 
   private readonly focus = new FocusCamera();
   /** The name of the screen the camera is on or heading to. */
@@ -259,6 +263,12 @@ export class Cockpit implements CabPass {
     this.nearSun.target.position.copy(this.camera.position);
     this.nearSun.position.copy(toSun).multiplyScalar(reach).add(this.camera.position);
     this.scene.environmentRotation.setFromQuaternion(this.inverse);
+
+    // Only the eye in its seat sways: a screen being read holds still.
+    this.shake.update(dt);
+    if (this.focus.screen || !this.focus.settled) return;
+    this.camera.position.add(this.shake.offset);
+    this.camera.updateMatrixWorld();
   }
 
   /**

@@ -1,4 +1,5 @@
 import { held } from "../game/dock";
+import { impactStrength } from "../game/impact";
 import { JETS } from "../game/jets";
 import { bingo } from "../game/propellant";
 import { totalTonnes } from "../game/resources";
@@ -180,6 +181,9 @@ export class Ears {
       case "caught":
         cues.push({ shot: "blockDown", from: PLACES.deck }, { shot: "toneCatch" });
         break;
+      case "impact":
+        cues.push({ ...blow(impactStrength(event)), from: event.hull });
+        break;
     }
   }
 
@@ -198,6 +202,15 @@ export class Ears {
     this.mark(name);
     return rested;
   }
+}
+
+/** Which sound a blow makes: a knock, a hit or a crash, each louder as it nears the next. */
+function blow(strength: number): Cue {
+  const within = (low: number, high: number) =>
+    0.45 + 0.55 * Math.min((strength - low) / (high - low), 1);
+  if (strength < 0.35) return { shot: "knock", strength: within(0, 0.35) };
+  if (strength < 0.7) return { shot: "hit", strength: within(0.35, 0.7) };
+  return { shot: "crash", strength: within(0.7, 1) };
 }
 
 /** Tells one scan from another; the server sends the same scan again on a resync. */

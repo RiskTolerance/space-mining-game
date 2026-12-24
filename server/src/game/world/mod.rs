@@ -11,6 +11,7 @@
 //! - `crew.rs`: players joining, leaving and changing seats;
 //! - `flight.rs`: thrust, turning and collisions with the hull;
 //! - `jets.rs`: what a tug's manoeuvring jets do, for the client to show;
+//! - `impacts.rs`: blows to a tug's hull, reported as events;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
 //! - `mission.rs`: starting a level, the quotas and the mission phases.
@@ -24,6 +25,7 @@
 mod crew;
 mod docking;
 mod flight;
+mod impacts;
 mod jets;
 mod mining;
 mod mission;
@@ -179,6 +181,7 @@ impl World {
         self.fly_ships(dt);
         self.cut(dt);
         self.move_rocks(dt);
+        self.report_impacts(dt);
         self.unload(dt);
         self.refuel(dt);
         self.advance_mission(dt);

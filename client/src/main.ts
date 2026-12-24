@@ -21,7 +21,7 @@ import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
 import { buildMarkers } from "./ui/markers";
-import { bloomLevel, renderPixels } from "./ui/settings";
+import { bloomLevel, cabShakes, renderPixels } from "./ui/settings";
 import { type PanelName, Ui } from "./ui/state.svelte";
 
 /** HUD numbers refresh this often so they're readable; markers track every frame. */
@@ -130,6 +130,7 @@ view.start((dt, now) => {
   const bloom = bloomLevel(ui.settings.bloom);
   view.setBloom(bloom.strength, bloom.glare);
   view.setLighting(ui.settings.lighting);
+  view.setShake(cabShakes(ui.settings));
   audio.setVolume(ui.settings.muted ? 0 : ui.settings.volume);
 
   const s = session.situation(now);

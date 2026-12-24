@@ -11,14 +11,15 @@ use glam::DVec3;
 
 use super::World;
 use super::flight::landmark_radius_towards;
+use super::impacts::Strike;
 use super::ship::{CARGO_CAPACITY, Ship};
 use crate::game::cutter::{self, BlockView, Conditions, Face, Job, Material, Mode};
 use crate::game::field::Rng;
 use crate::game::meridian::LAYOUT;
-use crate::game::rocks::{self, Catch, HullBox, ParentRock, RockEvent, TugView};
+use crate::game::rocks::{self, BlockBump, Catch, HullBox, ParentRock, RockEvent, TugView};
 use crate::protocol::{
     AsteroidState, BlockPlanState, Blocked, CatchCheck, CatchState, CutMarkState, CutterJob, CutterMode, CutterState,
-    EntityId, MiningEvent, PlayerId, Regime, Resource, ScanState, Seat, SegmentState, ServerMsg, ShipScan,
+    EntityId, MiningEvent, Obstacle, PlayerId, Regime, Resource, ScanState, Seat, SegmentState, ServerMsg, ShipScan,
 };
 
 /// The hull as freed blocks meet it: four boxes round the crew module, the
@@ -309,7 +310,11 @@ impl World {
                 catch_point: ship.position + ship.orientation * CATCH_POINT,
                 hold_space: CARGO_CAPACITY - ship.cargo.total() - towed,
             };
-            ship.velocity += self.rocks.collide_tug(&view);
+            let (change, bump) = self.rocks.collide_tug(&view);
+            ship.velocity += change;
+            if let Some(BlockBump { block, at, push, speed, impulse }) = bump {
+                ship.strike(Strike { with: Obstacle::Block, other: Some(block), at, push, speed, impulse });
+            }
             views.push(TugView { velocity: ship.velocity, ..view });
         }
         let ms = &self.mothership;

@@ -610,7 +610,7 @@ pub enum CatchCheck {
     Tumbling,
 }
 
-/// Something that happened at a rock this tick.
+/// Something that happened this tick at a rock, or to a tug's hull.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -629,6 +629,36 @@ pub enum MiningEvent {
     Caught { ship: EntityId, block: EntityId, at: Vec3 },
     /// A block drifted out of the swarm and is gone.
     Lost { block: EntityId },
+    /// A tug's hull struck something. A tug left leaning on what it struck
+    /// doesn't report it again.
+    Impact {
+        ship: EntityId,
+        with: Obstacle,
+        /// The rock or block struck.
+        other: Option<EntityId>,
+        /// Where they met, in the world and in the tug's own frame (nose -Z, up +Y).
+        at: Vec3,
+        hull: Vec3,
+        /// Unit vector the tug was pushed along, out of what it struck; world.
+        push: Vec3,
+        /// How fast the hull was closing along `push`, m/s.
+        speed: f64,
+        /// Momentum the tug took, kN·s: over its mass in tonnes, the jolt in m/s.
+        impulse: f64,
+    },
+}
+
+/// What a tug's hull can strike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Obstacle {
+    Rock,
+    /// A rubble pile.
+    Landmark,
+    Meridian,
+    /// A block cut free.
+    Block,
 }
 
 /// A rubble-pile landmark: hundreds of metres across, not mined, but solid.

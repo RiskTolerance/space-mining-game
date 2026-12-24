@@ -1,6 +1,6 @@
 <script lang="ts">
   import SettingGroup from "./SettingGroup.svelte";
-  import { BLOOMS, LIGHTINGS, RESOLUTIONS, type Settings } from "./settings";
+  import { BLOOMS, cabShakes, LIGHTINGS, RESOLUTIONS, type Settings } from "./settings";
   import type { Size } from "./state.svelte";
 
   interface Props {
@@ -94,6 +94,22 @@
         />
         <span class="w-14 text-sm tracking-wide">Mute</span>
         <span class="text-xs text-dim">Silences the tug and its console</span>
+      </label>
+    </fieldset>
+
+    <fieldset>
+      <legend class="mb-1.5 label text-dim">Motion</legend>
+      <label
+        class="flex cursor-pointer items-baseline gap-2.5 border border-transparent px-2 py-1.5 hover:bg-white/5"
+      >
+        <input
+          type="checkbox"
+          checked={cabShakes(settings)}
+          onchange={(event) => onchange({ shake: event.currentTarget.checked })}
+          class="translate-y-px accent-signal"
+        />
+        <span class="w-14 text-sm tracking-wide">Shake</span>
+        <span class="text-xs text-dim">The cab sways when the hull is struck</span>
       </label>
     </fieldset>
   </div>

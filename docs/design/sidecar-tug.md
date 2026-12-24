@@ -162,6 +162,24 @@ The hull has four flush vernier banks, fore and aft on each side, of three outle
 - **Freed blocks** collide with four boxes instead (`HULL_PARTS`): the crew module, the forward frame, the aft housing and the deck slab. They leave the space over the deck open, so a block can settle onto the capture point (`CATCH_POINT`, the `Capture` anchor), which is sent to the client in `Rules` for the deck marker.
 - **Interiors at range.** Other tugs draw their interior only within 300 m (`INTERIOR_RANGE` in `client/src/render/ships.ts`).
 
+## Impacts
+
+A tug's hull striking a rock, a landmark, the Meridian or a freed block is an `impact` event in the snapshot of its tick (`MiningEvent::Impact`, `server/src/game/world/impacts.rs`). Impacts do no damage.
+
+| Field           | What the field holds                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------- |
+| `ship`          | The tug struck                                                                              |
+| `with`, `other` | What the tug struck (`rock`, `landmark`, `meridian`, `block`), and the rock's or block's id |
+| `at`, `hull`    | Where they met, in the world and in the tug's own frame, so a system can tell what was hit  |
+| `push`          | The way the tug was pushed, a unit vector in the world                                      |
+| `speed`         | How fast the hull was closing, m/s                                                          |
+| `impulse`       | The momentum the tug took, kN·s: over the tug's mass in tonnes, the jolt in m/s             |
+
+- **One blow, one event.** Collisions call `Ship::strike`, and `World::report_impacts` sends each tug's hardest strike of the tick. A tug left thrusting against a rock meets the rock every tick, so a strike counts only when it's faster than 0.4 m/s and twice as fast as what the tug has just been meeting (forgotten over about an eighth of a second).
+- **Server systems** read the tick's impacts from `World::events` after `report_impacts` has run in `World::step`.
+- **How hard a blow feels** is `impactStrength` in `client/src/game/impact.ts`, 0–1 on a logarithmic scale of the jolt: about 0.2 for 1 m/s, 0.5 for 5 m/s and 0.8 for 20 m/s. The shake, the dust, the sparks and the sound all follow that number.
+- **The cab's shake** (`client/src/render/shake.ts`) moves the eye up to 2.5 cm in its seat and is over in half a second. The eye never turns, and aim and thrust don't use the camera, so a blow can't throw either off. The shake is off by default for players whose system asks for reduced motion, and the settings have a switch.
+
 ## Known gaps
 
 - The hull box fills the open space over the cargo deck, so a rock can stop up to 4.5 m above the deck there. Blocks use the four open-deck boxes; rocks could too.

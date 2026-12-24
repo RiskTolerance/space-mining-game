@@ -10,6 +10,7 @@ use glam::{DQuat, DVec3};
 
 use super::Mothership;
 use super::docking::Dock;
+use super::impacts::Strikes;
 use super::jets::Jets;
 use super::mining::{JobSite, ScanSite};
 use crate::game::cutter::{self, Cutter, Head};
@@ -38,6 +39,8 @@ pub(super) struct Ship {
     pub(super) throttle: f64,
     /// What the manoeuvring jets did this tick.
     pub(super) jets: Jets,
+    /// What the hull struck this tick.
+    pub(super) strikes: Strikes,
     pub(super) cargo: Tonnes,
     /// Tonnes left in the tanks.
     pub(super) propellant: f64,
@@ -85,6 +88,7 @@ impl Ship {
             assist: true,
             throttle: 0.0,
             jets: Jets::default(),
+            strikes: Strikes::default(),
             cargo: Tonnes::default(),
             propellant: PROPELLANT_CAPACITY,
             haul: Tonnes::default(),

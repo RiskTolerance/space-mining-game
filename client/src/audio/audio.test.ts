@@ -148,6 +148,28 @@ describe("Ears", () => {
     expect(heardIn(still(), [tug(), tug()], [caught(2)])[1]).toEqual([]);
   });
 
+  it("knocks, hits or crashes by how hard the blow is, from where the hull was struck", () => {
+    const struck = (jolt: number, x: number): MiningEvent => ({
+      kind: "impact",
+      ship: 1,
+      with: "rock",
+      other: 5,
+      at: [900, 0, 0],
+      hull: [x, 0, 0],
+      push: [1, 0, 0],
+      speed: jolt,
+      impulse: jolt * 60,
+    });
+    const ears = still();
+    ears.listen(tug(), [], 0.1);
+    const cues = [0.6, 5, 40].map((jolt) => ears.listen(tug(), [struck(jolt, 6)], 0.1)[0]!);
+    expect(cues.map((c) => c.shot)).toEqual(["knock", "hit", "crash"]);
+    expect(cues.every((c) => c.strength! > 0.4 && c.strength! <= 1)).toBe(true);
+    expect(panOf(cues[0]!.from!, "pilot", 0)).toBeGreaterThan(0.3);
+    const port = ears.listen(tug(), [struck(5, -20)], 0.1)[0]!;
+    expect(panOf(port.from!, "pilot", 0)).toBeLessThan(-0.3);
+  });
+
   it("announces a rock in reach once, not each time the sights cross one", () => {
     const [on, off] = [tug({ lock: true }), tug()];
     expect(heardIn(still(), [off, on, off, on, off, on]).flat()).toEqual(["toneLock"]);
