@@ -13,10 +13,12 @@ export class Pointer {
   private suspended = false;
   private readonly element: HTMLElement;
 
-  constructor(element: HTMLElement, canTake: () => boolean) {
+  /** `onClick` hears the clicks made while the mouse is captured. */
+  constructor(element: HTMLElement, canTake: () => boolean, onClick: () => void) {
     this.element = element;
     element.addEventListener("click", () => {
-      if (!this.locked && canTake()) void this.lock();
+      if (this.locked) onClick();
+      else if (canTake()) void this.lock();
     });
     element.addEventListener(
       "wheel",

@@ -3,6 +3,9 @@ import "./style.css";
 import { mount } from "svelte";
 
 import { Actions } from "./game/actions";
+import { Cab } from "./game/cab";
+import { ControlRegistry } from "./game/cab-controls";
+import { registerCabControls } from "./game/cab-features";
 import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, hudState, markerInput } from "./game/hud";
@@ -34,15 +37,6 @@ function element(id: string): HTMLElement {
 }
 
 const view = new View(element("app"));
-// Until they load, tugs show only their plumes and beams, and the Meridian
-// its lights and delivery zone.
-loadModel("tug")
-  .then((model) => view.setTugModel(model))
-  .catch((err: unknown) => console.error("Couldn't load the tug model", err));
-loadModel("meridian")
-  .then((model) => view.setMeridianModel(model))
-  .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
-
 const ui = new Ui();
 mount(App, { target: element("ui"), props: { ui } });
 
@@ -59,7 +53,14 @@ const focus = new InputFocus<PanelName>((was) => {
 });
 document.addEventListener("focusin", () => syncTyping(focus));
 const keys = new Keyboard(window, (code) => gameHears(focus.state, code));
-const pointer = new Pointer(view.canvas, () => focus.state === "flying");
+const cabControls = new ControlRegistry();
+registerCabControls(cabControls);
+const cab = new Cab(view, ui, focus, cabControls);
+const pointer = new Pointer(
+  view.canvas,
+  () => focus.state === "flying",
+  () => cab.click(),
+);
 
 const head = new Head();
 const session = new Session(serverUrl(), (rules) => {
@@ -68,8 +69,23 @@ const session = new Session(serverUrl(), (rules) => {
   head.reset();
 });
 const controls = new Controls(keys, head.look, session);
-const actions = new Actions(session, ui, focus, pointer);
+const actions = new Actions(session, ui, focus, pointer, cab);
 session.connect();
+
+// Until they load, tugs show only their plumes and beams, and the Meridian
+// its lights and delivery zone.
+loadModel("tug")
+  .then(async (model) => {
+    if (import.meta.env.DEV && new URLSearchParams(location.search).has("demo")) {
+      const { addDemoCab } = await import("./dev/demo-cab");
+      addDemoCab(model, cabControls);
+    }
+    view.setTugModel(model);
+  })
+  .catch((err: unknown) => console.error("Couldn't load the tug model", err));
+loadModel("meridian")
+  .then((model) => view.setMeridianModel(model))
+  .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
 
 window.addEventListener("blur", () => controls.release());
 document.addEventListener("visibilitychange", () => {
@@ -117,6 +133,7 @@ view.start((dt, now) => {
     dt,
     now,
   );
+  cab.update(s, pointer.locked);
 
   const target = findTarget(s, session.field, head.look, (rock, from) =>
     view.rock(rock)?.surface(from),
@@ -126,7 +143,7 @@ view.start((dt, now) => {
   }
   controls.fly(now, s);
   const notches = pointer.takeNotches();
-  controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.cameraWorld());
+  controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);

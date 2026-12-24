@@ -1,5 +1,6 @@
 import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
+import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
@@ -23,7 +24,7 @@ export type { BlockPlanState } from "../net/protocol/BlockPlanState";
 export type { SegmentState } from "../net/protocol/SegmentState";
 export type { CutterState } from "../net/protocol/CutterState";
 export type { Regime } from "../net/protocol/Regime";
-export type { MissionState, PlayerId, PlayerState, Rules, ScanState, Seat, ShipState };
+export type { MissionState, PlayerId, PlayerState, Rect, Rules, ScanState, Seat, ShipState };
 
 /**
  * The bridge between the game loop and the Svelte UI.
@@ -48,6 +49,10 @@ export class Ui {
   panels = $state.raw<readonly PanelName[]>([]);
   /** Whether the mouse is captured for looking around (a click on the view takes it). */
   pointerLocked = $state(false);
+  /** The cab control or screen under the reticle. */
+  aimed = $state.raw<AimedControl | null>(null);
+  /** The cab screen the view is on, for the panel drawn over that screen. Refreshed every frame. */
+  focus = $state.raw<FocusView | null>(null);
   settings = $state.raw<Settings>(loadSettings());
 
   private readonly actions = new ActionQueue<UiAction>();
@@ -71,6 +76,25 @@ export class Ui {
     this.settings = { ...this.settings, ...change };
     saveSettings(this.settings);
   }
+}
+
+/** A cab control under the reticle: what a click on it would do. */
+export interface AimedControl {
+  /** The control's name in the tug model. */
+  name: string;
+  label: string;
+  /** Why a click does nothing now; null when the control is ready. */
+  blocked: string | null;
+}
+
+/** The cab screen the view is on, or easing onto (focus mode). */
+export interface FocusView {
+  /** The screen's name in the tug model. */
+  screen: string;
+  /** Where the screen is over the view, in CSS pixels. */
+  rect: Rect;
+  /** The view has arrived: the screen is square on and keeps still. */
+  settled: boolean;
 }
 
 export interface Size {

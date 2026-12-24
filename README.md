@@ -85,16 +85,20 @@ server/src/
   game/cutter.rs   the beam: scan, Kerf Line, Despin, the charge window and the auto-cutter
   game/field.rs    seeded asteroid belt generation
 client/src/
-  main.ts          wires everything together; targeting and input sending
+  main.ts          wires everything together; the order of a frame's work
   net/             connection (reconnect, RTT), codec, protocol/ (generated)
-  game/            snapshot interpolation, asteroid field store, targeting, crew seats, the cutter's
-                   settings, resource names/colours
+  game/            the session (connection and what's learned over it), controls and actions → messages,
+                   the cab's controls, snapshot interpolation, asteroid field store, targeting, crew
+                   seats, the cutter's settings, building the HUD's state, resource names/colours
   render/view.ts   renderer, first-person camera, floating origin, frame timing
-  render/          ships, mothership, procedural asteroids and their scars, freed blocks, drive
-                   plumes, the cutter's spot and plume, particles, backdrop
-  input/           keyboard → thrust, burn, the cutter
+  render/          the cockpit, its clickable parts and focus camera, ships, mothership, procedural
+                   asteroids and their scars, freed blocks, drive plumes, the cutter's spot and
+                   plume, particles, backdrop
+  input/           keyboard, captured mouse, and who has them (flying, a panel or a text field)
   ui/              Svelte HUD: App.svelte and its panels, the marker layer,
-                   state.svelte.ts (the game → UI bridge), markers.ts (screen projection)
+                   state.svelte.ts (the game ↔ UI bridge), actions.ts (what the UI can ask of the
+                   game), markers.ts (screen projection)
+  dev/             development-only stand-ins (?demo), left out of builds
 assets/            Blender sources for the glTF models in client/public/models
 ```
 
@@ -114,7 +118,7 @@ View ◄─ SnapshotBuffer ◄── Snapshot ◄── ws ── net.rs writer 
 - **The asteroid field is sent once, then as changes.** Rocks don't drift, so a client gets the whole field (`Field`) when it joins and when a level starts, and each snapshot lists only the rocks that changed that tick (a block cut free, a new scar). Each rock turns at a fixed rate from an angle given at a tick, so every client turns it in step without updates. A client that misses a snapshot is flagged and sent the whole field again, so it can't drift out of step.
 - **Freed blocks are entities,** in every snapshot with their spin. **Scans** go out only when they change (`Scan`, and in `Field` for a resync), since a scan is a few kilobytes. **Mining events** (a segment cut, a block freed, a catch) ride in the snapshot of their tick and play on the client's delayed clock; they're for effects only, so a client that misses one loses nothing.
 - **The client renders the past.** It estimates the server clock from snapshot arrival times and draws about 100 ms behind it, interpolating between the two surrounding snapshots. The client predicts your own tug's turning (`client/src/game/attitude.ts`) but not its movement, so your tug answers thrust after a round trip plus that 100 ms delay; locally, the delay is most of it.
-- **The UI only reads.** The game loop stays imperative. Each frame `main.ts` writes plain snapshots into one reactive `Ui` object (`ui/state.svelte.ts`): HUD data about ten times a second, marker positions every frame. Svelte components render from that and nothing else, so they never import three.js or the network code, and the game never touches the DOM.
+- **The UI reads state and sends actions.** The game loop stays imperative. Each frame `main.ts` writes plain snapshots into one reactive `Ui` object (`ui/state.svelte.ts`): HUD data about ten times a second, marker positions every frame. Svelte components render from that and nothing else, so they never import three.js or the network code, and the game never touches the UI's DOM. The other way, a component calls `ui.act(action)`; keys and the cab's switches send the same actions, and the game loop carries them out once a frame (`game/actions.ts`). [docs/design/cockpit-ui.md](docs/design/cockpit-ui.md) shows how to add an action, a cab control, a screen or a panel over one.
 - **Floating origin.** The view draws everything relative to your ship, so world coordinates can get very large without losing float precision on the GPU. The server uses `f64` throughout.
 
 ## Protocol

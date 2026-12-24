@@ -3,6 +3,7 @@ import type { Pointer } from "../input/pointer";
 import type { CutterJob } from "../net/protocol/CutterJob";
 import type { PanelName, UiAction } from "../ui/actions";
 import type { Ui } from "../ui/state.svelte";
+import type { Cab } from "./cab";
 import { holder, otherSeat, SEATS } from "./crew";
 import type { Session, Situation } from "./session";
 import type { Target } from "./targeting";
@@ -17,12 +18,14 @@ export class Actions {
   private readonly ui: Ui;
   private readonly focus: InputFocus<PanelName>;
   private readonly pointer: Pointer;
+  private readonly cab: Cab;
 
-  constructor(session: Session, ui: Ui, focus: InputFocus<PanelName>, pointer: Pointer) {
+  constructor(session: Session, ui: Ui, focus: InputFocus<PanelName>, pointer: Pointer, cab: Cab) {
     this.session = session;
     this.ui = ui;
     this.focus = focus;
     this.pointer = pointer;
+    this.cab = cab;
   }
 
   /** To add an action, add its case here (and its member to `UiAction`). */
@@ -36,7 +39,18 @@ export class Actions {
         this.focus.openPanel(action.panel);
         break;
       case "closePanel":
-        this.focus.closePanel(action.panel);
+        this.closePanel(action.panel);
+        break;
+      case "control": {
+        const asked = this.cab.press(action.name, s);
+        if (asked) this.perform(asked, s, target);
+        break;
+      }
+      case "focusScreen":
+        this.cab.focusScreen(action.name, s);
+        break;
+      case "leaveScreen":
+        this.closePanel("screen");
         break;
       case "toggleDebug":
         this.ui.showDebug = !this.ui.showDebug;
@@ -92,7 +106,7 @@ export class Actions {
         leaveTextField();
         break;
       case "closePanel":
-        this.focus.closePanel(step.panel);
+        this.closePanel(step.panel);
         break;
       case "freeMouse":
         this.pointer.release();
@@ -103,6 +117,11 @@ export class Actions {
       default:
         step satisfies never;
     }
+  }
+
+  private closePanel(panel: PanelName): void {
+    if (panel === "screen") this.cab.leaveScreen();
+    else this.focus.closePanel(panel);
   }
 
   /** Asks for a cutter job if the cutter's controls are ours and the tug is out of the bay. */

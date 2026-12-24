@@ -16,6 +16,8 @@ import type { Particles } from "./particles";
  * its interior meshes (about 40% of the model) aren't drawn.
  */
 const INTERIOR_RANGE = 300; // m
+/** The model's cabin meshes: its rooms, and the switches and screens in them. */
+const INTERIOR_PARTS = /^(Interior|Control|Screen)/;
 const PLUME_RADIUS = 0.9; // m at the nozzle
 const PLUME_LENGTH = 20; // m at throttle 1
 /** Plume particles per second off the spot, in the window. */
@@ -178,7 +180,7 @@ export class ShipRenderer {
     body.visible = visual.body.visible;
     showTugNumber(body, Math.max(visual.tug, 0));
     visual.body = body;
-    visual.interior = body.children.filter((child) => child.name.startsWith("Interior"));
+    visual.interior = body.children.filter((child) => INTERIOR_PARTS.test(child.name));
     visual.root.add(body);
 
     for (const glow of visual.nozzleGlows) glow.material.dispose();
