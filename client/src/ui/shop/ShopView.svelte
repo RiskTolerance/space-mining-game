@@ -156,11 +156,13 @@
     {#if campaign.briefing}
       <div class="flex flex-col gap-3">
         <NextStop briefing={campaign.briefing} stop={campaign.stop} />
-        {#each held as repair (repair)}
-          <p class="border border-caution px-3 py-2 text-xs leading-snug text-caution">
-            ◆ Caution · {repair}
-          </p>
-        {/each}
+        {#if held.length > 0}
+          <ul class="flex flex-col gap-1 border border-caution px-3 py-2 text-xs text-caution">
+            {#each held as repair (repair)}
+              <li class="leading-snug">◆ {repair}</li>
+            {/each}
+          </ul>
+        {/if}
         <CrewVote bind:this={vote} {ui} {campaign} votes={mission.votes} held={held.length > 0} />
       </div>
     {/if}

@@ -245,15 +245,17 @@ impl World {
                 });
             } else if short > 0 {
                 let lacks = |part: fn(RepairStock) -> u32| held.iter().any(|job| part(job.needs) > part(stock));
-                let detail = if lacks(|s| s.laser_crystals) {
-                    "the stores lack a laser crystal; the shop can strip one out of the Meridian"
+                let (lack, remedy) = if lacks(|s| s.laser_crystals) {
+                    ("the stores lack a laser crystal", "; the shop can strip one out of the Meridian")
                 } else if lacks(|s| s.electronics) {
-                    "the stores lack electronics; the shop can strip some out of the Meridian"
+                    ("the stores lack electronics", "; the shop can strip some out of the Meridian")
                 } else {
-                    "the stores are short of nickel-iron"
+                    ("the stores are short of nickel-iron", "")
                 };
+                // The shop itself shows these notes beside the spares.
+                let remedy = if self.mission.phase == MissionPhase::Shop { "" } else { remedy };
                 let dead = if ship.effects.cutter_power > 0.0 { "" } else { "the laser won't fire, and " };
-                let detail = format!("{dead}{detail}");
+                let detail = format!("{dead}{lack}{remedy}");
                 notes.push(BoardNote { label, value: "repairs on hold".into(), detail, caution: true });
             } else if ship.overhauled {
                 notes.push(BoardNote {

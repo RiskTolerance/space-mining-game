@@ -88,7 +88,7 @@ export function blockText(block: BuyBlock, catalogue: Catalogue): string {
     case "short":
       return `The Meridian is ${priceText([{ line: block.line, amount: block.short }])} short.`;
     case "noSpare":
-      return `The Meridian's stores hold no spare ${SPARE_INFO[block.spare].one} for this upgrade.`;
+      return `The Meridian's stores hold no ${SPARE_INFO[block.spare].one} for this upgrade.`;
     case "closed":
       return "The shop is closed during a stop. The shop opens once the Meridian has left.";
   }
@@ -181,11 +181,12 @@ export function stripCosts(offer: SpareOffer, inShop: boolean): string[] {
 
 /** What the second press for a spare on `offer` does. */
 export function stripConfirm(offer: SpareOffer): string {
-  const part = `Press again to strip out one ${SPARE_INFO[offer.spare].one}`;
-  if (offer.panelsLost === 0) return part;
+  if (offer.panelsLost === 0) {
+    return `Press again to strip out one ${SPARE_INFO[offer.spare].one}`;
+  }
   const panels =
     offer.panelsLost === 1 ? "a radiator panel" : `${offer.panelsLost} radiator panels`;
-  return `${part} and lose ${panels} on each tug`;
+  return `Press again: each tug loses ${panels} now`;
 }
 
 /**

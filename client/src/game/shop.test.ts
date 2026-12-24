@@ -66,7 +66,7 @@ describe("an upgrade on the shop's list", () => {
       "The crew has to buy “Cutter 400 kW” first.",
       "The crew has to research “Machining” first.",
       "The Meridian is 3.5 t of platinum ore short.",
-      "The Meridian's stores hold no spare laser crystal for this upgrade.",
+      "The Meridian's stores hold no laser crystal for this upgrade.",
       "The shop is closed during a stop. The shop opens once the Meridian has left.",
     ]);
   });
@@ -148,9 +148,7 @@ describe("a spare stripped out of the Meridian", () => {
       "5.0 t of nickel-iron of the price goes on the next stop's targets.",
       "Each tug loses 1 of its 3 radiator panels at once, until a stop pays the nickel-iron owed.",
     ]);
-    expect(stripConfirm(debt)).toBe(
-      "Press again to strip out one electronics spare and lose a radiator panel on each tug",
-    );
+    expect(stripConfirm(debt)).toBe("Press again: each tug loses a radiator panel now");
     const atStop = offer([{ line: "nickelIron", amount: 15 }], 0);
     expect(stripCosts(atStop, false)).toEqual([
       "15.0 t of nickel-iron of the price goes on this stop's targets.",
