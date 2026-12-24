@@ -839,10 +839,12 @@ impl Rocks {
     ///
     /// A spread is the swarm's size as a multiple of its size when the window
     /// opened: 1 on day 0, about 2.7 at the close. Every parent's offset from
-    /// the swarm's centre scales by `to_spread / from_spread`, and so do the
-    /// swarm's semi-axes, so the lost range grows with them. Parents keep their
-    /// spin, axis and angle (after days of turning, any angle is as good), and
-    /// none is ever retired.
+    /// `fixed` scales by `to_spread / from_spread`, and so do the swarm's
+    /// centre and semi-axes, so every distance in the swarm grows evenly and
+    /// the lost range with them. Pass the Meridian's position as `fixed`: she
+    /// drifts with the debris around her, so the field is laid out as seen
+    /// from her deck. Parents keep their spin, axis and angle (after days of
+    /// turning, any angle is as good), and none is ever retired.
     ///
     /// Free blocks left in the field are fetched by the Meridian's drones
     /// during the wait. They're removed and reported as
@@ -851,16 +853,16 @@ impl Rocks {
     ///
     /// Changes nothing and reports nothing for a spread that isn't finite and
     /// positive, or that shrinks: the swarm only spreads.
-    pub fn relay(&mut self, from_spread: f64, to_spread: f64) -> Vec<RockEvent> {
-        let valid = from_spread.is_finite() && to_spread.is_finite() && from_spread > 0.0;
+    pub fn relay(&mut self, from_spread: f64, to_spread: f64, fixed: DVec3) -> Vec<RockEvent> {
+        let valid = from_spread.is_finite() && to_spread.is_finite() && from_spread > 0.0 && fixed.is_finite();
         if !valid || to_spread < from_spread {
             return Vec::new();
         }
         let scale = to_spread / from_spread;
-        let centre = self.swarm.centre;
         for rock in self.parents.values_mut() {
-            rock.position = centre + (rock.position - centre) * scale;
+            rock.position = fixed + (rock.position - fixed) * scale;
         }
+        self.swarm.centre = fixed + (self.swarm.centre - fixed) * scale;
         self.swarm.semi_axes *= scale;
 
         let free: Vec<EntityId> = self.blocks.iter().filter(|(_, b)| b.towed_by.is_none()).map(|(&id, _)| id).collect();
@@ -1617,7 +1619,7 @@ mod tests {
         }
         let b = rocks.block(EntityId(7)).unwrap();
         assert!(b.velocity.x > 0.0, "it bounced off the worked-out rock");
-        rocks.relay(1.0, 1.5);
+        rocks.relay(1.0, 1.5, DVec3::ZERO);
         let r = rocks.parent(PARENT).unwrap();
         assert!(r.worked_out() && r.spin_rate == 0.05 && rocks.parents().count() == 1);
         let landmark =
@@ -1637,7 +1639,9 @@ mod tests {
         rocks.blocks.insert(EntityId(8), towed);
 
         // Day 0 (spread 1) to a spread of 1.8.
-        let events = rocks.relay(1.0, 1.8);
+        let ship = DVec3::new(-200.0, 30.0, 0.0);
+        let out = swarm.centre + offset - ship;
+        let events = rocks.relay(1.0, 1.8, ship);
         assert_eq!(
             events,
             [RockEvent::Recovered(BlockRecovered { block: BLOCK, resource: Resource::Iron, mass: 20.0, grade: 0.8 })]
@@ -1645,18 +1649,20 @@ mod tests {
         assert!(rocks.block(BLOCK).is_none(), "the drones took it");
         assert!(rocks.block(EntityId(8)).is_some(), "a towed block stays with its tug");
         let r = rocks.parent(PARENT).unwrap();
-        assert!(close(r.position, swarm.centre + offset * 1.8), "moved out radially to {}", r.position);
+        assert!(close(r.position, ship + out * 1.8), "moved out from the ship to {}", r.position);
+        let centre = ship + (swarm.centre - ship) * 1.8;
+        assert!(close(rocks.swarm().centre, centre) && close(r.position - centre, offset * 1.8), "evenly");
         assert_eq!((r.spin_rate, r.spin_angle), (0.05, 1.0), "it keeps its spin");
         assert!(close(rocks.swarm().semi_axes, swarm.semi_axes * 1.8));
         assert!((rocks.swarm().lost_radius() - (800.0 * 1.8 + LOST_MARGIN)).abs() < 1e-9, "lost range follows");
 
         // Spread is relative to window open, so a second wait scales by the ratio.
-        rocks.relay(1.8, 2.7);
-        assert!(close(rocks.parent(PARENT).unwrap().position, swarm.centre + offset * 2.7));
+        rocks.relay(1.8, 2.7, ship);
+        assert!(close(rocks.parent(PARENT).unwrap().position, ship + out * 2.7));
         // Spreads that shrink or aren't numbers change nothing.
         for (from, to) in [(2.7, 2.0), (0.0, 1.0), (f64::NAN, 3.0), (2.7, f64::INFINITY)] {
-            assert!(rocks.relay(from, to).is_empty());
-            assert!(close(rocks.parent(PARENT).unwrap().position, swarm.centre + offset * 2.7), "{from} → {to}");
+            assert!(rocks.relay(from, to, ship).is_empty());
+            assert!(close(rocks.parent(PARENT).unwrap().position, ship + out * 2.7), "{from} → {to}");
         }
     }
 
