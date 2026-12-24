@@ -11,9 +11,11 @@
     /** Which of the tug's controls are theirs (both when solo). */
     pilot: boolean;
     cutter: boolean;
+    /** The tug is in its berth. */
+    docked: boolean;
   }
 
-  let { seat, pilot, cutter }: Props = $props();
+  let { seat, pilot, cutter, docked }: Props = $props();
 
   interface Control {
     keys: string[];
@@ -26,6 +28,7 @@
     { keys: ["Shift"], action: "burn" },
     { keys: ["X"], action: "flight assist" },
   ];
+  const LAUNCH: Control = { keys: ["L"], action: "launch from the bay" };
   const CUT: Control[] = [
     { keys: ["F"], action: "scan the rock you look at" },
     { keys: ["1 2 3"], action: "cut a block" },
@@ -56,6 +59,7 @@
       ? [...LOOK, ...FLY, ...CUT, ...CREW]
       : [
           ...LOOK,
+          ...(pilot && docked ? [LAUNCH] : []),
           ...(pilot && seat === "pilot" ? FLY : []),
           ...(cutter && seat === "cutter" ? [...CUT, ...KNOBS] : []),
           SWITCH[seat],

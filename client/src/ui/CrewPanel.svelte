@@ -1,5 +1,6 @@
 <script lang="ts">
   import { crewLabel, holder, SEAT_NAMES, SEATS, tugName } from "../game/crew";
+  import { held } from "../game/dock";
   import { formatTonnes, totalTonnes, tugColor } from "../game/resources";
   import Panel from "./Panel.svelte";
   import type { PlayerId, PlayerState, Rules, ShipState } from "./state.svelte";
@@ -21,7 +22,7 @@
         id: s.id,
         name: tugName(s.tug),
         color: tugColor(s.tug),
-        stowed: s.docked,
+        inBay: held(s.dock),
         hold: Math.min(totalTonnes(s.cargo) / capacity, 1),
         delivered: totalTonnes(s.delivered),
         seats: SEATS.map((seat) => {
@@ -49,7 +50,7 @@
       <div class="grid grid-cols-[10px_1fr_54px_64px] items-center gap-2 py-0.5">
         <span class="size-2.5 bg-(--crew) shadow-[0_0_8px_var(--crew)]"></span>
         <span class="text-xs tracking-wide text-ink">
-          {tug.name}{#if tug.stowed}<span class="ml-1 text-faint">· in bay</span>{/if}
+          {tug.name}{#if tug.inBay}<span class="ml-1 text-faint">· in bay</span>{/if}
         </span>
         <span class="h-1 bg-white/8">
           <span class="block h-full bg-(--crew)" style:width="{tug.hold * 100}%"></span>

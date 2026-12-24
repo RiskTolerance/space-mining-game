@@ -7,6 +7,8 @@ const RESYNC_ANGLE = MathUtils.degToRad(25);
 const RESYNC_RATE = 6; // 1/s
 /** While the nose isn't being turned, settle onto the server's attitude this quickly. */
 const SETTLE_RATE = 1.5; // 1/s
+/** While the Meridian holds the tug, follow the server's attitude this closely. */
+const HELD_RATE = 12; // 1/s
 
 /**
  * The local tug's attitude, predicted.
@@ -35,22 +37,24 @@ export class Attitude {
   /**
    * Advances the prediction by `dt` seconds. `server` is the newest
    * snapshot's attitude; `thrust` and `aim` are the input this client is
-   * sending (world axes; zero when it isn't flying). A tug in the bay rides
-   * the Meridian, so its attitude is the server's.
+   * sending (world axes; zero when it isn't flying). While the Meridian holds
+   * the tug (`held`), in its berth or on the way in, there's nothing to
+   * predict: pass the attitude as drawn, smooth between snapshots, as `server`.
    */
   update(
     dt: number,
     server: Quaternion,
     thrust: Vector3,
     aim: Vector3,
-    docked: boolean,
+    held: boolean,
     rules: Rules,
   ): Quaternion {
-    if (!this.known || docked) {
+    if (!this.known) {
       this.orientation.copy(server);
       this.known = true;
       return this.orientation;
     }
+    if (held) return this.orientation.slerp(server, 1 - Math.exp(-HELD_RATE * dt)).normalize();
     const turning = thrust.dot(aim) > rules.minThrustToTurn;
     if (turning && lookRotation(aim, this.orientation, this.facing)) {
       this.orientation.slerp(this.facing, 1 - Math.exp(-rules.turnRate * dt));

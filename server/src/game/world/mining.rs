@@ -85,7 +85,7 @@ impl World {
         let Some(p) = self.players.get(&player) else { return };
         let ship_id = p.ship;
         let Some(ship) = self.ships.get_mut(&ship_id) else { return };
-        if !ship.controls(player, Seat::Cutter) || ship.docked {
+        if !ship.controls(player, Seat::Cutter) || ship.held() {
             return;
         }
         match job {
@@ -144,7 +144,7 @@ impl World {
     pub(super) fn cut(&mut self, dt: f64) {
         let mut routed = Vec::new();
         for (&id, ship) in &mut self.ships {
-            if ship.docked || !ship.is_crewed() {
+            if ship.held() || !ship.is_crewed() {
                 if *ship.laser.job() != Job::Idle {
                     ship.stop_cutting();
                 }
@@ -295,7 +295,7 @@ impl World {
     pub(super) fn move_rocks(&mut self, dt: f64) {
         let mut views = Vec::new();
         for (&id, ship) in &mut self.ships {
-            if ship.docked {
+            if ship.held() {
                 continue;
             }
             let towed = self.rocks.towed_mass(id);
@@ -349,7 +349,7 @@ impl World {
 
     /// The free block nearest `ship`'s catch point, and whether it would be caught.
     pub(super) fn catch_state(&self, id: EntityId, ship: &Ship) -> Option<CatchState> {
-        if ship.docked {
+        if ship.held() {
             return None;
         }
         let catch_point = ship.position + ship.orientation * CATCH_POINT;
@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn cutting_never_turns_the_tug() {
         let mut world = world();
-        world.add_player(P1); // alone, so the auto-cutter has the beam
+        join(&mut world, P1); // alone, so the auto-cutter has the beam
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 50.0);
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn the_beam_cant_reach_behind_the_tug() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Iron);
         hold_still(&mut world, rock);
         let r = world.rocks.parent(rock).unwrap();
@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn the_pilot_flies_and_the_cutter_cuts() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         world.add_player(P2);
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn a_scan_offers_only_what_the_rock_has_left() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Platinum);
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 40.0);
@@ -651,7 +651,7 @@ mod tests {
     #[test]
     fn a_scan_anchors_on_the_face_as_drawn() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 50.0);
@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn a_cut_frees_a_block_and_scars_the_rock_without_shrinking_it() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 50.0);
@@ -695,7 +695,7 @@ mod tests {
     #[test]
     fn a_worked_out_rock_stays() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 50.0);
@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn a_kerf_on_a_turning_rock_pauses_while_its_face_is_away() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         face_rock(&mut world, P1, rock, 50.0);
         let r = world.rocks.parent_mut(rock).unwrap();
@@ -769,7 +769,7 @@ mod tests {
     #[test]
     fn fine_pointing_holds_the_tug_while_the_beam_fires_and_boost_lets_go() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 50.0);
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn a_seat_handover_starts_the_beam_from_rest() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         world.add_player(P2);
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
@@ -809,7 +809,7 @@ mod tests {
     #[test]
     fn uncrewed_tugs_dont_cut() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         hold_still(&mut world, rock);
         face_rock(&mut world, P1, rock, 50.0);

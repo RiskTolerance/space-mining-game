@@ -110,14 +110,20 @@ impl World {
         let turn = 1.0 - (-TURN_RATE * dt).exp();
 
         for ship in self.ships.values_mut() {
-            if ship.docked {
+            if ship.held() {
                 continue;
+            }
+            if ship.thrust != DVec3::ZERO {
+                ship.drift = None;
             }
             let mass = ship.mass();
             let max_force = ship.max_force();
             let mut force = match ship.speed_limit() {
                 // Thrust toward the commanded velocity, as hard as needed to get there this tick.
-                Some(limit) => ((ship.thrust * limit - ship.velocity) * mass / dt).clamp_length_max(max_force),
+                Some(limit) => {
+                    let wanted = ship.drift.unwrap_or(ship.thrust * limit);
+                    ((wanted - ship.velocity) * mass / dt).clamp_length_max(max_force)
+                }
                 None => ship.thrust * max_force,
             };
             // While the beam is on its spot, harder jet firing would shake it
@@ -156,6 +162,7 @@ impl World {
             } else {
                 ship.position += ship.velocity * dt;
                 ship.orientation = turned.unwrap_or(ship.orientation);
+                ship.hull_slack = 0.0;
             }
 
             for (_, rock) in self.rocks.parents() {
@@ -200,7 +207,7 @@ impl Ship {
     pub(super) fn propellant_home(&self, dock: DVec3) -> f64 {
         let offset = dock - self.position;
         let distance = (offset.length() - LAYOUT.dock_range).max(0.0);
-        if self.docked || distance <= 0.0 {
+        if self.held() || distance <= 0.0 {
             return 0.0;
         }
         let homeward = offset.normalize_or_zero();
@@ -241,7 +248,7 @@ impl Ship {
 
 impl Mothership {
     /// How far `point` is from the hull, m (negative inside it).
-    fn clearance(&self, point: DVec3) -> f64 {
+    pub(super) fn clearance(&self, point: DVec3) -> f64 {
         meridian::clearance(self.orientation.inverse() * (point - self.position))
     }
 
@@ -284,13 +291,14 @@ fn push_out(ship: &mut Ship, centre: DVec3, radius: f64) {
 /// way. The move and the turn go together in steps that carry no part of the
 /// hull further than SWEEP_STEP, so neither can swing the tug through a thin
 /// part. A step that would leave the tug deeper in the hull than it was is
-/// undone, and ends the tick's movement.
+/// undone, and ends the tick's movement. A tug's `hull_slack` lasts until
+/// it's clear of the hull.
 fn move_past_meridian(ship: &mut Ship, turned: Option<DQuat>, ms: &Mothership, dt: f64) {
     let from = ship.orientation;
     let to = turned.unwrap_or(from);
     let travel = ship.velocity.length() * dt + from.angle_between(to) * HULL_REACH;
     let steps = (travel / SWEEP_STEP).ceil().max(1.0);
-    let mut depth = depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| depth);
+    let mut depth = depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| (depth - ship.hull_slack).max(0.0));
     for step in 1..=steps as usize {
         let before = (ship.position, ship.orientation);
         ship.position += ship.velocity * (dt / steps);
@@ -303,14 +311,22 @@ fn move_past_meridian(ship: &mut Ship, turned: Option<DQuat>, ms: &Mothership, d
         }
         depth = left;
     }
+    if ship.hull_slack > 0.0 && depth_in_meridian(ship, ms).is_none() {
+        ship.hull_slack = 0.0;
+    }
 }
 
-/// Pushes `ship`'s hull out of the Meridian's, and removes most of its speed
-/// into it (relative to the Meridian, which moves when it burns). Returns how
-/// deep the hull still is, m: 0 unless the tug is wedged between two parts.
+/// Pushes `ship`'s hull out of the Meridian's, down to its slack, and removes
+/// most of its speed into it (relative to the Meridian, which moves when it
+/// burns). Returns how much deeper than its slack the hull still is, m: 0
+/// unless the tug is wedged between two parts.
 fn push_out_of_meridian(ship: &mut Ship, ms: &Mothership) -> f64 {
     for _ in 0..MAX_PUSHES {
         let Some((depth, at)) = depth_in_meridian(ship, ms) else { return 0.0 };
+        let depth = depth - ship.hull_slack;
+        if depth <= 0.0 {
+            return 0.0;
+        }
         let out = ms.hull_clearance(at).1;
         ship.position += out * depth;
         let into = (ship.velocity - ms.velocity).dot(out);
@@ -318,7 +334,7 @@ fn push_out_of_meridian(ship: &mut Ship, ms: &Mothership) -> f64 {
             ship.velocity -= out * into * (1.0 + BOUNCE);
         }
     }
-    depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| depth)
+    depth_in_meridian(ship, ms).map_or(0.0, |(depth, _)| (depth - ship.hull_slack).max(0.0))
 }
 
 /// How deep `ship`'s hull is in the Meridian's at the deepest of its probes,
@@ -337,7 +353,7 @@ fn depth_in_meridian(ship: &Ship, ms: &Mothership) -> Option<(f64, DVec3)> {
 
 /// Points over a tug's hull box, ship-local, no more than PROBE_SPACING apart:
 /// where the Meridian's distance field is tested.
-static HULL_PROBES: LazyLock<Vec<DVec3>> = LazyLock::new(|| {
+pub(super) static HULL_PROBES: LazyLock<Vec<DVec3>> = LazyLock::new(|| {
     let cells = (HULL_BOX_HALF * 2.0 / PROBE_SPACING).ceil();
     let (nx, ny, nz) = (cells.x as u32, cells.y as u32, cells.z as u32);
     let mut probes = Vec::new();
@@ -426,7 +442,7 @@ mod tests {
     #[test]
     fn thrust_moves_ship_and_turns_its_nose_onto_the_thrust() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let start = ship(&world, P1).position;
 
         world.set_input(P1, input(Vec3([0.0, 0.0, 1.0]), false));
@@ -441,7 +457,7 @@ mod tests {
     #[test]
     fn the_nose_follows_the_aim_not_the_thrust() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
 
         // Forward and to the side at once, looking straight ahead along +Z.
@@ -454,7 +470,7 @@ mod tests {
     #[test]
     fn reversing_strafing_and_braking_never_turn_the_tug() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
         let nose = |world: &World| ship(world, P1).orientation * DVec3::NEG_Z;
         let ahead = nose(&world);
@@ -489,7 +505,7 @@ mod tests {
     fn boost_goes_faster_and_cargo_slows_you_down() {
         let speed_after = |boost: bool, cargo: f64| {
             let mut world = world();
-            world.add_player(P1);
+            join(&mut world, P1);
             ship_mut(&mut world, P1).cargo.iron = cargo;
             world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), boost));
             steps(&mut world, 1.0);
@@ -502,7 +518,7 @@ mod tests {
     #[test]
     fn input_is_clamped_and_validated() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
 
         world.set_input(P1, input(Vec3([10.0, 0.0, 0.0]), false));
         assert!((ship(&world, P1).thrust.length() - 1.0).abs() < 1e-9);
@@ -514,7 +530,7 @@ mod tests {
     #[test]
     fn only_the_pilot_sets_the_flight_computer_and_a_new_pilot_gets_it_on() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         world.add_player(P2);
         let tug = tug_of(&world, P1);
 
@@ -532,7 +548,7 @@ mod tests {
     #[test]
     fn tugs_cant_fly_into_a_landmark() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let landmark = world.landmarks.first().expect("every level has landmarks").clone();
         // Just inside its surface over a pole, falling in.
         let pole = landmark.orientation * DVec3::Y;
@@ -552,7 +568,7 @@ mod tests {
     #[test]
     fn rocks_are_kept_off_the_whole_hull_not_just_its_middle() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         // As a sphere, so the hull's reach is all that's measured.
         world.rocks.parent_mut(rock).unwrap().shape = None;
@@ -574,7 +590,7 @@ mod tests {
     #[test]
     fn tugs_meet_rocks_as_drawn_not_as_spheres() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         // Its sides in a spread of directions.
         let dirs: Vec<DVec3> = (0..200)
             .map(|k| {
@@ -626,7 +642,7 @@ mod tests {
     #[test]
     fn a_fast_tug_cant_be_pushed_through_a_radiator_panel() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let ms = &world.mothership;
         // A starboard radiator panel, edge-on to the belt: the thinnest part of the hull.
         let (y, z) = (0.0, 120.0);
@@ -662,7 +678,7 @@ mod tests {
     #[test]
     fn a_turning_tug_cant_swing_through_a_radiator_panel() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         // Lying along the starboard panel's outboard face, just clear of it.
         let s = ship_mut(&mut world, P1);
         s.orientation = DQuat::IDENTITY;
@@ -682,7 +698,7 @@ mod tests {
     #[test]
     fn a_tug_rammed_about_the_meridian_never_ends_a_tick_in_its_hull() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let mut rng = Rng::new(7);
         let mut axis = || rng.next_u64() as f64 / u64::MAX as f64 * 2.0 - 1.0;
         for run in 0..12 {
@@ -706,7 +722,7 @@ mod tests {
     #[test]
     fn ships_bounce_off_asteroids_and_the_mothership() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let rock = nearest_rock(&world, Resource::Ice);
         let (centre, radius) = (world.rocks.parent(rock).unwrap().position, world.rocks.parent(rock).unwrap().radius);
 
@@ -745,7 +761,7 @@ mod tests {
         let flow = MAIN_THRUST / EXHAUST_SPEED;
         for (boost, expected) in [(false, flow), (true, flow * BOOST_FACTOR)] {
             let mut world = world();
-            world.add_player(P1);
+            join(&mut world, P1);
             burn_for_a_second(&mut world, P1, boost);
             let burned = PROPELLANT_CAPACITY - ship(&world, P1).propellant;
             assert!((burned - expected).abs() < 1e-6, "boost {boost}: burned {burned} t, expected {expected}");
@@ -756,7 +772,7 @@ mod tests {
     fn dry_tanks_leave_only_cold_gas() {
         let speed_after = |propellant: f64| {
             let mut world = world();
-            world.add_player(P1);
+            join(&mut world, P1);
             ship_mut(&mut world, P1).propellant = propellant;
             burn_for_a_second(&mut world, P1, true);
             let s = ship(&world, P1);
@@ -772,7 +788,7 @@ mod tests {
     #[test]
     fn the_last_of_the_tanks_buys_only_what_it_can_pay_for() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
         let sip = 0.001; // t: less than one tick at full boost burns
         ship_mut(&mut world, P1).propellant = sip;
@@ -792,7 +808,7 @@ mod tests {
     #[test]
     fn running_dry_keeps_the_speed_you_had() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
         ship_mut(&mut world, P1).propellant = 0.0;
         ship_mut(&mut world, P1).velocity = DVec3::new(0.0, 45.0, 0.0);
@@ -804,7 +820,7 @@ mod tests {
     #[test]
     fn the_cost_of_getting_home_is_speed_not_distance() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         let dock = world.mothership.dock_centre();
         let s = ship_mut(&mut world, P1);
         s.position = dock;
@@ -830,7 +846,7 @@ mod tests {
     #[test]
     fn letting_go_brakes_to_a_stop_and_that_costs_propellant() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         burn_for_a_second(&mut world, P1, false);
         let moving = ship(&world, P1).velocity.length();
         let before = ship(&world, P1).propellant;
@@ -849,7 +865,7 @@ mod tests {
     fn the_speed_limit_follows_braking_ability() {
         let top_speed = |boost: bool, cargo: f64| {
             let mut world = world();
-            world.add_player(P1);
+            join(&mut world, P1);
             ship_mut(&mut world, P1).cargo.iron = cargo;
             ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
             world.set_input(P1, input(Vec3([0.0, 1.0, 0.0]), boost));
@@ -868,7 +884,7 @@ mod tests {
     #[test]
     fn with_the_assist_off_momentum_carries() {
         let mut world = world();
-        world.add_player(P1);
+        join(&mut world, P1);
         ship_mut(&mut world, P1).position = DVec3::new(-1500.0, 0.0, 0.0);
         world.set_assist(P1, false);
         let raw = |thrust: [f64; 3]| input(Vec3(thrust), false);

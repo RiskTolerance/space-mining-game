@@ -2,12 +2,14 @@
 //!
 //! The pilot flies; the cutter runs the mining laser. A player alone in a tug
 //! works both, until an autopilot can cover the empty seat. Tugs belong to
-//! the crew, not to a player: they exist from the start, wait stowed in the
-//! mothership's cargo bay while nobody is aboard, and keep their hold and
-//! tally through crew changes.
+//! the crew, not to a player: they exist from the start, wait docked in the
+//! mothership's bay while nobody is aboard, and keep their hold and tally
+//! through crew changes.
 
 use glam::{DQuat, DVec3};
 
+use super::Mothership;
+use super::docking::Dock;
 use super::mining::{JobSite, ScanSite};
 use crate::game::cutter::{self, Cutter, Head};
 use crate::protocol::{Blocked, EntityId, PlayerId, Seat, ShipState, Tonnes};
@@ -54,8 +56,15 @@ pub(super) struct Ship {
     pub(super) blocked: Option<Blocked>,
     /// Where the spot sat last tick.
     pub(super) spot: Option<DVec3>,
-    /// Stowed in the cargo bay: carried by the mothership, not flown.
-    pub(super) docked: bool,
+    /// Flying, or held by its berth in the mothership's bay.
+    pub(super) dock: Dock,
+    /// The velocity a launched tug's push left it with. The flight computer
+    /// holds it until the pilot takes the stick or the tug is out of the bay.
+    pub(super) drift: Option<DVec3>,
+    /// How far into the Meridian's hull margin the tug may sit, m. A berth is
+    /// closer to the bay's walls than a flying tug gets, so a launched tug
+    /// has some until it's clear of them.
+    pub(super) hull_slack: f64,
 }
 
 impl Ship {
@@ -83,7 +92,9 @@ impl Ship {
             beam_on: false,
             blocked: None,
             spot: None,
-            docked: true,
+            dock: Dock::Docked,
+            drift: None,
+            hull_slack: 0.0,
         }
     }
 
@@ -138,7 +149,7 @@ impl Ship {
         }
     }
 
-    pub(super) fn state(&self, id: EntityId, dock: DVec3) -> ShipState {
+    pub(super) fn state(&self, id: EntityId, ms: &Mothership) -> ShipState {
         ShipState {
             id,
             tug: self.tug,
@@ -147,14 +158,14 @@ impl Ship {
             cargo: self.cargo,
             propellant: self.propellant,
             delta_v: self.delta_v(),
-            propellant_home: self.propellant_home(dock),
+            propellant_home: self.propellant_home(ms.dock_centre()),
             assist: self.assist,
             speed_limit: self.speed_limit(),
             haul: self.haul,
             delivered: self.delivered,
             cutting: self.cutter_state(),
             catch: None,
-            docked: self.docked,
+            dock: ms.dock_phase(self),
         }
     }
 }

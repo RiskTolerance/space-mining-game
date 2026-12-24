@@ -6,6 +6,7 @@ import { Quaternion, Vector3 } from "three";
 import { Attitude } from "./game/attitude";
 import { controls, holder, otherSeat, SEATS } from "./game/crew";
 import { CutterInput, type CutterSettings, settingsChanged } from "./game/cutter";
+import { held } from "./game/dock";
 import { AsteroidField } from "./game/field";
 import { totalTonnes } from "./game/resources";
 import { type Frame, SnapshotBuffer } from "./game/snapshots";
@@ -26,7 +27,7 @@ import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
 import { CATCH_NEAR } from "./ui/cutting";
-import { buildMarkers } from "./ui/markers";
+import { buildMarkers, type MarkerInput } from "./ui/markers";
 import { bloomLevel, renderPixels } from "./ui/settings";
 import { Ui } from "./ui/state.svelte";
 
@@ -114,7 +115,7 @@ let lastCutterAt = -Infinity;
 
 /** Which controls the local player works this frame. */
 interface Control {
-  /** Aboard a tug that's out of the bay. */
+  /** Aboard a tug that the Meridian isn't holding. */
   flying: boolean;
   /** The flight keys fly: sitting in the pilot seat. */
   pilot: boolean;
@@ -292,6 +293,7 @@ view.start((dt, now) => {
   const switchSeat = keys.wasPressed("Tab");
   const changeTug = keys.wasPressed("KeyT");
   const toggleAssist = keys.wasPressed("KeyX");
+  const launchKey = keys.wasPressed("KeyL");
   const scanKey = keys.wasPressed("KeyF");
   const pick = ["Digit1", "Digit2", "Digit3"].findIndex((code) => keys.wasPressed(code));
   const toggleAuto = keys.wasPressed("KeyC");
@@ -311,7 +313,8 @@ view.start((dt, now) => {
   const ownShip = me ? frame?.entities.find((e) => e.id === me.ship) : undefined;
   const mothership = frame?.entities.find((e) => e.kind === "mothership");
   const mission = frame?.mission ?? null;
-  const flying = myShip !== null && !myShip.docked && ownShip !== undefined;
+  const berthed = myShip === null || held(myShip.dock);
+  const flying = !berthed && ownShip !== undefined;
   const canPilot = me !== null && myShip !== null && controls(myShip, me.id, "pilot");
   const canCut = me !== null && myShip !== null && controls(myShip, me.id, "cutter");
   // The seat you sit in decides your keys: a solo player in the cutter seat
@@ -325,6 +328,7 @@ view.start((dt, now) => {
     // The tug holds the setting, so this works from whatever is in force now.
     connection.send({ type: "assist", on: !myShip.assist });
   }
+  if (launchKey && canPilot && myShip?.dock === "docked") connection.send({ type: "launch" });
   if (me && switchSeat) {
     connection.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
   }
@@ -340,16 +344,17 @@ view.start((dt, now) => {
   const seatKey = me && ownShip ? `${me.ship}:${me.seat}` : "";
   if (seatKey !== lastSeatKey) attitude.reset();
   if (ownShip && rules) {
-    if (!snapshots.latestOrientation(ownShip.id, serverAttitude)) {
+    if (berthed || !snapshots.latestOrientation(ownShip.id, serverAttitude)) {
       serverAttitude.copy(ownShip.orientation);
     }
-    attitude.update(dt, serverAttitude, intent.thrust, intent.aim, myShip?.docked ?? true, rules);
+    attitude.update(dt, serverAttitude, intent.thrust, intent.aim, berthed, rules);
     ownShip.orientation.copy(attitude.orientation);
   }
   if (seatKey !== lastSeatKey) {
     lastSeatKey = seatKey;
     if (ownShip) look.reset(ownShip.orientation);
   }
+  if (berthed && ownShip) look.ride(ownShip.orientation);
   const mouse = pointer.take();
   look.update(
     mouse.dx * MOUSE_SENSITIVITY,
@@ -436,15 +441,20 @@ view.start((dt, now) => {
   const events = snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, blockResources);
 
-  let dock: { position: Vector3; distance: number } | null = null;
-  if (mothership && rules && ownShip) {
-    const position = new Vector3()
-      .fromArray(rules.dockOffset)
-      .applyQuaternion(mothership.orientation)
-      .add(mothership.position);
+  // The way home: to the delivery zone, then to our tug's own berth.
+  let dock: MarkerInput["dock"] = null;
+  if (mothership && rules && ownShip && myShip) {
+    const inWorld = (local: Vec3) =>
+      new Vector3()
+        .fromArray(local)
+        .applyQuaternion(mothership.orientation)
+        .add(mothership.position);
+    const zone = inWorld(rules.dockOffset);
+    const berth = rules.berths[myShip.tug];
     dock = {
-      position,
-      distance: Math.max(position.distanceTo(ownShip.position) - rules.dockRange, 0),
+      phase: myShip.dock,
+      position: myShip.dock === "out" || !berth ? zone : inWorld(berth),
+      distance: Math.max(zone.distanceTo(ownShip.position) - rules.dockRange, 0),
     };
   }
 
@@ -497,7 +507,7 @@ view.start((dt, now) => {
     dock: flying ? dock : null,
     dockUrgent: hauling || mission?.phase === "recall",
     tugs: ships
-      .filter((s) => s.id !== ownShipId && !s.docked)
+      .filter((s) => s.id !== ownShipId && !held(s.dock))
       .flatMap((s) => {
         const entity = frame?.entities.find((e) => e.id === s.id);
         return entity ? [{ tug: s.tug, position: entity.position }] : [];

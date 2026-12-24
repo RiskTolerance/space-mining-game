@@ -1,8 +1,10 @@
 import type { Vector3 } from "three";
 
 import { tugName } from "../game/crew";
+import { dockReadout } from "../game/dock";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import type { Target } from "../game/targeting";
+import type { DockPhase } from "../net/protocol/DockPhase";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
 import type { ScreenPoint, View } from "../render/view";
@@ -34,8 +36,11 @@ export interface MarkerInput {
   spot: { position: Vector3; rock: EntityId | null; live: boolean } | null;
   /** Where despin pulses should land (world). */
   despinAim: Vector3 | null;
-  /** Delivery zone centre (world) and how far the ship is from its edge. */
-  dock: { position: Vector3; distance: number } | null;
+  /**
+   * Where to go to dock (world): the delivery zone's centre, or our tug's own
+   * berth once it's alongside. `distance` is to the zone's edge, m.
+   */
+  dock: { phase: DockPhase; position: Vector3; distance: number } | null;
   /** Make the dock marker loud: hold full, or the crew is recalled. */
   dockUrgent: boolean;
   /** Other tugs out in the belt, to tag. */
@@ -67,9 +72,9 @@ export function buildMarkers(view: View, input: MarkerInput): MarkerView {
           ...clampToEdge(view.project(input.dock.position), w, h),
           urgent: input.dockUrgent,
           label:
-            input.dock.distance <= 0
-              ? "Meridian · alongside"
-              : `Meridian bay · ${formatDistance(input.dock.distance)}`,
+            input.dock.phase === "out"
+              ? `Meridian bay · ${formatDistance(input.dock.distance)}`
+              : `Meridian · ${dockReadout(input.dock.phase, null)}`,
         }
       : null,
     tags: tags(view, input),

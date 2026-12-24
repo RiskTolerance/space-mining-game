@@ -1,10 +1,9 @@
 //! Players and their seats: joining, leaving, and changing seat or tug.
 
-use glam::DVec3;
-
+use super::docking::Dock;
 use super::ship::Ship;
 use super::{MAX_PLAYERS, World};
-use crate::protocol::{EntityId, MissionPhase, PlayerId, Seat};
+use crate::protocol::{DockPhase, EntityId, PlayerId, Seat};
 
 #[derive(Clone, Copy)]
 pub(super) struct Player {
@@ -71,8 +70,8 @@ impl World {
         } else {
             let (here, there) = (&self.ships[&p.ship], &self.ships[&ship]);
             if there.seat(seat).is_some()
-                || !self.mothership.has_alongside(here)
-                || !self.mothership.has_alongside(there)
+                || self.mothership.dock_phase(here) == DockPhase::Out
+                || self.mothership.dock_phase(there) == DockPhase::Out
             {
                 return false;
             }
@@ -85,29 +84,23 @@ impl World {
         true
     }
 
-    /// Puts `player` in an empty `seat`. A stowed tug that was empty launches,
-    /// unless the crew is already being recalled or the level is over.
+    /// Puts `player` in an empty `seat`. The tug stays where it is: a docked
+    /// one waits in its berth for its pilot to launch.
     fn board(&mut self, player: PlayerId, ship: EntityId, seat: Seat) {
-        let launch = self.mission.phase == MissionPhase::Mining;
         let Some(tug) = self.ships.get_mut(&ship) else { return };
-        let was_empty = !tug.is_crewed();
         *tug.seat_mut(seat) = Some(player);
         let solo = tug.solo();
         tug.set_auto(solo);
-        if was_empty && tug.docked && launch {
-            (tug.position, tug.orientation) = self.mothership.launch_point(tug.tug);
-            tug.velocity = DVec3::ZERO;
-            tug.docked = false;
-        }
     }
 
     /// Frees `player`'s seat. A tug left empty alongside the mothership is
-    /// stowed, hold and all. One left out in the belt stays there, its flight
-    /// computer braking it to a stop, until someone boards it or the
-    /// mothership reels it in for the burn: leaving is no free trip home.
+    /// docked, hold and all (one its berth is drawing in gets there by
+    /// itself). One left out in the belt stays there, its flight computer
+    /// braking it to a stop, until someone boards it or the mothership reels
+    /// it in for the burn: leaving is no free trip home.
     fn leave_seat(&mut self, player: PlayerId, ship: EntityId, seat: Seat) {
         let Some(tug) = self.ships.get(&ship) else { return };
-        let alongside = self.mothership.has_alongside(tug);
+        let alongside = self.mothership.dock_phase(tug) == DockPhase::Alongside;
         let tug = self.ships.get_mut(&ship).expect("checked above");
         if tug.seat(seat) == Some(player) {
             *tug.seat_mut(seat) = None;
@@ -116,7 +109,7 @@ impl World {
             tug.set_auto(solo);
         }
         if !tug.is_crewed() && alongside {
-            tug.docked = true;
+            tug.dock = Dock::Docked;
         }
     }
 }
@@ -125,9 +118,9 @@ impl World {
 mod tests {
     use glam::DVec3;
 
+    use super::*;
     use crate::game::world::TUG_COUNT;
     use crate::game::world::test_support::*;
-    use crate::protocol::{PlayerId, Seat};
 
     #[test]
     fn players_fill_one_tug_before_the_next_and_the_crew_is_capped() {
@@ -166,7 +159,11 @@ mod tests {
         world.add_player(P2);
         let first = tug_of(&world, P1);
         let second = other_tug(&world, P1);
-        assert!(world.ships[&second].docked, "an empty tug waits in the bay");
+        assert_eq!(
+            world.mothership.dock_phase(&world.ships[&second]),
+            DockPhase::Docked,
+            "an empty tug waits in the bay"
+        );
 
         assert!(world.take_seat(P2, first, Seat::Pilot));
         assert_eq!((world.ships[&first].pilot, world.ships[&first].cutter), (Some(P2), Some(P1)));
@@ -174,10 +171,11 @@ mod tests {
 
         assert!(world.take_seat(P2, second, Seat::Pilot), "at the mothership, the free tug can be boarded");
         assert_eq!(tug_of(&world, P2), second);
-        assert!(!world.ships[&second].docked, "boarding an empty tug launches it");
+        assert_eq!(dock_phase(&world, P2), DockPhase::Docked, "it stays in its berth until its pilot launches");
         assert_eq!(world.ships[&first].pilot, None);
 
         // Out in the belt, nobody changes tugs.
+        fly_out(&mut world, P2);
         ship_mut(&mut world, P2).position = DVec3::new(-1500.0, 0.0, 0.0);
         assert!(!world.take_seat(P1, second, Seat::Cutter));
         assert_eq!(tug_of(&world, P1), first);

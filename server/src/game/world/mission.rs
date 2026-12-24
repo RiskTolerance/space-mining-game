@@ -4,11 +4,11 @@
 use glam::{DQuat, DVec3};
 
 use super::World;
+use super::docking::Dock;
 use super::ship::PROPELLANT_CAPACITY;
 use crate::game::field::{self, Rng};
-use crate::game::meridian::LAYOUT;
 use crate::game::rocks::{self, Rocks};
-use crate::protocol::{MissionPhase, MissionState, Resource, Tonnes};
+use crate::protocol::{DockPhase, MissionPhase, MissionState, Resource, Tonnes};
 
 const BASE_QUOTA: Tonnes = Tonnes { ice: 1200.0, iron: 900.0, platinum: 240.0 };
 const RECALL_TIME: f64 = 90.0;
@@ -46,7 +46,8 @@ impl Mission {
         Resource::ALL.iter().all(|&r| self.delivered[r] >= self.required[r])
     }
 
-    pub(super) fn accepts_cargo(&self) -> bool {
+    /// Before the departure: tugs launch, holds unload and the level's time counts.
+    pub(super) fn on_station(&self) -> bool {
         matches!(self.phase, MissionPhase::Mining | MissionPhase::Recall)
     }
 
@@ -71,7 +72,7 @@ impl World {
             if *empty >= EMPTY_RESET_TIME && self.mission.elapsed > 0.0 {
                 self.start_level();
             }
-        } else if self.mission.accepts_cargo() {
+        } else if self.mission.on_station() {
             self.mission.elapsed += dt;
         }
     }
@@ -119,11 +120,7 @@ impl World {
             ship.thrust = DVec3::ZERO;
             ship.boost = false;
             ship.throttle = 0.0;
-            ship.velocity = DVec3::ZERO;
-            ship.docked = !ship.is_crewed();
-            if !ship.docked {
-                (ship.position, ship.orientation) = self.mothership.launch_point(ship.tug);
-            }
+            ship.dock = Dock::Docked;
         }
         self.carry_docked_ships();
         if self.players.is_empty() {
@@ -148,20 +145,17 @@ impl World {
                 }
             }
             MissionPhase::Recall => {
-                let dock = self.mothership.dock_centre();
-                for ship in self.ships.values_mut() {
-                    if ship.position.distance(dock) <= LAYOUT.dock_range {
-                        ship.docked = true;
-                    }
-                }
-                // Only crewed tugs are waited for; an empty one can't fly itself home.
-                let aboard = self.ships.values().filter(|s| s.is_crewed()).all(|s| s.docked);
+                // Only crewed tugs are waited for; an empty one can't fly
+                // itself home. The delivery zone is near enough: the tug
+                // needn't be in its berth.
+                let ms = &self.mothership;
+                let aboard = self.ships.values().filter(|s| s.is_crewed()).all(|s| ms.dock_phase(s) != DockPhase::Out);
                 if (aboard && !self.players.is_empty()) || expired {
                     // Anyone still out gets reeled in; nobody is left behind.
                     // Unloading stops once the burn starts, so whatever is
                     // still in a hold is delivered now rather than lost.
                     for ship in self.ships.values_mut() {
-                        ship.docked = true;
+                        ship.dock = Dock::Docked;
                         for r in Resource::ALL {
                             ship.delivered[r] += ship.haul[r];
                             m.delivered[r] += ship.haul[r];
@@ -231,7 +225,7 @@ mod tests {
         steps(&mut world, 1.0);
         assert_eq!(world.mission.phase, MissionPhase::Departing, "the empty tug doesn't hold up the burn");
         let s = &world.ships[&abandoned];
-        assert!(s.docked, "it is reeled in for the burn");
+        assert_eq!(world.mothership.dock_phase(s), DockPhase::Docked, "it is reeled in for the burn");
         assert_eq!(s.cargo, Tonnes::default());
         assert!((s.delivered.iron - 7.0).abs() < 1e-9, "and its hold delivered");
     }
@@ -249,12 +243,15 @@ mod tests {
         ship_mut(&mut world, P2).position = DVec3::new(-300.0, 0.0, 0.0);
         steps(&mut world, 1.0);
         assert_eq!(world.mission.phase, MissionPhase::Recall);
-        assert!(ship(&world, P1).docked, "a tug in the zone during recall is aboard");
-        assert!(!ship(&world, P2).docked);
+        assert_eq!(dock_phase(&world, P1), DockPhase::Alongside);
+        assert_eq!(dock_phase(&world, P2), DockPhase::Out);
+        steps(&mut world, 1.0);
+        assert_eq!(world.mission.phase, MissionPhase::Recall, "the recall waits for the tug that's out");
 
         park_at_dock(&mut world, P2);
         world.step(DT);
-        assert_eq!(world.mission.phase, MissionPhase::Departing, "everyone aboard: leave");
+        assert_eq!(world.mission.phase, MissionPhase::Departing, "a tug in the zone is near enough: leave");
+        assert_eq!((dock_phase(&world, P1), dock_phase(&world, P2)), (DockPhase::Docked, DockPhase::Docked));
 
         let start = world.mothership.position;
         steps(&mut world, DEPART_TIME + 0.1);
@@ -269,7 +266,7 @@ mod tests {
         assert!(world.take_field_reset(), "a new level sends a new field");
         assert!(world.rocks.parent(first_rock).is_none(), "the new field has new ids");
         assert_eq!(world.mothership.position, DVec3::ZERO);
-        assert!(!ship(&world, P1).docked, "crewed tugs launch again");
+        assert_eq!(dock_phase(&world, P1), DockPhase::Docked, "crews start each level in their berths");
         assert_eq!(ship(&world, P1).delivered, Tonnes::default());
     }
 
@@ -286,7 +283,7 @@ mod tests {
 
         steps(&mut world, RECALL_TIME + 1.5);
         assert_eq!(world.mission.phase, MissionPhase::Departing);
-        assert!(world.ships.values().all(|s| s.docked));
+        assert!(world.ships.values().all(|s| world.mothership.dock_phase(s) == DockPhase::Docked));
         assert_eq!(ship(&world, P2).cargo, Tonnes::default(), "a reeled-in hold is delivered, not lost");
         assert!((ship(&world, P2).delivered.ice - 10.0).abs() < 1e-9);
     }

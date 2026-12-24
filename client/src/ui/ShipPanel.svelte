@@ -1,5 +1,6 @@
 <script lang="ts">
   import { controls } from "../game/crew";
+  import { dockReadout } from "../game/dock";
   import {
     formatDistance,
     formatTonnes,
@@ -51,9 +52,16 @@
 
   /** The one line that tells this seat what to do next. */
   const status = $derived.by((): { text: string; tone: "active" | "ready" | "warn" | "idle" } => {
-    const inDock = dockDistance !== null && dockDistance <= 0;
     const c = ship.cutting;
     const flies = pilot && seat === "pilot";
+    if (ship.dock === "docked") {
+      return pilot
+        ? { text: "Docked · L to launch", tone: "ready" }
+        : { text: "Docked · your pilot launches", tone: "idle" };
+    }
+    if (ship.dock === "berthing") {
+      return { text: "Berthing · the Meridian is drawing the tug in", tone: "active" };
+    }
     if (ship.propellant <= 0) {
       return { text: "Tanks dry · cold gas only · crawl back to the Meridian", tone: "warn" };
     }
@@ -96,7 +104,9 @@
       }[block.check];
       return { text: `Block · ${why}`, tone: block.check === "ready" ? "ready" : "idle" };
     }
-    if (inDock && load > 0) return { text: "Unloading into the Meridian", tone: "active" };
+    if (ship.dock === "alongside" && load > 0) {
+      return { text: "Unloading into the Meridian", tone: "active" };
+    }
     if (load >= capacity - 1e-6) {
       return { text: "Hold full · return to the Meridian's bay", tone: "warn" };
     }
@@ -132,6 +142,12 @@
             text: `${name} · ${formatDistance(target.distance)} out · your pilot closes to ${range} m`,
             tone: "idle",
           };
+    }
+    if (ship.dock === "alongside" && flies) {
+      return {
+        text: `Alongside · fly into the bay under ${rules.berthSpeed} m/s to dock`,
+        tone: "idle",
+      };
     }
     return { text: "Look at an asteroid to target it", tone: "idle" };
   });
@@ -213,11 +229,7 @@
     <span>
       <span class="label text-dim">Cargo bay</span>
       <span class="font-mono text-xs tabular-nums">
-        {dockDistance === null
-          ? "—"
-          : dockDistance <= 0
-            ? "alongside"
-            : formatDistance(dockDistance)}
+        {dockReadout(ship.dock, dockDistance)}
       </span>
     </span>
   </div>

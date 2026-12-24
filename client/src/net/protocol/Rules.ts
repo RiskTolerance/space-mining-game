@@ -56,6 +56,16 @@ dockOffset: Vec3,
  */
 dockRange: number, 
 /**
+ * Where each tug's berth holds it, by tug number, in the mothership's
+ * local frame.
+ */
+berths: Array<Vec3>, 
+/**
+ * A berth catches its own tug in the bay below this speed, relative to
+ * the mothership, m/s.
+ */
+berthSpeed: number, 
+/**
  * How quickly a tug swings onto its pilot's line of sight (1/s): each
  * second it closes all but `exp(-turn_rate)` of the angle that's left.
  */

@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -89,9 +89,13 @@ pub enum ClientMsg {
     /// pilot seat changes hands. `ShipState::assist` shows what's in force.
     Assist { on: bool },
     /// Move to a seat: the other seat in your own tug (swapping with whoever
-    /// sits there), or a free seat in the other tug while both tugs are at
-    /// the mothership. Refused otherwise.
+    /// sits there), or a free seat in the other tug while neither tug is
+    /// [`DockPhase::Out`]. Refused otherwise.
     TakeSeat { ship: EntityId, seat: Seat },
+    /// Leave the berth: the Meridian releases a docked tug with a gentle push
+    /// out of the bay. Only counts from whoever works the pilot's controls,
+    /// and not once the Meridian is departing.
+    Launch,
 }
 
 /// Server → client.
@@ -200,6 +204,12 @@ pub struct Rules {
     pub dock_offset: Vec3,
     /// Radius of the delivery zone. Cargo unloads automatically inside it.
     pub dock_range: f64,
+    /// Where each tug's berth holds it, by tug number, in the mothership's
+    /// local frame.
+    pub berths: Vec<Vec3>,
+    /// A berth catches its own tug in the bay below this speed, relative to
+    /// the mothership, m/s.
+    pub berth_speed: f64,
     /// How quickly a tug swings onto its pilot's line of sight (1/s): each
     /// second it closes all but `exp(-turn_rate)` of the angle that's left.
     pub turn_rate: f64,
@@ -318,9 +328,25 @@ pub struct ShipState {
     pub cutting: CutterState,
     /// The free block nearest the cargo deck's catch point, within 100 m.
     pub catch: Option<CatchState>,
-    /// Stowed in the mothership's cargo bay: not drawn or flown. Empty tugs
-    /// are always stowed, and everyone is during departure.
-    pub docked: bool,
+    /// Where the tug is with the mothership. An empty tug left alongside is
+    /// docked, and so is everyone during departure.
+    pub dock: DockPhase,
+}
+
+/// Where a tug is with the mothership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DockPhase {
+    /// Away from the Meridian.
+    Out,
+    /// Flying inside the delivery zone.
+    Alongside,
+    /// The tug's berth has caught the tug and is drawing it in. Nobody flies
+    /// the tug.
+    Berthing,
+    /// The tug is in its berth, until its pilot launches.
+    Docked,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -826,6 +852,7 @@ mod tests {
             decode_text(r#"{"type":"takeSeat","ship":3,"seat":"cutter"}"#).unwrap(),
             ClientMsg::TakeSeat { ship: EntityId(3), seat: Seat::Cutter }
         );
+        assert_eq!(decode_text(r#"{"type":"launch"}"#).unwrap(), ClientMsg::Launch);
         assert!(decode_text(r#"{"type":"nope"}"#).is_err());
         assert!(decode(&Message::Ping(Default::default())).is_none(), "control frames carry no message");
     }
@@ -854,6 +881,8 @@ mod tests {
                 fine_pointing_accel: 0.15,
                 dock_offset: Vec3([0.0, 0.0, 10.0]),
                 dock_range: 40.0,
+                berths: vec![Vec3([1.0, 2.0, 3.0])],
+                berth_speed: 5.0,
                 turn_rate: 4.0,
                 min_thrust_to_turn: 0.05,
             },
@@ -868,7 +897,7 @@ mod tests {
                 r#""catchPoint":[2.5,0.0,0.0],"catchReach":3.0,"catchSpeed":0.5,"catchTipSpeed":0.25,"#,
                 r#""finePointingAccel":0.15,"#,
                 r#""dockOffset":[0.0,0.0,10.0],"#,
-                r#""dockRange":40.0,"turnRate":4.0,"minThrustToTurn":0.05}}"#
+                r#""dockRange":40.0,"berths":[[1.0,2.0,3.0]],"berthSpeed":5.0,"turnRate":4.0,"minThrustToTurn":0.05}}"#
             )
         );
 

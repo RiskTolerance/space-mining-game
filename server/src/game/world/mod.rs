@@ -10,13 +10,15 @@
 //! - `ship.rs`: a tug's state, mass and seats;
 //! - `crew.rs`: players joining, leaving and changing seats;
 //! - `flight.rs`: thrust, turning and collisions with the hull;
-//! - `docking.rs`: the delivery zone, the berths, unloading and refuelling;
+//! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
 //! - `mission.rs`: starting a level, the quotas and the mission phases.
 //!
 //! A system adds its state as a field of `World` (or of `Ship`, one per tug),
 //! its tick as a method called from [`World::step`], and what clients see of
-//! it in [`World::snapshot`].
+//! it in [`World::snapshot`]. `Mothership::dock_phase` says where a tug is
+//! with the Meridian; a system that flies or works a tug skips one whose
+//! berth holds it (`Ship::held`).
 
 mod crew;
 mod docking;
@@ -40,6 +42,7 @@ use crate::protocol::{
     LandmarkShape, LandmarkState, MiningEvent, PlayerId, PlayerState, Rules, ServerMsg, ShipScan, Tonnes,
 };
 use crew::Player;
+use docking::BERTH_SPEED;
 pub use flight::Controls;
 use flight::{MIN_THRUST_TO_TURN, TURN_RATE};
 use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
@@ -152,6 +155,8 @@ impl World {
             fine_pointing_accel: rocks::FINE_POINTING_ACCEL,
             dock_offset: LAYOUT.dock_centre.into(),
             dock_range: LAYOUT.dock_range,
+            berths: LAYOUT.berths.iter().map(|berth| berth.position.into()).collect(),
+            berth_speed: BERTH_SPEED,
             turn_rate: TURN_RATE,
             min_thrust_to_turn: MIN_THRUST_TO_TURN,
         }
@@ -168,6 +173,7 @@ impl World {
         self.events.clear();
 
         self.keep_time(dt);
+        self.work_berths(dt);
         self.fly_ships(dt);
         self.cut(dt);
         self.move_rocks(dt);
@@ -226,7 +232,7 @@ impl World {
             .ships
             .iter()
             .map(|(&id, ship)| {
-                let mut state = ship.state(id, dock);
+                let mut state = ship.state(id, ms);
                 state.catch = self.catch_state(id, ship);
                 if let Some(parent) = ship.job_site.and_then(|site| self.rocks.parent(site.rock)) {
                     state.cutting.station_accel = parent.station_accel(ship.laser.readout().standoff);
