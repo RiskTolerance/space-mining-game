@@ -6,10 +6,9 @@ use glam::{DQuat, DVec3};
 
 use super::World;
 use super::docking::Dock;
-use super::ship::PROPELLANT_CAPACITY;
-use super::window::{new_expedition, open_window};
+use super::window::{STOP, begin_stop, new_expedition};
 use crate::game::burn_window::BurnWindow;
-use crate::game::campaign::Lines;
+use crate::game::campaign::{Lines, Phase};
 use crate::game::field::{self, Rng};
 use crate::game::rocks::{self, Rocks};
 use crate::protocol::{DepartureState, MissionPhase, Tonnes, WaitRecord};
@@ -102,7 +101,12 @@ impl World {
         ms.orientation = DQuat::IDENTITY;
         ms.throttle = 0.0;
 
-        self.mission = Mission::new(open_window(&mut self.campaign, self.quota_scale));
+        if self.campaign.phase() != Phase::Shop {
+            self.campaign = new_expedition();
+        }
+        self.campaign.visit(STOP);
+        self.mission = Mission::new(BurnWindow::new(begin_stop(&mut self.campaign, self.quota_scale)));
+        self.fit_out();
         // A Meridian that comes late finds the swarm already wider.
         self.spread_belt([1.0, self.mission.window.spread()]);
 
@@ -110,7 +114,7 @@ impl World {
             ship.cargo = Tonnes::default();
             ship.deck.clear();
             ship.haul = Tonnes::default();
-            ship.propellant = PROPELLANT_CAPACITY;
+            ship.fill_tanks();
             ship.delivered = Tonnes::default();
             ship.thrust = DVec3::ZERO;
             ship.boost = false;

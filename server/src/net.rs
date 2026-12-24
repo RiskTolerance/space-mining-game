@@ -143,6 +143,16 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                 Ok(ClientMsg::ProposeWait { days }) => game.send(Command::ProposeWait { player_id, days }).await,
                 Ok(ClientMsg::VoteWait { yes }) => game.send(Command::VoteWait { player_id, yes }).await,
                 Ok(ClientMsg::VoteLeave { yes }) => game.send(Command::VoteLeave { player_id, yes }).await,
+                // The shop's messages have no handler in the game loop yet.
+                Ok(
+                    msg @ (ClientMsg::BuyUpgrade { .. }
+                    | ClientMsg::BuySpare { .. }
+                    | ClientMsg::QueueResearch { .. }
+                    | ClientMsg::MoveResearch { .. }
+                    | ClientMsg::UnqueueResearch { .. }
+                    | ClientMsg::VoteStart { .. }
+                    | ClientMsg::VoteNewExpedition { .. }),
+                ) => warn!(player = player_id.0, ?msg, "the shop isn't built yet"),
                 Ok(ClientMsg::Active) => game.send(Command::Active { player_id }).await,
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }

@@ -134,6 +134,7 @@ describe("what leaving means", () => {
     const line = { floor: 0, target: 0, held: 0, standing: "metTarget" as const };
     const leave: DepartureState = {
       reason: "voted",
+      researched: [],
       day: 10,
       waited: 10,
       shieldLoan: 75,

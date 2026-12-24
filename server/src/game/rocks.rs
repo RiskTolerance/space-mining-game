@@ -46,7 +46,8 @@ use super::shapes;
 use crate::protocol::{EntityId, Resource};
 
 // Catching.
-/// A tug nets a block only below this speed relative to it (decided, core loop §4).
+/// A stock tug nets a block only below this speed relative to it (decided,
+/// core loop §4). The shop's catch cone raises it ([`TugView::catch_speed`]).
 pub const CATCH_SPEED: f64 = 0.5; // m/s
 /// ...and only while the block's far corners turn slower than this. Contact
 /// above about 1 m/s is a crash (research README), so the worst corner
@@ -423,7 +424,7 @@ pub enum Catch {
     /// Heavier than the room left in the hold.
     NoRoom,
     OutOfReach,
-    /// Moving at `CATCH_SPEED` or more relative to the tug.
+    /// Moving at the tug's catch speed or more relative to it.
     TooFast,
     /// Its corners turn at `CATCH_TIP_SPEED` or more.
     Tumbling,
@@ -501,7 +502,7 @@ impl Block {
             Catch::NoRoom
         } else if tug.catch_point.distance(self.position) > self.radius() + CATCH_REACH {
             Catch::OutOfReach
-        } else if (self.velocity - tug.velocity).length() >= CATCH_SPEED {
+        } else if (self.velocity - tug.velocity).length() >= tug.catch_speed {
             Catch::TooFast
         } else if self.tip_speed() >= CATCH_TIP_SPEED {
             Catch::Tumbling
@@ -604,6 +605,8 @@ pub struct TugView {
     pub catch_point: DVec3,
     /// Tonnes of room left in the hold, with towed blocks already counted.
     pub hold_space: f64,
+    /// The fastest a block may move relative to the tug and still be caught, m/s.
+    pub catch_speed: f64,
 }
 
 /// A free block striking a tug's hull.
@@ -1374,6 +1377,7 @@ mod tests {
             hull: &TEST_HULL,
             catch_point: position,
             hold_space: 60.0,
+            catch_speed: CATCH_SPEED,
         }
     }
 
@@ -1497,6 +1501,8 @@ mod tests {
         assert_eq!(block.catch_check(&TugView { hold_space: 10.0, ..tug_at(near, DVec3::ZERO) }), Catch::NoRoom);
         assert_eq!(block.catch_check(&tug_at(DVec3::X * 10.0, DVec3::ZERO)), Catch::OutOfReach);
         assert_eq!(block.catch_check(&tug_at(near, DVec3::X * CATCH_SPEED)), Catch::TooFast);
+        let netted = TugView { catch_speed: 2.0 * CATCH_SPEED, ..tug_at(near, DVec3::X * CATCH_SPEED) };
+        assert_eq!(block.catch_check(&netted), Catch::Ready, "a catch cone takes it faster");
         assert_eq!(block.catch_check(&tug_at(near, DVec3::X * 0.45)), Catch::Ready);
 
         let mut tumbling = block.clone();
@@ -1961,6 +1967,7 @@ mod seam_with_cutter {
             hull: &[],
             catch_point: b.position + DVec3::X * 2.0,
             hold_space: 60.0,
+            catch_speed: CATCH_SPEED,
         };
         assert_eq!(b.catch_check(&alongside), Catch::Tumbling, "a sloppy cut needs despinning");
 

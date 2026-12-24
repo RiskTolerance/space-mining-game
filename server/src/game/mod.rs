@@ -6,6 +6,7 @@
 //! client's outbound channel. No locks, and every state change happens at a
 //! tick boundary in arrival order.
 
+mod ballot;
 mod burn_window;
 mod campaign;
 #[cfg(test)]
@@ -16,6 +17,8 @@ mod maintenance;
 mod meridian;
 mod mid_belt;
 mod rocks;
+#[allow(dead_code)] // The game loop doesn't hand its saves over yet.
+mod saves;
 mod shapes;
 mod world;
 

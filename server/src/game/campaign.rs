@@ -43,21 +43,22 @@
 //!
 //! Design note: docs/design/systems/campaign.md.
 //!
-//! The world runs the stage plan, the departure and what one stop leaves for
-//! the next. The shop, research, spares, saves, the projection and the ending
-//! wait for their screens, so nothing outside this module's tests calls them.
-#![allow(dead_code)] // The shop, research, saves and ending aren't wired into the world yet.
+//! The world runs the stage plan, the departure, the shop, research, spares
+//! and saves (world/shop.rs and world/window.rs), with the mid belt's own
+//! prices (mid_belt.rs). The projection, the hurry, lost tugs, the final leg
+//! and the ending wait for the stops after stage 2, so nothing outside this
+//! module's tests calls them.
+#![allow(dead_code)] // The projection, the hurry, lost tugs, the final leg and the ending have no caller yet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Add, AddAssign, Index, IndexMut, Neg, Sub, SubAssign};
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::PlayerId;
-pub use crate::protocol::{Line, Standing};
+pub use crate::protocol::{CrewSlot, Line, ResearchId, Spare, Spares, Standing, UpgradeId};
 
 /// Bumped when a change to the campaign state would break old saves.
-pub const SAVE_VERSION: u32 = 3;
+pub const SAVE_VERSION: u32 = 4;
 
 // The voyage.
 /// Earth to the inner belt, before the first stage: 11.3 km/s in 300 days.
@@ -128,6 +129,10 @@ const COMFORT_MARGIN: f64 = 0.25;
 /// stock, so buying everything leaves one electronics spare for repairs.
 /// Nothing but drive thrust uses a superconductor.
 const STARTING_SPARES: Spares = Spares { laser_crystals: 3, electronics: 6, superconductors: 1 };
+/// What the Meridian's workshop can strip out of her own equipment over the
+/// whole voyage, for a crew that has run out: a last resort at a painful
+/// price. Tuning.
+const SALVAGE: Spares = Spares { laser_crystals: 2, electronics: 4, superconductors: 0 };
 /// Spare tug hulls in the bay. Tuning.
 const SPARE_TUGS: u32 = 2;
 /// t of nickel-iron to fit out a spare hull when a tug is lost. Tuning.
@@ -250,27 +255,8 @@ impl SubAssign for Lines {
     }
 }
 
-/// Parts the belt can't supply: rare-earth gain media, semiconductors and
-/// superconductors come only from the stock brought from Earth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Spare {
-    LaserCrystal,
-    Electronics,
-    Superconductor,
-}
-
 impl Spare {
     pub const ALL: [Spare; 3] = [Spare::LaserCrystal, Spare::Electronics, Spare::Superconductor];
-}
-
-/// A count of each spare.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Spares {
-    pub laser_crystals: u32,
-    pub electronics: u32,
-    pub superconductors: u32,
 }
 
 impl Spares {
@@ -544,29 +530,6 @@ pub enum Head {
     Micron3,
 }
 
-/// The shop's upgrades, in shop order: the tugs, then the Meridian.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UpgradeId {
-    Cutter400,
-    Cutter1000,
-    Head2um,
-    Head3um,
-    Optics,
-    HeatSink,
-    CatchNet,
-    SealedHold,
-    Floodlights,
-    CabShielding,
-    TugTankage,
-    VolatilesStill,
-    Refinery1,
-    Refinery2,
-    DroneFlight,
-    DriveThrust,
-    ShieldJacket,
-}
-
 impl UpgradeId {
     pub const ALL: [UpgradeId; 17] = [
         UpgradeId::Cutter400,
@@ -708,8 +671,8 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Head2um,
         name: "2 µm head",
         part: Part::Tug,
-        summary: "Clean kerfs in ice, and 50–120 N/MW of push on a freed block.",
-        trade_off: "Metal absorbs it poorly: swap back to the stock head for nickel-iron.",
+        summary: "Ice absorbs this light more than twice as well, so the tug cuts it in under half the time and frees whole blocks instead of shattering them. The tug fits the stock head again for metal by itself.",
+        trade_off: "A 2 µm laser wastes more of its power: 2.3 W of heat for each watt of beam, against 1.2 W. It also takes one of the few laser crystals.",
         cost: Cost {
             lines: Lines { nickel_iron: 50.0, pgm_ore: 45.0, ..Lines::ZERO },
             spares: Spares { laser_crystals: 1, ..Spares::NONE },
@@ -758,7 +721,7 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::CatchNet,
         name: "Catch cone and net",
         part: Part::Tug,
-        summary: "Catch freed blocks at up to 1 m/s, and scoop loose rubble.",
+        summary: "Catches freed blocks at up to 1 m/s.",
         trade_off: "2 t heavier per tug.",
         cost: Cost { lines: Lines { nickel_iron: 90.0, ..Lines::ZERO }, spares: Spares::NONE },
         requires: &[],
@@ -778,10 +741,10 @@ const UPGRADES: [Upgrade; 17] = [
     },
     Upgrade {
         id: UpgradeId::Floodlights,
-        name: "Floodlights and lidar",
+        name: "Lidar and floodlights",
         part: Part::Tug,
-        summary: "Floodlights, lidar and laser-spark assay out to 600 m, for the dark stages.",
-        trade_off: "The lamps draw 40 kW from the cutter's power budget while lit.",
+        summary: "Lidar and laser-spark assay read a rock's face from 600 m, so the crew can choose one without flying to it. The lamps are for the dark stops farther out.",
+        trade_off: "The lidar takes an electronics spare that a repair may need. The lamps stay off in the mid belt's sunlight; lit, they draw 40 kW from the cutter.",
         cost: Cost {
             lines: Lines { nickel_iron: 40.0, pgm_ore: 20.0, ..Lines::ZERO },
             spares: Spares { electronics: 1, ..Spares::NONE },
@@ -885,19 +848,6 @@ const UPGRADES: [Upgrade; 17] = [
         effects: &[Effect::Jacket(10.0), Effect::WaterPerLeg(1.04)],
     },
 ];
-
-/// The research projects: know-how rather than hardware. They cost in-world
-/// days, not stock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ResearchId {
-    Machining,
-    Carbonyl,
-    GlassFibre,
-    PulsedMode,
-    AdaptiveFocus,
-    DriveTuning,
-}
 
 impl ResearchId {
     pub const ALL: [ResearchId; 6] = [
@@ -1090,7 +1040,7 @@ impl Loadout {
             sealed_hold: false,
             hold_scale: 1.0,
             floodlight_kw: 0.0,
-            scan_range: 200.0, // tuning
+            scan_range: 100.0, // as far as the beam reaches
             radiation_scale: 1.0,
             propellant_scale: 1.0,
             exhaust_scale: 1.0,
@@ -1166,7 +1116,7 @@ impl Loadout {
 #[serde(rename_all = "camelCase")]
 pub struct ResearchOrder {
     pub research: ResearchId,
-    pub queued_by: PlayerId,
+    pub queued_by: CrewSlot,
 }
 
 /// The crew's research: what's known, the queue, and the days put in. Days
@@ -1496,7 +1446,7 @@ pub enum Phase {
 #[serde(rename_all = "camelCase")]
 pub struct Purchase {
     pub upgrade: UpgradeId,
-    pub buyer: PlayerId,
+    pub buyer: CrewSlot,
 }
 
 /// One stop, as it went.
@@ -1535,6 +1485,8 @@ pub struct Ledger {
     /// toward the next stop's lines from arrival, on every line.
     pub stock: Lines,
     pub spares: Spares,
+    /// Spares stripped out of the Meridian's own equipment so far.
+    pub salvaged: Spares,
     pub spare_tugs: u32,
     /// Metal and ore left below a target, owed at the next stop on top of its
     /// target. Each open gap degrades a system (see `Loadout`) until a stop
@@ -1592,6 +1544,15 @@ struct Leg {
     late_days: f64,
     /// Days early bought with water.
     hurry_days: f64,
+}
+
+/// What a stop started with that its own days change, so that the stop can be
+/// started again (`Campaign::restart_stage`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Arrival {
+    lab: Lab,
+    spares: Spares,
 }
 
 /// A departure waiting for the crew's failure choice.
@@ -1688,6 +1649,8 @@ pub struct Campaign {
     leg: Leg,
     /// The plan the current stage began with.
     active: Option<StagePlan>,
+    /// The lab and the spares as the current stage began.
+    arrival: Option<Arrival>,
     pending: Option<Pending>,
 }
 
@@ -1712,6 +1675,7 @@ impl Campaign {
             ledger: Ledger {
                 stock: Lines::ZERO,
                 spares: STARTING_SPARES,
+                salvaged: Spares::NONE,
                 spare_tugs: SPARE_TUGS,
                 gaps: Lines::ZERO,
                 shield_loan: 0.0,
@@ -1721,6 +1685,7 @@ impl Campaign {
             },
             leg: Leg { from: None, left_on_day: 0.0, opens: EARTH_LEG_DAYS, late_days: 0.0, hurry_days: 0.0 },
             active: None,
+            arrival: None,
             pending: None,
         }
     }
@@ -1746,7 +1711,7 @@ impl Campaign {
     }
 
     /// Who bought `id`, for the shop's cards.
-    pub fn buyer(&self, id: UpgradeId) -> Option<PlayerId> {
+    pub fn buyer(&self, id: UpgradeId) -> Option<CrewSlot> {
         self.ledger.history.iter().flat_map(|r| &r.bought).find(|p| p.upgrade == id).map(|p| p.buyer)
     }
 
@@ -1763,7 +1728,7 @@ impl Campaign {
     }
 
     /// Who queued `id`, queued or known, for the research panel.
-    pub fn queued_by(&self, id: ResearchId) -> Option<PlayerId> {
+    pub fn queued_by(&self, id: ResearchId) -> Option<CrewSlot> {
         self.lab.known.iter().chain(&self.lab.queue).find(|order| order.research == id).map(|order| order.queued_by)
     }
 
@@ -1851,7 +1816,30 @@ impl Campaign {
             hurry_days: 0.0,
         });
         self.active = Some(plan.clone());
+        self.arrival = Some(Arrival { lab: self.lab.clone(), spares: self.ledger.spares });
         self.phase = Phase::Stage;
+        Ok(plan)
+    }
+
+    /// Puts the campaign back to the start of the current stage, for a stop
+    /// that begins again from its stored plan: the server restarted, and with
+    /// it the belt, the tugs and the window. The days waited so far and the
+    /// spares used are given back, so nothing counts twice. The crew's
+    /// research queue stands, with any project finished during the stop back
+    /// at its front.
+    pub fn restart_stage(&mut self) -> Result<StagePlan, CampaignError> {
+        self.require(Phase::Stage)?;
+        let plan = self.active.clone().expect("a stage in progress has a plan");
+        if let Some(arrival) = self.arrival.clone() {
+            let undone = self.lab.known.iter().filter(|order| !arrival.lab.knows(order.research));
+            let queue = undone.chain(&self.lab.queue).copied().collect();
+            self.lab = Lab { queue, ..arrival.lab };
+            self.ledger.spares = arrival.spares;
+        }
+        if let Some(record) = self.ledger.history.last_mut() {
+            record.waited_days = 0.0;
+            record.researched.clear();
+        }
         Ok(plan)
     }
 
@@ -2027,47 +2015,64 @@ impl Campaign {
         }
     }
 
-    /// What `id` costs now: its price, with metal, ore and carbon raised
-    /// while a carbon gap slows fabrication.
+    /// What `id` costs now, by the upgrade table.
     pub fn cost(&self, id: UpgradeId) -> Cost {
-        let cost = id.info().cost;
+        self.cost_at(id.info().cost)
+    }
+
+    /// `list` as it stands now, with metal, ore and carbon raised while a
+    /// carbon gap slows fabrication. The game passes the mid belt's interim
+    /// prices (mid_belt.rs) instead of the table's.
+    pub fn cost_at(&self, list: Cost) -> Cost {
         let scale = self.loadout().fabrication_cost_scale;
-        let mut lines = cost.lines;
+        let mut lines = list.lines;
         for line in [Line::NickelIron, Line::PgmOre, Line::Carbon] {
             lines[line] *= scale;
         }
-        Cost { lines, ..cost }
+        Cost { lines, ..list }
     }
 
-    /// Why `buy` would refuse, or `Ok` if it wouldn't: for the shop's
-    /// affordable flags.
-    pub fn can_buy(&self, id: UpgradeId) -> Result<(), CampaignError> {
-        self.require(Phase::Shop)?;
-        let upgrade = id.info();
+    /// Everything that stops the crew from buying `id` at `list`, in the
+    /// order to clear it: for the shop's cards. Empty when `buy_at` would work.
+    pub fn refusals(&self, id: UpgradeId, list: Cost) -> Vec<CampaignError> {
         if self.owns(id) {
-            return Err(CampaignError::Owned(id));
+            return vec![CampaignError::Owned(id)];
         }
-        if let Some(&missing) = upgrade.requires.iter().find(|&&r| !self.owns(r)) {
-            return Err(CampaignError::Requires(missing));
+        let mut refusals = Vec::new();
+        if self.phase != Phase::Shop {
+            refusals.push(CampaignError::WrongPhase);
         }
-        if let Some(&missing) = upgrade.research.iter().find(|&&r| !self.known(r)) {
-            return Err(CampaignError::NeedsResearch(missing));
-        }
-        let cost = self.cost(id);
-        if let Some(line) = Line::ALL.into_iter().find(|&l| self.ledger.stock[l] < cost.lines[l]) {
-            return Err(CampaignError::Short(line));
-        }
-        if let Some(spare) = Spare::ALL.into_iter().find(|&s| self.ledger.spares[s] < cost.spares[s]) {
-            return Err(CampaignError::NoSpare(spare));
-        }
-        Ok(())
+        let upgrade = id.info();
+        refusals.extend(upgrade.requires.iter().filter(|&&r| !self.owns(r)).map(|&r| CampaignError::Requires(r)));
+        refusals.extend(upgrade.research.iter().filter(|&&r| !self.known(r)).map(|&r| CampaignError::NeedsResearch(r)));
+        let cost = self.cost_at(list);
+        let short = |&line: &Line| self.ledger.stock[line] + MET_EPSILON < cost.lines[line];
+        refusals.extend(Line::ALL.into_iter().filter(short).map(CampaignError::Short));
+        let missing = |&spare: &Spare| self.ledger.spares[spare] < cost.spares[spare];
+        refusals.extend(Spare::ALL.into_iter().filter(missing).map(CampaignError::NoSpare));
+        refusals
     }
 
-    /// Buys `id` from the banked stock. Anyone can buy; `buyer` is recorded for display.
-    pub fn buy(&mut self, id: UpgradeId, buyer: PlayerId) -> Result<(), CampaignError> {
-        self.can_buy(id)?;
-        let cost = self.cost(id);
-        self.ledger.stock -= cost.lines;
+    /// Why `buy` would refuse, or `Ok` if it wouldn't.
+    pub fn can_buy(&self, id: UpgradeId) -> Result<(), CampaignError> {
+        self.can_buy_at(id, id.info().cost)
+    }
+
+    pub fn can_buy_at(&self, id: UpgradeId, list: Cost) -> Result<(), CampaignError> {
+        self.refusals(id, list).into_iter().next().map_or(Ok(()), Err)
+    }
+
+    /// Buys `id` from the banked stock, by the upgrade table's price.
+    pub fn buy(&mut self, id: UpgradeId, buyer: CrewSlot) -> Result<(), CampaignError> {
+        self.buy_at(id, id.info().cost, buyer)
+    }
+
+    /// Buys `id` for `list` from the banked stock. Anyone can buy; `buyer` is
+    /// recorded for display.
+    pub fn buy_at(&mut self, id: UpgradeId, list: Cost, buyer: CrewSlot) -> Result<(), CampaignError> {
+        self.can_buy_at(id, list)?;
+        let cost = self.cost_at(list);
+        self.ledger.stock = (self.ledger.stock - cost.lines).positive();
         for spare in Spare::ALL {
             self.ledger.spares[spare] -= cost.spares[spare];
         }
@@ -2076,6 +2081,55 @@ impl Campaign {
             record.bought.push(Purchase { upgrade: id, buyer });
         }
         Ok(())
+    }
+
+    /// How many more of `spare` the Meridian can strip out of her own equipment.
+    pub fn salvage_left(&self, spare: Spare) -> u32 {
+        SALVAGE[spare] - self.ledger.salvaged[spare].min(SALVAGE[spare])
+    }
+
+    /// The part of `price` the banked stock can't cover, which `salvage` puts
+    /// on the next stop's targets.
+    pub fn salvage_debt(&self, price: Lines) -> Lines {
+        (price - self.ledger.stock).positive()
+    }
+
+    /// Strips a spare out of the Meridian for `price`. A crew whose cutters
+    /// are both dead has often banked nothing, so the stock pays what it can
+    /// and the rest is owed at the next stop: a gap like any other, which
+    /// degrades what an open gap degrades until a stop makes it up. Water
+    /// can't be owed this way, so `price` holds none.
+    pub fn salvage(&mut self, spare: Spare, price: Lines) -> Result<(), CampaignError> {
+        self.require(Phase::Shop)?;
+        if self.salvage_left(spare) == 0 {
+            return Err(CampaignError::NoSpare(spare));
+        }
+        self.ledger.gaps += self.salvage_debt(price);
+        self.ledger.stock = (self.ledger.stock - price).positive();
+        self.ledger.salvaged[spare] += 1;
+        self.ledger.spares[spare] += 1;
+        Ok(())
+    }
+
+    /// The loadout without `id` and with it, on top of everything owned and
+    /// what `id` requires: what the shop's card compares.
+    pub fn compare_upgrade(&self, id: UpgradeId) -> (Loadout, Loadout) {
+        let mut owned = self.owned.clone();
+        owned.extend(id.info().requires);
+        owned.remove(&id);
+        let known = self.lab.known_set();
+        let without = Loadout::with(&owned, &known, &self.ledger.gaps);
+        owned.insert(id);
+        (without, Loadout::with(&owned, &known, &self.ledger.gaps))
+    }
+
+    /// The loadout without project `id` and with it, on top of everything else known.
+    pub fn compare_research(&self, id: ResearchId) -> (Loadout, Loadout) {
+        let mut known = self.lab.known_set();
+        known.remove(&id);
+        let without = Loadout::with(&self.owned, &known, &self.ledger.gaps);
+        known.insert(id);
+        (without, Loadout::with(&self.owned, &known, &self.ledger.gaps))
     }
 
     /// The crew waited `days` at the stop, and research works through them at
@@ -2125,7 +2179,7 @@ impl Campaign {
 
     /// Adds `id` to the end of the research queue. Anyone can, at any time
     /// before the voyage ends; `player` is recorded for display.
-    pub fn queue_research(&mut self, id: ResearchId, player: PlayerId) -> Result<(), CampaignError> {
+    pub fn queue_research(&mut self, id: ResearchId, player: CrewSlot) -> Result<(), CampaignError> {
         self.can_queue(id)?;
         self.lab.queue.push(ResearchOrder { research: id, queued_by: player });
         Ok(())
@@ -2290,10 +2344,16 @@ impl Campaign {
 
     pub fn from_json(json: &str) -> Result<Self, CampaignError> {
         let campaign: Campaign = serde_json::from_str(json).map_err(|e| CampaignError::BadSave(e.to_string()))?;
-        if campaign.version != SAVE_VERSION {
-            return Err(CampaignError::BadSave(format!("version {}, expected {SAVE_VERSION}", campaign.version)));
+        campaign.of_this_version()
+    }
+
+    /// The campaign, if this version of the game saved it.
+    pub fn of_this_version(self) -> Result<Self, CampaignError> {
+        if self.version == SAVE_VERSION {
+            Ok(self)
+        } else {
+            Err(CampaignError::BadSave(format!("version {}, expected {SAVE_VERSION}", self.version)))
         }
-        Ok(campaign)
     }
 
     fn require(&self, phase: Phase) -> Result<(), CampaignError> {
@@ -2311,6 +2371,7 @@ impl Campaign {
     fn end(&mut self, reason: EndReason) -> EndReason {
         self.phase = Phase::Ended(reason);
         self.active = None;
+        self.arrival = None;
         self.pending = None;
         reason
     }
@@ -2408,6 +2469,7 @@ impl Campaign {
     /// arrival, so what it finishes is known in the next shop.
     fn finish_departure(&mut self, left_on_day: f64, late_days: f64) {
         let plan = self.active.take().expect("a stage in progress has a plan");
+        self.arrival = None;
         let from = self.stage;
         let opens = plan.window_opens + plan.next_leg_days;
         let finished = self.lab.advance(plan.next_leg_days + late_days - left_on_day);
@@ -2532,7 +2594,7 @@ fn forecast(plan: &StagePlan) -> StopForecast {
 mod tests {
     use super::*;
 
-    const P1: PlayerId = PlayerId(1);
+    const P1: CrewSlot = CrewSlot(1);
 
     /// Starts the current stage, waits until `day` where the stop allows it,
     /// and leaves on `day` holding every target on top of what it carried
@@ -2802,7 +2864,7 @@ mod tests {
         assert_eq!(c.buy(UpgradeId::Cutter400, P1), Err(CampaignError::Short(Line::NickelIron)));
 
         c.ledger.stock.nickel_iron += 30.0;
-        let p2 = PlayerId(2);
+        let p2 = CrewSlot(2);
         assert_eq!(c.buy(UpgradeId::Cutter400, p2), Ok(()));
         assert_eq!(c.buy(UpgradeId::Cutter400, P1), Err(CampaignError::Owned(UpgradeId::Cutter400)));
         assert_eq!(c.ledger.stock, Lines::ZERO);
@@ -3123,7 +3185,7 @@ mod tests {
     fn saves_round_trip_between_stages() {
         let mut c = Campaign::new();
         c.queue_research(ResearchId::Machining, P1).unwrap();
-        c.queue_research(ResearchId::Carbonyl, PlayerId(2)).unwrap();
+        c.queue_research(ResearchId::Carbonyl, CrewSlot(2)).unwrap();
         play(&mut c, 0.8, 0.5, 0.0);
         c.buy(UpgradeId::VolatilesStill, P1).unwrap();
         c.set_final_leg(FinalLeg::ViaRings).unwrap();
@@ -3136,7 +3198,7 @@ mod tests {
         assert_eq!(loaded.buyer(UpgradeId::VolatilesStill), Some(P1));
         assert!(loaded.known(ResearchId::Machining));
         assert_eq!(loaded.research_head(), c.research_head());
-        assert_eq!(loaded.queued_by(ResearchId::Carbonyl), Some(PlayerId(2)));
+        assert_eq!(loaded.queued_by(ResearchId::Carbonyl), Some(CrewSlot(2)));
         assert_eq!(loaded.loadout(), c.loadout(), "rebuilt from the upgrades, research and gaps");
 
         let wrong_version = json.replacen(&format!("\"version\":{SAVE_VERSION}"), "\"version\":999", 1);
@@ -3235,7 +3297,7 @@ mod tests {
         use ResearchId::*;
         let order = |c: &Campaign| c.research_queue().iter().map(|o| o.research).collect::<Vec<_>>();
         let mut c = Campaign::new();
-        let p2 = PlayerId(2);
+        let p2 = CrewSlot(2);
         assert_eq!(c.queue_research(Carbonyl, P1), Err(CampaignError::NeedsResearch(Machining)));
         c.queue_research(Machining, P1).unwrap();
         c.queue_research(Carbonyl, p2).unwrap();

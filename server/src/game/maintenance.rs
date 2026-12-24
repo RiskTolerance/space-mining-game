@@ -397,7 +397,6 @@ impl Fit {
     };
 
     /// This fit with its heat sink and radiators multiplied, the rest unchanged.
-    #[allow(dead_code)] // For the shop.
     pub fn scaled(self, sink: f64, radiators: f64) -> Fit {
         Fit {
             sink_capacity: self.sink_capacity * sink,

@@ -19,6 +19,7 @@
 //! - `mission.rs`: starting a stop, its phases and the departure;
 //! - `window.rs`: the burn window: the stores, the board, waits and leaving,
 //!   with the places later systems plug into them;
+//! - `outfit.rs`: what the campaign's upgrades make of a tug;
 //! - `upkeep.rs`: the tugs' systems, their repairs, and who is told about them.
 //!
 //! A system adds its state as a field of `World` (or of `Ship`, one per tug),
@@ -35,6 +36,7 @@ mod impacts;
 mod jets;
 mod mining;
 mod mission;
+mod outfit;
 #[cfg(test)]
 mod pacing;
 mod ship;
@@ -49,6 +51,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DQuat, DVec3};
 
+use super::ballot::Ballot;
+use super::burn_window::BurnWindow;
 use super::campaign::Campaign;
 use super::cutter::{self, Head};
 use super::field;
@@ -102,6 +106,8 @@ pub struct World {
     /// The voyage: what the expedition carries and owes between stops.
     campaign: Campaign,
     mission: Mission,
+    /// The vote to give the expedition up for a new one. No message casts it yet.
+    renew_vote: Ballot,
     /// The faults a drill plants, in place of the random director.
     drill: Option<Director>,
     /// Messages for one player each.
@@ -130,8 +136,9 @@ impl Mothership {
 
 impl World {
     pub fn new(config: WorldConfig) -> Self {
-        let mut campaign = Campaign::new();
-        let window = window::open_window(&mut campaign, config.quota_scale);
+        let mut campaign = window::new_expedition();
+        campaign.visit(window::STOP);
+        let window = BurnWindow::new(window::begin_stop(&mut campaign, config.quota_scale));
         let mut world = Self {
             tick: 0,
             next_entity_id: 0,
@@ -153,6 +160,7 @@ impl World {
             scans_changed: BTreeSet::new(),
             campaign,
             mission: Mission::new(window),
+            renew_vote: Ballot::default(),
             outlook_in: 0.0,
             drill: None,
             private: Private::default(),
@@ -174,6 +182,7 @@ impl World {
             cargo_capacity: CARGO_CAPACITY,
             propellant_capacity: PROPELLANT_CAPACITY,
             beam_range: cutter::BEAM_RANGE,
+            scan_range: cutter::BEAM_RANGE,
             laser_arc: LASER_ARC,
             cutting_head: CUTTING_HEAD.into(),
             cutter: CutterLimits {

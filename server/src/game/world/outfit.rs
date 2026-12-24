@@ -1,0 +1,179 @@
+//! What the campaign's loadout makes of a tug: the numbers its flight, its
+//! cutter and its systems run on. Both tugs carry the same outfit. It changes
+//! between stops only, in the shop or as the next stop begins, so no upgrade
+//! alters a tug in flight.
+//!
+//! [`effects`] words the difference between two loadouts for the shop's cards,
+//! from the same numbers the tug flies on.
+#![allow(dead_code)] // The shop that reads the rest isn't built yet.
+
+use super::World;
+use super::flight::{EXHAUST_SPEED, MAIN_THRUST};
+use super::ship::{DRY_MASS, PROPELLANT_CAPACITY, Ship};
+use crate::game::campaign::{Loadout, StageId};
+use crate::game::cutter::{self, Head, Laser, Material};
+use crate::game::maintenance::Fit;
+use crate::protocol::{EffectRow, TugFit};
+
+/// The block the cards time a cut on, t: about the middle of what a scan offers.
+const EXAMPLE_BLOCK: f64 = 25.0;
+/// Radiator panels on each tug's coolant loop.
+const RADIATOR_PANELS: f64 = 3.0;
+
+/// The upgrades a tug carries, as the world's own code reads them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Outfit {
+    /// The hull and everything bolted to it, t.
+    pub(super) dry_mass: f64,
+    /// Full tanks, t.
+    pub(super) propellant_capacity: f64,
+    /// m/s.
+    pub(super) exhaust_speed: f64,
+    /// The fastest a freed block can be caught, m/s.
+    pub(super) catch_speed: f64,
+    /// How far the cutter reads a face with the sensors on full, m.
+    pub(super) scan_range: f64,
+    /// Share of the time the beam can fire.
+    pub(super) beam_duty: f64,
+}
+
+impl Outfit {
+    pub(super) fn of(loadout: &Loadout) -> Self {
+        Self {
+            dry_mass: DRY_MASS + loadout.tug_extra_mass,
+            propellant_capacity: PROPELLANT_CAPACITY * loadout.propellant_scale,
+            exhaust_speed: EXHAUST_SPEED * loadout.exhaust_scale,
+            catch_speed: loadout.catch_speed,
+            scan_range: loadout.scan_range,
+            beam_duty: loadout.beam_duty,
+        }
+    }
+
+    /// Velocity change full tanks buy with an empty hold, m/s.
+    fn delta_v(&self) -> f64 {
+        self.exhaust_speed * ((self.dry_mass + self.propellant_capacity) / self.dry_mass).ln()
+    }
+}
+
+/// The stock head as `loadout` powers and steadies it.
+pub(super) fn stock_head(loadout: &Loadout) -> Head {
+    Head {
+        power: loadout.cutter_power_kw / 1000.0,
+        pulsed: loadout.pulsed,
+        focus_tracking: if loadout.adaptive_focus { cutter::ADAPTIVE_FOCUS } else { 0.0 },
+        ..Head::STOCK
+    }
+}
+
+/// The lasers in the rack beside the stock one.
+pub(super) fn rack(loadout: &Loadout) -> Vec<Laser> {
+    let fitted = [(loadout.head_2um, Laser::Thulium), (loadout.head_3um, Laser::HydrogenFluoride)];
+    fitted.into_iter().filter(|&(owned, _)| owned).map(|(_, laser)| laser).collect()
+}
+
+/// The fit of the tug's running systems.
+pub(super) fn systems_fit(loadout: &Loadout) -> Fit {
+    let panels = (RADIATOR_PANELS - f64::from(loadout.radiator_panels_down)).max(0.0) / RADIATOR_PANELS;
+    Fit {
+        fouling_scale: loadout.fouling_scale,
+        rated_beam: loadout.cutter_power_kw * 1000.0,
+        ..Fit::STOCK.scaled(loadout.sink_scale, loadout.radiator_scale * panels)
+    }
+}
+
+pub(super) fn tug_fit(loadout: &Loadout) -> TugFit {
+    let outfit = Outfit::of(loadout);
+    TugFit {
+        cutter_power: loadout.cutter_power_kw / 1000.0,
+        propellant_capacity: outfit.propellant_capacity,
+        catch_speed: outfit.catch_speed,
+        scan_range: outfit.scan_range,
+    }
+}
+
+impl World {
+    /// Gives both tugs the campaign's loadout as it stands. A tug in its berth
+    /// has its tanks filled at the next chance, whatever their size.
+    pub(super) fn fit_out(&mut self) {
+        let loadout = self.campaign.loadout();
+        let fit = systems_fit(&loadout);
+        for ship in self.ships.values_mut() {
+            ship.outfit = Outfit::of(&loadout);
+            ship.laser.fit_out(stock_head(&loadout), rack(&loadout));
+            ship.systems.set_fit(fit);
+            ship.propellant = ship.propellant.min(ship.outfit.propellant_capacity);
+        }
+    }
+}
+
+impl Ship {
+    /// Fills the tanks. Returns the propellant it took, t.
+    pub(super) fn fill_tanks(&mut self) -> f64 {
+        let taken = (self.outfit.propellant_capacity - self.propellant).max(0.0);
+        self.propellant += taken;
+        taken
+    }
+}
+
+/// One number of a loadout a crew would notice, for the shop's cards.
+struct Fact {
+    label: &'static str,
+    value: f64,
+    unit: &'static str,
+    decimals: usize,
+    /// A lower number is the better one.
+    lower: bool,
+}
+
+/// Every number a card may show, in the order it shows them.
+fn facts(loadout: &Loadout) -> Vec<Fact> {
+    let outfit = Outfit::of(loadout);
+    let mut laser = cutter::Cutter::new(Head::STOCK);
+    laser.fit_out(stock_head(loadout), rack(loadout));
+    let (metal, ice) = (laser.head_for(Material::NickelIron), laser.head_for(Material::Ice));
+    let fit = systems_fit(loadout);
+    let watts = loadout.cutter_power_kw;
+    let fact = |label, value, unit, decimals| Fact { label, value, unit, decimals, lower: false };
+    let cost = |label, value, unit, decimals| Fact { label, value, unit, decimals, lower: true };
+    vec![
+        fact("Beam power", watts, "kW", 0),
+        cost("25 t of nickel-iron cut in", metal.cut_time(Material::NickelIron, EXAMPLE_BLOCK), "s", 0),
+        cost("25 t of ice cut in", ice.cut_time(Material::Ice, EXAMPLE_BLOCK), "s", 0),
+        fact("Ice kept from each block", ice.ice_yield() * 100.0, "%", 0),
+        fact("Nickel-iron cut from up to", metal.band(Material::NickelIron).1, "m", 0),
+        cost("Waste heat with the beam on ice", watts * ice.waste_per_watt(), "kW", 0),
+        cost("Waste heat with the beam on metal", watts * metal.waste_per_watt(), "kW", 0),
+        fact("Heat sink holds", fit.sink_capacity / Fit::STOCK.sink_capacity, "× stock", 0),
+        fact("Radiators cool", fit.radiator_rejection / Fit::STOCK.radiator_rejection, "× stock", 1),
+        cost("Laser window fouls at", fit.fouling_scale * 100.0, "% of stock", 0),
+        fact("Beam time", outfit.beam_duty * 100.0, "%", 0),
+        fact("Charge window", metal.window_scale(), "× stock", 1),
+        cost("Beam's push on metal", metal.metal_push(), "× stock", 0),
+        fact("Focus holds over", metal.focal_scale(), "× stock", 0),
+        fact("Fastest catch", outfit.catch_speed, "m/s", 1),
+        fact("Scans a rock from", outfit.scan_range, "m", 0),
+        fact("Tug propellant", outfit.propellant_capacity, "t", 0),
+        fact("Tug Δv, tanks full", outfit.delta_v(), "m/s", 0),
+        cost("Tug, tanks empty", outfit.dry_mass, "t", 1),
+        fact("Acceleration, tanks full", MAIN_THRUST / (outfit.dry_mass + outfit.propellant_capacity), "m/s²", 1),
+        cost("Water for each leg", loadout.water_per_leg_scale * 100.0, "% of stock", 0),
+        fact("Burn window", StageId::MidBelt.info().window_days * loadout.window_scale, "days", 0),
+    ]
+}
+
+/// What changes from loadout `without` to loadout `with`, for a card: each
+/// number that reads differently.
+pub(super) fn effects(without: &Loadout, with: &Loadout) -> Vec<EffectRow> {
+    let shown = |fact: &Fact| format!("{:.*}", fact.decimals, fact.value);
+    facts(without)
+        .iter()
+        .zip(facts(with))
+        .filter(|(before, after)| shown(before) != shown(after))
+        .map(|(before, after)| EffectRow {
+            label: after.label.into(),
+            from: shown(before),
+            to: format!("{} {}", shown(&after), after.unit).replace(" %", "%"),
+            cost: (after.value > before.value) == after.lower,
+        })
+        .collect()
+}

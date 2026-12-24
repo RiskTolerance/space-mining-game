@@ -310,6 +310,7 @@ impl World {
                 hull: &HULL_PARTS,
                 catch_point: ship.position + ship.orientation * CATCH_POINT,
                 hold_space: CARGO_CAPACITY - ship.cargo.total() - towed,
+                catch_speed: ship.outfit.catch_speed,
             };
             let (change, bump) = self.rocks.collide_tug(&view);
             ship.velocity += change;
@@ -372,6 +373,7 @@ impl World {
             hull: &HULL_PARTS,
             catch_point,
             hold_space: CARGO_CAPACITY - ship.cargo.total() - towed,
+            catch_speed: ship.outfit.catch_speed,
         };
         let (block_id, block) =
             self.rocks.blocks().filter(|(_, b)| b.towed_by.is_none()).min_by(|(_, a), (_, b)| {
@@ -469,8 +471,8 @@ impl Ship {
     }
 }
 
-/// Reads the face of `rock` nearest `ship`'s cutting head, if the beam can
-/// reach it: three blocks to choose from, none heavier than the rock has left.
+/// Reads the face of `rock` nearest `ship`'s cutting head, if the tug's
+/// sensors reach it: three blocks to choose from, none heavier than the rock has left.
 fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSite> {
     let resource = rock.resource?;
     let head = ship.head();
@@ -478,7 +480,7 @@ fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSi
     let nose = ship.orientation * DVec3::NEG_Z;
     // The face nearest the head, on the rock as drawn.
     let spot = rock.position + outward * rock.surface_along(outward);
-    if spot.distance(head) > cutter::BEAM_RANGE * ship.effects.sensor_range
+    if spot.distance(head) > ship.outfit.scan_range * ship.effects.sensor_range
         || nose.angle_between(spot - head) > LASER_ARC
     {
         return None;

@@ -21,10 +21,11 @@ use glam::DVec3;
 use tracing::{debug, info};
 
 use super::World;
+use super::outfit::systems_fit;
 use super::ship::Ship;
 use crate::game::campaign::Spare;
 use crate::game::cutter::{Conditions, Contaminant, Event};
-use crate::game::maintenance::{Crew, Director, Effects, Fit, Inputs, Reply, ShipSystems};
+use crate::game::maintenance::{Crew, Director, Effects, Inputs, Reply, ShipSystems};
 use crate::protocol::{
     BoardNote, Deposit, DockPhase, EntityId, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction, SystemEvent,
     SystemRefusal, SystemsState, TugSystem,
@@ -103,7 +104,8 @@ impl Ship {
         Conditions {
             transmission: e.transmission,
             loop_heat: e.loop_heat,
-            power_cap: e.cutter_power,
+            // The optics' shutters close on part of every second.
+            power_cap: e.cutter_power * self.outfit.beam_duty,
             ..Conditions::clean(self.head(), target)
         }
     }
@@ -164,25 +166,18 @@ impl World {
         }
     }
 
-    /// New tugs.
-    fn renew_systems(&mut self, seed: u64) {
+    /// New tugs, with the upgrades the expedition owns.
+    pub(super) fn renew_systems(&mut self, seed: u64) {
+        let fit = systems_fit(&self.campaign.loadout());
         for ship in self.ships.values_mut() {
             let director = self.drill.clone().unwrap_or(Director::Random);
             // Each tug draws its own faults, and a stop's seed replays them.
             let seed = (seed ^ SYSTEMS_SALT).wrapping_add(u64::from(ship.tug) << 32);
-            ship.systems = ShipSystems::new(seed, Fit::STOCK, director);
+            ship.systems = ShipSystems::new(seed, fit, director);
             ship.effects = ship.systems.effects();
             ship.strain = Strain::default();
             ship.debris = 0.0;
             ship.overhauled = false;
-        }
-    }
-
-    /// Gives every tug the shop's upgrades. Slides follow at the next turnaround.
-    #[allow(dead_code)] // For the shop, between stages.
-    pub fn fit_out(&mut self, fit: Fit) {
-        for ship in self.ships.values_mut() {
-            ship.systems.set_fit(fit);
         }
     }
 
