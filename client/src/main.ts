@@ -160,8 +160,9 @@ view.start((dt, now) => {
   const { me, ownShip } = s;
   const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);
   head.update(dt, s, session, controls.intent, pointer.take(), meetsCab);
-  display.onCab = meetsCab(_sight.set(0, 0, -1).applyQuaternion(head.look.head));
+  display.look(me?.seat ?? null, _sight.set(0, 0, -1).applyQuaternion(head.look.head));
   if (ui.onCab !== display.onCab) ui.onCab = display.onCab;
+  if (ui.onRepair !== display.onRepair) ui.onRepair = display.onRepair;
 
   if (me) lookReport.update(now, head.look.head);
   jets.update(s.ships, dt);

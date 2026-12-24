@@ -1,4 +1,4 @@
-import { type Align, type Drawing, INK, WEIGHT } from "../ink";
+import { type Align, type Drawing, INK, LEAST, WEIGHT } from "../ink";
 import type { KerfStretch, Tone } from "../readouts";
 
 /** The pieces the cab's pages share. Pages are in millimetres on the screen's face. */
@@ -14,6 +14,10 @@ export const TONES: Record<Tone, string> = {
 /** Space between a page's edge and what's on it. */
 export const MARGIN = 24;
 
+/** The heights of capitals on the Main screens' pages, and on the side screens'. */
+export const MAIN = LEAST.main;
+export const SIDE = LEAST.side;
+
 export interface FigureText {
   label: string;
   value: string;
@@ -22,51 +26,82 @@ export interface FigureText {
   tone?: Tone;
 }
 
-/** A number under its label, with a line of small print under the number. */
+/** On a Main page, a number under its label, with a line of words under the number. */
 export function figure(
   d: Drawing,
   { label, value, unit = "", foot = "", tone = "ink" }: FigureText,
   x: number,
   y: number,
-  { align = "left", cap = 34, width = 190 }: { align?: Align; cap?: number; width?: number } = {},
+  { align = "left", cap = 36, width = 190 }: { align?: Align; cap?: number; width?: number } = {},
 ): void {
-  d.text(label, x, y + 15, { cap: 15, color: INK.dim, align, maxWidth: width });
-  d.number(value, unit, x, y + 27 + cap, { cap, align });
+  d.text(label, x, y + 20, { cap: MAIN.text, color: INK.dim, align, maxWidth: width });
+  d.number(value, unit, x, y + 32 + cap, { cap, align });
   if (!foot) return;
-  const mark = tone === "caution" ? 18 : 0;
-  const at = y + 27 + cap + 24;
-  const style = { cap: 14, color: TONES[tone], align, maxWidth: width - mark } as const;
+  const mark = tone === "caution" ? 22 : 0;
+  const at = y + 32 + cap + 31;
+  const style = { cap: MAIN.text, color: TONES[tone], align, maxWidth: width - mark } as const;
   const drawn = d.text(foot, align === "left" ? x + mark : x, at, style);
-  if (mark) d.diamond(align === "left" ? x + 7 : x - drawn - 11, at - 7, 6, TONES.caution);
+  if (mark) d.diamond(align === "left" ? x + 8 : x - drawn - 13, at - 10, 8, TONES.caution);
+}
+
+/** The formatters write a value and its unit as one text; `d.number` sets them apart. */
+export function split(amount: string): [value: string, unit: string] {
+  const [value = "", unit = ""] = amount.split(" ");
+  return [value, unit];
 }
 
 /** A side page's heading, with a word on the right. */
 export function heading(d: Drawing, title: string, note = "", color: string = INK.dim): void {
-  d.text(title, MARGIN - 4, 34, { cap: 19, font: "title", spacing: 1.6 });
-  d.text(note, d.width - MARGIN + 4, 34, { cap: 14, color, align: "right", maxWidth: d.width / 2 });
-  d.line([MARGIN - 4, 47, d.width - MARGIN + 4, 47], INK.line, WEIGHT.hair);
+  const right = d.width - SIDE_MARGIN;
+  const drawn = d.text(title, SIDE_MARGIN, 37, { cap: 25, font: "title", spacing: 1.6 });
+  const room = right - SIDE_MARGIN - drawn - 14;
+  d.text(note, right, 37, { cap: SIDE.text, color, align: "right", maxWidth: room });
+  d.line([SIDE_MARGIN, 49, right, 49], INK.line, WEIGHT.hair);
 }
 
-/** A bar on a log scale with the band to hold the value in, and the numbers in words. */
+/** Space between a side page's edge and what's on it. */
+export const SIDE_MARGIN = 20;
+/** The rows of a side page with four numbers: the first one's baseline, and from one to the next. */
+export const ROW = { first: 98, pitch: 70 } as const;
+
+/**
+ * One number of a side page, right across the page on the baseline `y`, with
+ * its label on the left. A number in the caution colour gets the caution sign.
+ */
+export function row(
+  d: Drawing,
+  y: number,
+  label: string,
+  [value, unit]: readonly [value: string, unit: string],
+  color: string = INK.ink,
+): void {
+  const right = d.width - SIDE_MARGIN;
+  const drawn = d.number(value, unit, right, y, { cap: SIDE.number, align: "right", color });
+  const mark = color === INK.caution ? 24 : 0;
+  if (mark) d.diamond(right - drawn - 18, y - SIDE.number / 2, 9, INK.caution);
+  const room = right - drawn - mark - 12 - SIDE_MARGIN;
+  d.text(label, SIDE_MARGIN, y, { cap: SIDE.text, color: INK.dim, maxWidth: room });
+}
+
+/** On a Main page, a number over a bar on a log scale, with the band to hold the number in. */
 export function gauge(
   d: Drawing,
-  g: { label: string; text: string; bandText: string; share: number; band: [number, number] },
+  g: { label: string; text: string; share: number; band: [number, number] },
   x: number,
   y: number,
   width: number,
 ): void {
   const inside = g.share >= g.band[0] && g.share <= g.band[1];
-  d.text(g.label, x, y + 14, { cap: 14, color: INK.dim });
-  d.text(g.text, x + width, y + 14, { cap: 17, font: "number", align: "right" });
-  d.fill(x, y + 28, width, 12, INK.cell);
+  d.text(g.label, x, y + 29, { cap: MAIN.text, color: INK.dim });
+  d.number(...split(g.text), x + width, y + 31, { cap: MAIN.number, align: "right" });
+  d.fill(x, y + 46, width, 12, INK.cell);
   const from = x + g.band[0] * width;
   const span = (g.band[1] - g.band[0]) * width;
-  d.fill(from, y + 28, span, 12, INK.band);
-  d.line([from, y + 22, from, y + 46], INK.nominal, WEIGHT.thin);
-  d.line([from + span, y + 22, from + span, y + 46], INK.nominal, WEIGHT.thin);
+  d.fill(from, y + 46, span, 12, INK.band);
+  d.line([from, y + 40, from, y + 64], INK.nominal, WEIGHT.thin);
+  d.line([from + span, y + 40, from + span, y + 64], INK.nominal, WEIGHT.thin);
   const at = x + Math.min(Math.max(g.share, 0), 1) * width;
-  d.fill(at - 3, y + 20, 6, 28, inside ? INK.ink : INK.caution);
-  d.text(g.bandText, x, y + 63, { cap: 13, color: INK.dim, maxWidth: width });
+  d.fill(at - 3, y + 38, 6, 28, inside ? INK.ink : INK.caution);
 }
 
 /** A cut line laid out straight: what's cut, glazed, cracked, veined and gassy. */
@@ -116,7 +151,7 @@ export function rangeTape(
     const m = (i * reach) / 5;
     d.line([at(m), y + 12, at(m), y + 20], INK.line, WEIGHT.hair);
     const align = i === 0 ? "left" : i === 6 ? "right" : "center";
-    d.text(m.toFixed(0), at(m), y + 38, { cap: 13, color: INK.dim, align });
+    d.text(m.toFixed(0), at(m), y + 45, { cap: MAIN.text, color: INK.dim, align });
   }
   const p = at(metres);
   const held = metres >= lo && metres <= hi;

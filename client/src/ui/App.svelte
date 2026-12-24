@@ -27,6 +27,8 @@
   const departure = $derived(hud.mission?.departure ?? null);
   /** The view is on a cab screen, which takes the place of the HUD. */
   const onScreen = $derived(ui.panels.includes("screen"));
+  /** The list of keys makes way for the repair panels, the systems page and the departure board. */
+  const showKeys = $derived(ui.showHelp && !ui.onRepair && !ui.showSystems && !ui.showBoard);
 </script>
 
 <!-- The whole overlay ignores the pointer so clicks reach the 3D view (they take the mouse). -->
@@ -39,7 +41,7 @@
       <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
     {/if}
 
-    {#if ui.showHelp && !ui.showBoard}
+    {#if showKeys}
       <HelpPanel seat={me ? seat : null} {pilot} {cutter} docked={docked && working} />
     {/if}
   {:else if ui.focus}

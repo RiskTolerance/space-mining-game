@@ -1,5 +1,5 @@
 import type { CabData } from "../cab-data";
-import { type Drawing, INK, WEIGHT } from "../ink";
+import { type Drawing, INK, LEAST, WEIGHT } from "../ink";
 import { SYSTEMS } from "../../ui/systems/words";
 
 const LETTERS = { warning: "#ffffff", caution: INK.ground, note: INK.ink, dark: INK.faint };
@@ -20,13 +20,13 @@ export function drawLights(d: Drawing, { lamps }: CabData): void {
     if (level === "warning" || level === "caution") {
       d.solid(box, level === "warning" ? INK.warning : INK.caution);
     } else d.shape(box, level === "note" ? INK.ink : INK.cell, WEIGHT.hair);
-    d.text(name.toUpperCase(), x + w / 2, d.height / 2 + 7.5, {
-      cap: 15,
+    d.text(name.toUpperCase(), x + w / 2, d.height / 2 + LEAST.main.text / 2, {
+      cap: LEAST.main.text,
       font: "title",
-      spacing: 1.2,
+      spacing: 1,
       align: "center",
       color: LETTERS[level ?? "dark"],
-      maxWidth: w - 8,
+      maxWidth: w - 6,
     });
   });
 }

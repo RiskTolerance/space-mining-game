@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from "three";
 
-import { formatAboard, formatDays, formatNeeded, LINE_INFO, STANDING_TEXT } from "../../game/board";
+import { formatDays, formatNeeded, LINE_INFO } from "../../game/board";
 import { formatTonnes, RESOURCE_INFO } from "../../game/resources";
 import type { Seat } from "../../net/protocol/Seat";
 import { formatKelvin, formatLineEnergy, logShare, mustMoveRound, REGIME } from "../../ui/cutting";
@@ -9,7 +9,7 @@ import { type Drawing, INK, WEIGHT } from "../ink";
 import { distance, holdBand, kerfOf, type KerfStretch, LINED_UP, timeToGo } from "../readouts";
 import { SOFTKEYS } from "../softkeys";
 import { statusOf } from "../status";
-import { figure, type FigureText, gauge, kerfStrip, MARGIN, rangeTape, TONES } from "./parts";
+import { figure, type FigureText, gauge, kerfStrip, MAIN, MARGIN, rangeTape, TONES } from "./parts";
 
 /**
  * A seat's Main screen: what to do next on top, a page for what the seat is
@@ -21,7 +21,7 @@ export function drawMain(d: Drawing, data: CabData, seat: Seat, keys: readonly n
   const mark = status.tone === "caution" ? 26 : 0;
   if (mark) d.diamond(MARGIN + 8, 27, 8, INK.caution);
   d.text(status.text, MARGIN + mark, 37, {
-    cap: 20,
+    cap: MAIN.text,
     color: TONES[status.tone],
     maxWidth: d.width - 2 * MARGIN - mark,
   });
@@ -36,7 +36,7 @@ export function drawMain(d: Drawing, data: CabData, seat: Seat, keys: readonly n
 function softkey(d: Drawing, label: string, state: "on" | "off" | "blocked", x: number): void {
   d.fill(x - 62, d.height - 7, 124, 4, state === "on" ? INK.accent : INK.cell);
   d.text(label, x, d.height - 15, {
-    cap: 15,
+    cap: MAIN.text,
     font: "title",
     spacing: 1.2,
     color: { on: INK.accent, off: INK.ink, blocked: INK.faint }[state],
@@ -77,22 +77,23 @@ function berth(d: Drawing, { s }: CabData): void {
     MARGIN,
     TOP,
   );
-  const pitch = Math.min(78, 236 / Math.max(board.lines.length, 1));
+  const [x, right] = [250, d.width - MARGIN];
+  d.text("STILL NEEDED", right, TOP + 20, { cap: MAIN.text, color: INK.dim, align: "right" });
+  const pitch = Math.min(70, 212 / Math.max(board.lines.length, 1));
   board.lines.forEach((line, i) => {
-    const y = TOP + i * pitch;
-    const [x, right] = [250, d.width - MARGIN];
+    const y = TOP + 28 + i * pitch;
     const { name, color } = LINE_INFO[line.line];
-    d.text(name.toUpperCase(), x, y + 16, { cap: 15, color, maxWidth: 170 });
-    const amount = `${formatAboard(line.held)} / ${formatNeeded(line.target)}`;
-    d.number(amount, "t", right, y + 16, { cap: 17, align: "right" });
+    d.text(name.toUpperCase(), x, y + 33, { cap: MAIN.text, color, maxWidth: 220 });
+    const needed = line.target - line.held;
+    if (needed > 0) {
+      d.number(formatNeeded(needed), "t", right, y + 33, { cap: MAIN.number, align: "right" });
+    } else {
+      const style = { cap: MAIN.text, color: INK.nominal, align: "right" } as const;
+      d.text("ENOUGH", right, y + 33, style);
+    }
     const share = line.target > 0 ? line.held / line.target : 1;
     const floor = line.target > 0 ? [line.floor / line.target] : [];
-    d.bar(x, y + 27, right - x, 9, share, color, floor);
-    if (pitch < 60) return;
-    d.text(STANDING_TEXT[line.standing].toUpperCase(), x, y + 53, {
-      cap: 12,
-      color: line.standing === "metTarget" ? INK.nominal : INK.dim,
-    });
+    if (pitch >= 50) d.bar(x, y + 43, right - x, 9, share, color, floor);
   });
 }
 
@@ -143,7 +144,7 @@ function docking(d: Drawing, { approach: a, s }: CabData): void {
     TOP,
     { width: 180 },
   );
-  d.bar(MARGIN, TOP + 98, 150, 9, a.closing / (2 * limit), fast ? INK.caution : INK.ink, [0.5]);
+  d.bar(MARGIN, TOP + 112, 150, 9, a.closing / (2 * limit), fast ? INK.caution : INK.ink, [0.5]);
   figure(
     d,
     { label: "TO THE BERTH", ...distance(a.distance), foot: timeToGo(a.seconds), tone: "dim" },
@@ -151,12 +152,21 @@ function docking(d: Drawing, { approach: a, s }: CabData): void {
     TOP,
     { align: "right", width: 180 },
   );
-  const side = (m: number, more: string, less: string) =>
-    Math.abs(m) < 0.5 ? "IN LINE" : `${Math.abs(m).toFixed(1)} m ${m > 0 ? more : less}`;
-  d.text("WAY IN", MARGIN, 236, { cap: 15, color: INK.dim });
-  [side(a.right, "RIGHT", "LEFT"), side(a.up, "UP", "DOWN")].forEach((text, i) => {
-    const inLine = text === "IN LINE";
-    d.text(text, MARGIN, 262 + i * 26, { cap: 17, color: inLine ? INK.nominal : INK.ink });
+  // How far the way in lies to each side; the ring shows it too.
+  const sides = [
+    [a.right, "RIGHT", "LEFT"],
+    [a.up, "UP", "DOWN"],
+  ] as const;
+  sides.forEach(([metres, more, less], i) => {
+    const y = 243 + i * 45;
+    const off = Math.abs(metres);
+    if (off < 0.5) {
+      d.text("IN LINE", MARGIN, y, { cap: MAIN.text, color: INK.nominal });
+      return;
+    }
+    const drawn = d.number(off.toFixed(off < 100 ? 1 : 0), "m", MARGIN, y, { cap: MAIN.number });
+    const color = INK.dim;
+    d.text(metres > 0 ? more : less, MARGIN + drawn + 10, y, { cap: MAIN.text, color });
   });
 }
 
@@ -180,7 +190,7 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
     { width: 180 },
   );
   const left = { label: "DELTA-V LEFT", value: ship.deltaV.toFixed(0), unit: "m/s" };
-  figure(d, left, MARGIN, TOP + 126, { cap: 26, width: 180 });
+  figure(d, left, MARGIN, TOP + 132, { width: 180 });
   const right = d.width - MARGIN;
   const rock: FigureText = target
     ? {
@@ -193,7 +203,7 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
   figure(d, rock, right, TOP, { align: "right", width: 180 });
   if (approach) {
     const berth = { label: "TO THE BERTH", ...distance(approach.distance) };
-    figure(d, berth, right, TOP + 126, { align: "right", cap: 26, width: 180 });
+    figure(d, berth, right, TOP + 132, { align: "right", width: 180 });
   }
 
   const { x, y, r } = RING;
@@ -201,7 +211,7 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
   d.circle(x, y, r / 3, INK.line, WEIGHT.hair);
   d.line([x - 14, y, x + 14, y], INK.ink, WEIGHT.mid);
   d.line([x, y - 14, x, y + 14], INK.ink, WEIGHT.mid);
-  d.text("DRIFT", x, y + r - 14, { cap: 13, color: INK.dim, align: "center" });
+  d.text("DRIFT", x, y + r - 16, { cap: MAIN.text, color: INK.dim, align: "center" });
   if (speed < 0.2) return;
   // The ring is 90° off the nose; a hollow mark means the tug drifts backwards.
   const way = _way.copy(own.velocity).applyQuaternion(_turn.copy(own.orientation).invert());
@@ -238,7 +248,7 @@ function station(d: Drawing, data: CabData): void {
     },
     MARGIN,
     TOP,
-    { width: 280 },
+    { width: 300 },
   );
   const speed = s.ownShip?.velocity.length() ?? 0;
   figure(d, { label: "SPEED", value: speed.toFixed(1), unit: "m/s" }, d.width - MARGIN, TOP, {
@@ -248,12 +258,29 @@ function station(d: Drawing, data: CabData): void {
   rangeTape(d, metres, band, s.rules?.beamRange ?? 100, MARGIN, TOP + 128, width);
   const line = cutting ? kerfOf(data) : null;
   if (line) {
-    kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 186, width, 18);
-    d.text(line.text, MARGIN, TOP + 230, { cap: 15 });
+    kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 188, width, 16);
+    d.text(line.text, MARGIN, TOP + 233, { cap: MAIN.text });
   } else {
-    const text = `HOLD ${band[0].toFixed(0)}–${band[1].toFixed(0)} m FOR THE CUT`;
-    d.text(text, MARGIN, TOP + 214, { cap: 17 });
+    amount(d, "HOLD", [span(band), "m"], MARGIN, TOP + 224);
   }
+}
+
+/** A number on Main after its label, on one line. */
+function amount(
+  d: Drawing,
+  label: string,
+  [value, unit]: readonly [value: string, unit: string],
+  x: number,
+  y: number,
+  color: string = INK.ink,
+): void {
+  const drawn = d.text(label, x, y, { cap: MAIN.text, color: INK.dim });
+  d.number(value, unit, x + drawn + 14, y, { cap: MAIN.number, color });
+}
+
+/** A band to hold, such as 35–60. */
+function span([lo, hi]: readonly [number, number]): string {
+  return `${lo.toFixed(0)}–${hi.toFixed(0)}`;
 }
 
 /** The cut under the beam: the line, how far along, and what the beam does to the face. */
@@ -262,25 +289,26 @@ function kerf(d: Drawing, data: CabData): void {
   const c = ship.cutting;
   const line = kerfOf(data);
   if (!line) return;
-  kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 4, d.width - 2 * MARGIN, 22);
-  d.number((c.progress * 100).toFixed(0), "%", MARGIN, 154, { cap: 44, color: INK.accent });
+  kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 4, d.width - 2 * MARGIN, 18);
+  d.number((c.progress * 100).toFixed(0), "%", MARGIN, 145, { cap: 44, color: INK.accent });
   const regime = REGIME[c.regime];
   const caution = c.blocked !== null || regime.tone === "caution";
-  if (caution) d.diamond(MARGIN + 7, 180, 7, INK.caution);
-  d.text((c.blocked ? "Paused" : regime.word).toUpperCase(), MARGIN + (caution ? 22 : 0), 188, {
-    cap: 17,
+  if (caution) d.diamond(MARGIN + 8, 169, 8, INK.caution);
+  d.text((c.blocked ? "Paused" : regime.word).toUpperCase(), MARGIN + (caution ? 24 : 0), 179, {
+    cap: MAIN.text,
     color: caution ? INK.caution : regime.tone === "ok" ? INK.nominal : INK.dim,
-    maxWidth: 180,
+    maxWidth: 190,
   });
   const plan = c.block !== null && s.scan?.rock === c.target ? s.scan.blocks[c.block] : null;
+  const small = { cap: MAIN.text, maxWidth: 214 };
   if (plan) {
     const left = Math.max(Math.ceil(plan.estimate * (1 - c.progress)), 0);
-    d.text(`ABOUT ${left} s LEFT`, MARGIN, 216, { cap: 14, color: INK.dim });
+    d.text(`ABOUT ${left} s`, MARGIN, 210, { ...small, color: INK.dim });
   }
   const quality = `CLEAN ${Math.round(c.quality * 100)} %`;
-  d.text(quality, MARGIN, 240, { cap: 14, color: c.quality < 0.7 ? INK.caution : INK.dim });
+  d.text(quality, MARGIN, 241, { ...small, color: c.quality < 0.7 ? INK.caution : INK.dim });
 
-  const x = 250;
+  const x = 260;
   const width = d.width - MARGIN - x;
   // Each scale runs from a quarter of the window's foot to four times its top.
   const place = (v: number, [lo, hi]: readonly [number, number]) => logShare(v, lo / 4, hi * 4);
@@ -288,34 +316,20 @@ function kerf(d: Drawing, data: CabData): void {
     share: place(value, band),
     band: [place(band[0], band), place(band[1], band)] as [number, number],
   });
+  const charge = { label: "CHARGE", text: formatKelvin(c.charge), ...scale(c.charge, c.window) };
+  gauge(d, charge, x, 96, width);
+  const energy = scale(c.lineEnergy, c.lineBand);
   gauge(
     d,
-    {
-      label: "CHARGE",
-      text: formatKelvin(c.charge),
-      bandText: `WINDOW ${formatKelvin(c.window[0])} TO ${formatKelvin(c.window[1])}`,
-      ...scale(c.charge, c.window),
-    },
+    { label: "LINE ENERGY", text: formatLineEnergy(c.lineEnergy), ...energy },
     x,
-    104,
+    172,
     width,
   );
-  gauge(
-    d,
-    {
-      label: "LINE ENERGY",
-      text: formatLineEnergy(c.lineEnergy),
-      bandText: `BAND ${formatLineEnergy(c.lineBand[0])} TO ${formatLineEnergy(c.lineBand[1])}`,
-      ...scale(c.lineEnergy, c.lineBand),
-    },
-    x,
-    182,
-    width,
-  );
-  const [lo, hi] = holdBand(c);
-  const held = c.standoff >= lo && c.standoff <= hi;
-  const spot = `SPOT ${c.standoff.toFixed(0)} m · HOLD ${lo.toFixed(0)}–${hi.toFixed(0)} m`;
-  d.text(spot, MARGIN, 284, { cap: 15, color: held ? INK.ink : INK.caution });
+  const band = holdBand(c);
+  const held = c.standoff >= band[0] && c.standoff <= band[1];
+  amount(d, "SPOT", [c.standoff.toFixed(0), "m"], MARGIN, 287, held ? INK.ink : INK.caution);
+  amount(d, "HOLD", [span(band), "m"], x, 287);
 }
 
 /** Stopping a freed block's spin. */
@@ -326,7 +340,7 @@ function despin(d: Drawing, { ship, s }: CabData): void {
   figure(
     d,
     {
-      label: "AFTER THE NEXT PULSE",
+      label: "AFTER A PULSE",
       value: c.spinAfterPulse.toFixed(2),
       unit: "rad/s",
       foot: slows ? "ON THE MARK" : "OFF THE MARK",
@@ -338,17 +352,17 @@ function despin(d: Drawing, { ship, s }: CabData): void {
   );
   const along = c.spin > 0 ? c.axialSpin / c.spin : 0;
   const width = d.width - 2 * MARGIN;
-  d.text("SPIN ALONG THE BEAM, WHERE PULSES DON'T HELP", MARGIN, 204, {
-    cap: 14,
-    color: INK.dim,
-    maxWidth: width,
-  });
-  d.bar(MARGIN, 216, width, 11, along, mustMoveRound(c) ? INK.caution : INK.ink, [0.8]);
+  // Pulses can't stop the part of the spin that lies along the beam.
+  const words = { cap: MAIN.text, color: INK.dim };
+  d.text("SPIN ALONG THE BEAM", MARGIN, 212, words);
+  d.bar(MARGIN, 222, width, 11, along, mustMoveRound(c) ? INK.caution : INK.ink, [0.8]);
   const near = ship.catch;
   if (near && s.rules) {
     const most = s.rules.catchTipSpeed;
-    const text = `CORNERS ${near.tipSpeed.toFixed(2)} m/s · THE DECK TAKES ${most} m/s`;
-    d.text(text, MARGIN, 266, { cap: 15, maxWidth: width });
+    const fast = near.tipSpeed > most;
+    const color = fast ? INK.caution : INK.ink;
+    amount(d, "CORNERS", [near.tipSpeed.toFixed(2), "m/s"], MARGIN, 283, color);
+    d.text(`DECK TAKES ${most} m/s`, d.width - MARGIN, 283, { ...words, align: "right" });
   }
 }
 
@@ -356,28 +370,36 @@ function despin(d: Drawing, { ship, s }: CabData): void {
 function blocks(d: Drawing, { s }: CabData): void {
   const { scan } = s;
   if (!scan) return;
-  let top = TOP;
-  if (!scan.ready) {
-    d.diamond(MARGIN + 7, TOP + 7, 7, INK.caution);
-    d.text("THIS HEAD CAN'T BRING THE FACE INTO ITS WINDOW", MARGIN + 24, TOP + 14, {
-      cap: 14,
-      color: INK.caution,
-      maxWidth: 580,
-    });
-    top += 24;
-  }
   const right = d.width - MARGIN;
+  // Each block's tonnes, grade, band to hold and seconds, under the columns' names.
+  const columns = [176, 316, 502, right] as const;
+  if (scan.ready) {
+    const style = { cap: MAIN.text, color: INK.dim, align: "right" } as const;
+    ["BLOCK", "GRADE", "HOLD", "TIME"].forEach((name, i) => {
+      d.text(name, columns[i]!, TOP + 20, style);
+    });
+  } else {
+    d.diamond(MARGIN + 8, TOP + 10, 8, INK.caution);
+    const style = { cap: MAIN.text, color: INK.caution };
+    d.text("TOO HARD FOR THIS HEAD TO CUT WELL", MARGIN + 26, TOP + 20, style);
+  }
   scan.blocks.slice(0, 3).forEach((block, i) => {
-    const y = top + i * 74;
-    const x = MARGIN + 52;
-    d.shape([MARGIN, y, MARGIN + 34, y, MARGIN + 34, y + 34, MARGIN, y + 34], INK.dim, WEIGHT.thin);
-    d.text(String(i + 1), MARGIN + 17, y + 26, { cap: 18, font: "number", align: "center" });
-    d.number(formatTonnes(block.tonnes), "t", x, y + 27, { cap: 22 });
-    d.text(`GRADE ×${block.grade.toFixed(2)}`, 232, y + 25, { cap: 15, color: INK.dim });
-    const [lo, hi] = block.band;
-    const how = `HOLD ${lo.toFixed(0)}–${hi.toFixed(0)} m · ${Math.round(block.estimate)} s`;
-    d.text(how, right, y + 25, { cap: 15, align: "right", maxWidth: 220 });
-    kerfStrip(d, planned(block.segments), null, x, y + 40, right - x, 16);
+    const y = TOP + 30 + i * 70;
+    const box = [MARGIN, y, MARGIN + 36, y, MARGIN + 36, y + 54, MARGIN, y + 54];
+    d.shape(box, INK.dim, WEIGHT.thin);
+    const digit = { cap: MAIN.number, font: "number", align: "center" } as const;
+    d.text(String(i + 1), MARGIN + 18, y + 43, digit);
+    const amounts = [
+      [formatTonnes(block.tonnes), "t"],
+      [`×${block.grade.toFixed(2)}`, ""],
+      [span(block.band), "m"],
+      [block.estimate.toFixed(0), "s"],
+    ] as const;
+    amounts.forEach(([value, unit], k) => {
+      d.number(value, unit, columns[k]!, y + 33, { cap: MAIN.number, align: "right" });
+    });
+    const x = MARGIN + 50;
+    kerfStrip(d, planned(block.segments), null, x, y + 42, right - x, 12);
   });
 }
 
@@ -401,7 +423,7 @@ function catching(d: Drawing, { ship, s }: CabData): void {
   const rules = s.rules;
   if (!near || !rules) return;
   const rows = [
-    { label: "BLOCK TO DECK", value: near.distance, max: rules.catchReach, unit: "m", digits: 1 },
+    { label: "TO THE DECK", value: near.distance, max: rules.catchReach, unit: "m", digits: 1 },
     { label: "DRIFT", value: near.relativeSpeed, max: rules.catchSpeed, unit: "m/s", digits: 2 },
     { label: "CORNERS", value: near.tipSpeed, max: rules.catchTipSpeed, unit: "m/s", digits: 2 },
   ];
@@ -409,15 +431,15 @@ function catching(d: Drawing, { ship, s }: CabData): void {
   rows.forEach(({ label, value, max, unit, digits }, i) => {
     const y = TOP + 4 + i * 78;
     const ok = value <= max;
-    d.text(label, MARGIN, y + 24, { cap: 15, color: INK.dim });
-    d.number(value.toFixed(digits), unit, 340, y + 26, { cap: 26, align: "right" });
-    if (!ok) d.diamond(368, y + 16, 7, INK.caution);
-    d.text(ok ? "GOOD" : `UNDER ${max} ${unit}`, 384, y + 24, {
-      cap: 15,
+    d.text(label, MARGIN, y + 31, { cap: MAIN.text, color: INK.dim });
+    d.number(value.toFixed(digits), unit, 396, y + 31, { cap: MAIN.number, align: "right" });
+    if (!ok) d.diamond(420, y + 21, 8, INK.caution);
+    d.text(ok ? "GOOD" : `UNDER ${max} ${unit}`, 438, y + 31, {
+      cap: MAIN.text,
       color: ok ? INK.nominal : INK.caution,
-      maxWidth: d.width - MARGIN - 384,
+      maxWidth: d.width - MARGIN - 438,
     });
-    d.bar(MARGIN, y + 40, width, 9, value / (3 * max), ok ? INK.nominal : INK.ink, [1 / 3]);
+    d.bar(MARGIN, y + 44, width, 9, value / (3 * max), ok ? INK.nominal : INK.ink, [1 / 3]);
   });
 }
 
@@ -426,7 +448,8 @@ function search(d: Drawing, { target, s }: CabData): void {
   const reach = target?.reach ?? s.rules?.beamRange ?? 100;
   if (!target) {
     d.text("NO ROCK IN SIGHT", MARGIN, TOP + 40, { cap: 24, color: INK.dim });
-    d.text("LOOK AT A ROCK WITHIN 3.5 km", MARGIN, TOP + 76, { cap: 15, color: INK.dim });
+    const style = { cap: MAIN.text, color: INK.dim };
+    d.text("LOOK AT A ROCK WITHIN 3.5 km", MARGIN, TOP + 80, style);
     return;
   }
   const ready = target.inRange && target.inArc;
@@ -450,10 +473,7 @@ function search(d: Drawing, { target, s }: CabData): void {
   });
   rangeTape(d, target.distance, [0, reach], reach, MARGIN, TOP + 134, d.width - 2 * MARGIN);
   const speed = s.ownShip?.velocity.length() ?? 0;
-  d.text(`TUG'S SPEED ${speed.toFixed(speed < 10 ? 1 : 0)} m/s`, MARGIN, TOP + 222, {
-    cap: 15,
-    color: INK.dim,
-  });
+  amount(d, "TUG'S SPEED", [speed.toFixed(speed < 10 ? 1 : 0), "m/s"], MARGIN, TOP + 226);
 }
 
 const _way = new Vector3();

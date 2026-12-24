@@ -9,6 +9,8 @@ import { screenPlane } from "../render/screen-plane";
  */
 export interface CabZone {
   name: string;
+  /** The zone holds a seat's repair panels, off to the side, not the bands round the glass. */
+  repair: boolean;
   /** Yaw of the first slice's left edge, clockwise from straight ahead. */
   from: number;
   low: Float32Array;
@@ -21,7 +23,7 @@ export interface CabZone {
  * no glass below the lower band or the sills. Over the upper band the roof
  * counts as the window, so a pilot can still turn the nose far up.
  */
-const ZONES: readonly { name: string; parts: RegExp; open: boolean }[] = [
+const ZONES: readonly { name: string; repair?: true; parts: RegExp; open: boolean }[] = [
   {
     name: "lower band",
     parts: /^(Screen · (Pilot|Cutter) · (Main|Left|Right)|Control · (Pilot|Cutter) · Softkey \d+)$/,
@@ -30,12 +32,14 @@ const ZONES: readonly { name: string; parts: RegExp; open: boolean }[] = [
   { name: "upper band", parts: /^Screen · (Pilot|Cutter) · (Camera|Lights)$/, open: false },
   {
     name: "pilot's repair panels",
+    repair: true,
     parts:
       /^(Screen · Pilot · (Jets|Pressure|Bus)|Control · Bus · Breaker A\d+|Control · Pressure · .+)$/,
     open: true,
   },
   {
     name: "cutter's repair panels",
+    repair: true,
     parts:
       /^(Screen · Cutter · (Optics|Coolant|Bus)|Control · Bus · Breaker B\d+|Control · Coolant · .+)$/,
     open: true,
@@ -58,7 +62,7 @@ export function cabZones(
   parts: ReadonlyMap<string, readonly THREE.Mesh[]>,
   eye: THREE.Vector3,
 ): CabZone[] {
-  return ZONES.flatMap(({ name, parts: belongs, open }) => {
+  return ZONES.flatMap(({ name, repair = false, parts: belongs, open }) => {
     const outline = [...parts].flatMap(([part, meshes]) =>
       belongs.test(part) ? outlineOf(meshes, eye) : [],
     );
@@ -79,7 +83,7 @@ export function cabZones(
     bridge(low);
     bridge(high);
     if (open) low.fill(-Infinity);
-    return [{ name, from, low, high }];
+    return [{ name, repair, from, low, high }];
   });
 }
 

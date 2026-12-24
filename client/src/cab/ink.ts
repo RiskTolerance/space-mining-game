@@ -40,12 +40,25 @@ export type Font = keyof typeof FONTS;
 /** Line weights. On a cab screen they're about millimetres: 1, 1.5, 2 and 3 pixels at 1080p. */
 export const WEIGHT = { hair: 1.5, thin: 2.5, mid: 3.5, bold: 5 } as const;
 
+/** Heights of capitals: of a number the crew flies, cuts or docks by, and of every other word. */
+export interface Caps {
+  number: number;
+  text: number;
+}
+
 /**
- * The least height of a capital on a band's page: 0.4° from the seat's eye on
- * the faces the pages were designed for, 1.5 m away, and with a tenth to
- * spare for a smaller or a further one.
+ * The least heights of capitals on each kind of page, in the page's own units.
+ * On Main, the side screens and the lamps, a number stands 11 pixels tall and
+ * a word 7 to an eye in the seat that looks right at the screen in a 1280×720
+ * window: Main is 1.5 m away at a millimetre to the unit, and a side screen
+ * 1.6 m away at 0.93 mm. A repair panel is an arm's length away, and a click
+ * brings its screen up close.
  */
-export const LEAST_CAP = 12;
+export const LEAST = {
+  main: { number: 31, text: 20 },
+  side: { number: 36, text: 23 },
+  repair: { number: 12, text: 12 },
+} as const satisfies Record<string, Caps>;
 
 /** What a page draws with: an `Ink`, or a `Sketch` that remembers the strokes. */
 export type Drawing = Pick<
@@ -76,6 +89,11 @@ export interface TextStyle {
   spacing?: number;
   /** Text wider than this is drawn smaller, down to three quarters, then squeezed. */
   maxWidth?: number;
+}
+
+/** Height of a unit's capitals after a number whose digits stand `cap` tall. */
+function unitCapOf(cap: number): number {
+  return Math.max(cap * 0.55, Math.min(cap, 11));
 }
 
 /** Capitals' height as a share of the font size, once measured. */
@@ -169,7 +187,7 @@ export class Ink implements Drawing {
    */
   number(value: string, unit: string, x: number, y: number, style: TextStyle = {}): number {
     const { cap = 24, color, align = "left" } = style;
-    const unitCap = Math.max(cap * 0.45, Math.min(cap, 11));
+    const unitCap = unitCapOf(cap);
     const gap = unit ? cap * 0.22 : 0;
     const small: TextStyle = { cap: unitCap, font: "text", color: INK.dim };
     const unitWidth = unit ? this.measure(unit, unitCap) : 0;
@@ -334,8 +352,7 @@ export class Sketch implements Drawing {
   number(...args: Parameters<Ink["number"]>): number {
     this.add("number", args);
     const [value, unit, , , { cap = 24 } = {}] = args;
-    const unitCap = Math.max(cap * 0.45, Math.min(cap, 11));
-    const small = unit ? cap * 0.22 + this.measure(unit, unitCap) : 0;
+    const small = unit ? cap * 0.22 + this.measure(unit, unitCapOf(cap)) : 0;
     return this.measure(value, cap, "number") + small;
   }
 

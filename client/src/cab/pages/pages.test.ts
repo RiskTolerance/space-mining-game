@@ -1,30 +1,54 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { Situation } from "../../game/session";
 import type { SystemPage } from "../../net/protocol/SystemPage";
 import type { CabData } from "../cab-data";
-import { LEAST_CAP, Sketch, type TextStyle } from "../ink";
+import { type Caps, LEAST, Sketch, type TextStyle } from "../ink";
 import { BLOCK, cab, HEALTHY, rock, SCAN, type TugLike } from "../testing";
 import { drawLights } from "./lights";
 import { drawMain } from "./main";
 import { drawRepair, REPAIR_PAGES } from "./repair";
-import { drawBeam, drawHoldAndCrew, drawHoldAndScan, drawTanks } from "./sides";
+import { drawBeam, drawHoldOrCrew, drawHoldOrFace, drawTanks } from "./sides";
 
 type Draw = (d: Sketch, data: CabData) => void;
 
+const BOARD = {
+  phase: "onStation",
+  board: {
+    day: 3.2,
+    daysLeft: 41,
+    lines: [
+      { line: "water", floor: 60, target: 1240, held: 29.7, standing: "belowFloor" },
+      { line: "nickelIron", floor: 40, target: 118.4, held: 0, standing: "belowFloor" },
+      { line: "pgmOre", floor: 4, target: 12, held: 13, standing: "metTarget" },
+    ],
+    waitVotes: [],
+    leaveVotes: [],
+    waitHolds: [],
+    leaveHolds: [],
+    notes: [],
+    wait: null,
+    countHeld: null,
+  },
+} as unknown as Situation["mission"];
+
 const KEYS = [100, 250, 410, 560];
-/** Every screen with its page's size on the tug model's faces. */
-const SCREENS: Record<string, [number, number, Draw]> = {
-  "pilot's Main": [660, 341, (d, data) => drawMain(d, data, "pilot", KEYS)],
-  "cutter's Main": [660, 341, (d, data) => drawMain(d, data, "cutter", KEYS)],
-  Tanks: [400, 341, drawTanks],
-  "Hold and crew": [400, 341, drawHoldAndCrew],
-  Beam: [400, 341, drawBeam],
-  "Hold and scan": [400, 341, drawHoldAndScan],
-  Lights: [660, 40, drawLights],
+/** Every screen with its page's size on the tug model's faces, and how tall its text has to be. */
+const SCREENS: Record<string, [number, number, Caps, Draw]> = {
+  "pilot's Main": [660, 341, LEAST.main, (d, data) => drawMain(d, data, "pilot", KEYS)],
+  "cutter's Main": [660, 341, LEAST.main, (d, data) => drawMain(d, data, "cutter", KEYS)],
+  "pilot's Left": [400, 341, LEAST.side, drawTanks],
+  "pilot's Right": [400, 341, LEAST.side, drawHoldOrCrew],
+  "cutter's Left": [400, 341, LEAST.side, drawBeam],
+  "cutter's Right": [400, 341, LEAST.side, drawHoldOrFace],
+  Lights: [660, 40, LEAST.main, drawLights],
   ...Object.fromEntries(
     Object.entries(REPAIR_PAGES).map(([name, page]) => {
       const tall = /Jets|Optics/.test(name) ? 226 : 106;
-      return [name, [276, tall, (d: Sketch, data: CabData) => drawRepair(d, page, data)]];
+      return [
+        name,
+        [276, tall, LEAST.repair, (d: Sketch, data: CabData) => drawRepair(d, page, data)],
+      ];
     }),
   ),
 };
@@ -45,10 +69,21 @@ const PAGES: SystemPage[] = [
 
 /** One of everything a tug does, and a bad day. */
 const SCENES: Record<string, TugLike> = {
-  docked: { ship: { dock: "docked" } },
+  docked: { ship: { dock: "docked" }, s: { mission: BOARD } },
+  "unloading in the berth": {
+    ship: { dock: "docked", cargo: { ice: 29.7, iron: 0, platinum: 4 } },
+    s: { mission: BOARD, load: 33.7 },
+  },
+  "coming into the berth": { s: { load: 40 }, target: null, ship: { dock: "out" } },
   flying: { target: rock(1240) },
   "flying without assist": { ship: { assist: false, speedLimit: null } },
   "over a scanned face": { s: { scan: SCAN }, target: rock(48) },
+  "over a face too hard for the head": {
+    s: { scan: { ...SCAN, ready: false, resistance: 26_857, instability: 0.72 } },
+    target: rock(48),
+  },
+  "looking at a rock from far off": { target: rock(3120, false) },
+  "beam by hand": { cutting: { auto: false, power: 9.87, sweep: 0.34, spotSetting: 0.045 } },
   cutting: {
     s: { scan: SCAN },
     target: rock(48),
@@ -101,7 +136,7 @@ const SCENES: Record<string, TugLike> = {
   ),
 };
 
-/** Everything written on a page: how tall, and from where to where. */
+/** Everything written on a page: how tall, whether as a number, and from where to where. */
 function writing(d: Sketch) {
   return d.strokes
     .filter(({ stroke }) => stroke === "text" || stroke === "number")
@@ -116,6 +151,7 @@ function writing(d: Sketch) {
       const left = align === "left" ? x : align === "right" ? x - width : x - width / 2;
       return {
         text,
+        number: number || font === "number",
         cap,
         squeeze: width / full,
         left,
@@ -132,13 +168,13 @@ describe("the cab's pages", () => {
     for (const seat of ["pilot", "cutter"] as const) {
       it(`fit their screens and can be read, ${scene}, from the ${seat}'s seat`, () => {
         const data = cab({ ...like, seat });
-        for (const [name, [width, height, draw]] of Object.entries(SCREENS)) {
+        for (const [name, [width, height, least, draw]] of Object.entries(SCREENS)) {
           const d = new Sketch(width, height);
           draw(d, data);
           expect(d.strokes.length, name).toBeGreaterThan(0);
           for (const w of writing(d)) {
             const what = `${name}: ${w.text}`;
-            expect(w.cap, what).toBeGreaterThanOrEqual(LEAST_CAP);
+            expect(w.cap, what).toBeGreaterThanOrEqual(w.number ? least.number : least.text);
             // Text too wide for its place is drawn smaller, but not past reading.
             expect(w.squeeze, what).toBeGreaterThanOrEqual(0.7);
             expect(w.left, what).toBeGreaterThanOrEqual(0);
@@ -152,7 +188,7 @@ describe("the cab's pages", () => {
   }
 
   it("look the same for the same state, so a screen that shows nothing new isn't drawn", () => {
-    for (const [width, height, draw] of Object.values(SCREENS)) {
+    for (const [width, height, , draw] of Object.values(SCREENS)) {
       const [a, b] = [new Sketch(width, height), new Sketch(width, height)];
       draw(a, cab());
       draw(b, cab());

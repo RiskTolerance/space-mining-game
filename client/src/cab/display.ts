@@ -29,6 +29,8 @@ export class CabDisplay {
   data: CabData | null = null;
   /** The player looks at part of the cab, not out of the window. */
   onCab = false;
+  /** The part they look at is their seat's repair panels. */
+  onRepair = false;
 
   private readonly view: View;
   private readonly visor = new Visor();
@@ -62,6 +64,13 @@ export class CabDisplay {
       pilot: cabZones(parts.all, eyes.pilot),
       cutter: cabZones(parts.all, eyes.cutter),
     };
+  }
+
+  /** Once a frame: takes the way the player looks from `seat`, ship-local; null aboard no tug. */
+  look(seat: Seat | null, direction: THREE.Vector3): void {
+    const zone = seat && zoneAt(this.zones[seat], direction);
+    this.onCab = zone !== null;
+    this.onRepair = zone?.repair ?? false;
   }
 
   /** Whether a line of sight from `seat`'s eye, ship-local, meets part of the cab. */

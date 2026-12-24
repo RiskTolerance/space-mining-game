@@ -4,159 +4,171 @@ import { held } from "../../game/dock";
 import { formatTonnes, RESOURCE_INFO, RESOURCES } from "../../game/resources";
 import type { Line } from "../../net/protocol/Line";
 import type { Resource } from "../../net/protocol/Resource";
+import type { ScanState } from "../../net/protocol/ScanState";
 import { formatPower, formatSize, formatSweep, formatWhole, logShare } from "../../ui/cutting";
 import type { CabData } from "../cab-data";
 import { type Drawing, INK, WEIGHT } from "../ink";
-import { heading } from "./parts";
+import { heading, ROW, row, SIDE, SIDE_MARGIN, split } from "./parts";
 
-const LEFT = 20;
+/**
+ * The side screens' pages. A page holds four numbers at most, large enough to
+ * read in a small window (`LEAST` in cab/ink.ts); what the seat has less use
+ * for right now waits for its own page.
+ */
 
 /** The pilot's left screen: propellant, what it still buys, and what getting home takes. */
 export function drawTanks(d: Drawing, { ship, s, warnings }: CabData): void {
   const full = s.rules?.propellantCapacity ?? 1;
-  const right = d.width - LEFT;
   const low = warnings.some(({ id }) => id === "tanks");
-  heading(d, "TANKS", low ? "LOW" : "", INK.caution);
-  d.text("PROP", LEFT, 90, { cap: 15, color: INK.dim });
-  d.number(formatTonnes(ship.propellant), "t", right, 92, { cap: 32, align: "right" });
-  const home = ship.propellantHome;
-  const marks = home > 0 ? [home / full] : [];
   const color = low ? INK.caution : INK.ink;
-  d.bar(LEFT, 106, right - LEFT, 14, ship.propellant / full, color, marks);
-  const share = `${Math.round((ship.propellant / full) * 100)} % FULL`;
-  d.text(share, LEFT, 144, { cap: 14, color: INK.dim });
+  heading(d, "TANKS", low ? "LOW" : "", INK.caution);
+  const home = ship.propellantHome;
+  const spare = Math.max(ship.propellant - home, 0);
   const rows = [
-    ["HOME TAKES", formatTonnes(home), "t"],
-    ["TO SPARE", formatTonnes(Math.max(ship.propellant - home, 0)), "t"],
-    ["DELTA-V", ship.deltaV.toFixed(0), "m/s"],
+    ["PROPELLANT", formatTonnes(ship.propellant), "t", color],
+    ["HOME TAKES", formatTonnes(home), "t", INK.ink],
+    ["TO SPARE", formatTonnes(spare), "t", color],
+    ["DELTA-V", ship.deltaV.toFixed(0), "m/s", INK.ink],
   ] as const;
-  rows.forEach(([label, value, unit], i) => {
-    const y = 196 + i * 56;
-    d.line([LEFT, y - 36, right, y - 36], INK.cell, WEIGHT.hair);
-    d.text(label, LEFT, y, { cap: 15, color: INK.dim });
-    d.number(value, unit, right, y + 2, { cap: 24, align: "right" });
+  rows.forEach(([label, value, unit, ink], i) => {
+    const y = ROW.first + i * ROW.pitch + (i > 0 ? 8 : 0);
+    row(d, y, label, [value, unit], ink);
+    if (i > 1) d.line([SIDE_MARGIN, y - 48, d.width - SIDE_MARGIN, y - 48], INK.cell, WEIGHT.hair);
   });
+  const marks = home > 0 ? [home / full] : [];
+  const width = d.width - 2 * SIDE_MARGIN;
+  d.bar(SIDE_MARGIN, ROW.first + 11, width, 14, ship.propellant / full, color, marks);
 }
 
 /** The board's line each resource counts towards. */
 const LINE_OF: Record<Resource, Line> = { ice: "water", iron: "nickelIron", platinum: "pgmOre" };
 
 /** What's in the hold against the room there is, and what the Meridian still needs of each. */
-function hold(d: Drawing, { ship, s }: CabData): void {
+function drawHold(d: Drawing, { ship, s }: CabData): void {
   const room = s.rules?.cargoCapacity ?? 1;
-  const right = d.width - LEFT;
-  heading(d, "HOLD", `${formatTonnes(s.load)} / ${room} t`, s.hauling ? INK.caution : INK.ink);
-  d.fill(LEFT, 60, right - LEFT, 14, INK.cell);
-  let x = LEFT;
+  const right = d.width - SIDE_MARGIN;
+  heading(d, "HOLD", s.hauling ? "FULL" : "", INK.caution);
+  row(
+    d,
+    ROW.first,
+    `MAX ${room} t`,
+    [formatTonnes(s.load), "t"],
+    s.hauling ? INK.caution : INK.ink,
+  );
+  const y = ROW.first + 11;
+  d.fill(SIDE_MARGIN, y, right - SIDE_MARGIN, 14, INK.cell);
+  let x = SIDE_MARGIN;
   for (const r of RESOURCES) {
-    const width = (ship.cargo[r] / room) * (right - LEFT);
-    if (width > 0) d.fill(x, 60, width, 14, RESOURCE_INFO[r].color);
+    const width = (ship.cargo[r] / room) * (right - SIDE_MARGIN);
+    if (width > 0) d.fill(x, y, width, 14, RESOURCE_INFO[r].color);
     x += width;
   }
-  d.text("ABOARD", 262, 95, { cap: 12, color: INK.dim, align: "right" });
-  d.text("NEEDED", right, 95, { cap: 12, color: INK.dim, align: "right" });
+  const aboard = 226;
+  d.text("ABOARD", aboard, 157, { cap: SIDE.text, color: INK.dim, align: "right" });
+  d.text("NEEDED", right, 157, { cap: SIDE.text, color: INK.dim, align: "right" });
   RESOURCES.forEach((r, i) => {
-    const y = 122 + i * 28;
-    const { name, color } = RESOURCE_INFO[r];
-    d.text(name.toUpperCase(), LEFT, y, { cap: 14, color, maxWidth: 150 });
-    d.number(formatTonnes(ship.cargo[r]), "t", 262, y, { cap: 16, align: "right" });
+    const at = 208 + i * 56;
+    const { short, color } = RESOURCE_INFO[r];
+    d.text(short, SIDE_MARGIN, at, { cap: SIDE.text, color });
+    const style = { cap: SIDE.number, align: "right" } as const;
+    d.number(formatTonnes(ship.cargo[r]), "", aboard, at, style);
     const line = s.mission?.board.lines.find((l) => l.line === LINE_OF[r]);
     if (!line) return;
-    const short = line.target - line.held;
-    if (short > 0) d.number(formatNeeded(short), "t", right, y, { cap: 16, align: "right" });
-    else d.text("ENOUGH", right, y, { cap: 14, color: INK.nominal, align: "right" });
+    const needed = line.target - line.held;
+    if (needed > 0) d.number(formatNeeded(needed), "", right, at, style);
+    else d.text("ENOUGH", right, at, { cap: SIDE.text, color: INK.nominal, align: "right" });
   });
 }
 
-/** The pilot's right screen: the hold, and who's in which tug. */
-export function drawHoldAndCrew(d: Drawing, data: CabData): void {
-  hold(d, data);
-  const { s, ship } = data;
-  const right = d.width - LEFT;
-  d.line([LEFT, 192, right, 192], INK.line, WEIGHT.hair);
+/** Who sits where in which tug. */
+function drawCrew(d: Drawing, { s, ship }: CabData): void {
+  heading(d, "CREW");
   const tugs = [...s.ships].sort((a, b) => a.tug - b.tug);
   tugs.forEach((tug, i) => {
-    const y = 218 + i * 64;
+    const y = 86 + i * 142;
     const color = tug.id === ship.id ? INK.accent : INK.crew;
-    d.fill(LEFT, y - 14, 6, 44, color);
-    d.text(tugName(tug.tug).toUpperCase(), LEFT + 16, y, { cap: 14, color });
+    const right = d.width - SIDE_MARGIN;
+    d.fill(SIDE_MARGIN, y - 23, 7, 109, color);
+    d.text(tugName(tug.tug).toUpperCase(), SIDE_MARGIN + 20, y, { cap: SIDE.text, color });
     const where = held(tug.dock) ? "IN BAY" : tug.dock === "alongside" ? "ALONGSIDE" : "OUT";
-    d.text(where, LEFT + 16, y + 27, { cap: 12, color: INK.dim, maxWidth: 108 });
+    d.text(where, right, y, { cap: SIDE.text, color: INK.dim, align: "right", maxWidth: 170 });
     SEATS.forEach((seat, k) => {
-      const at = 154 + k * 122;
-      d.text(SEAT_NAMES[seat].toUpperCase(), at, y, { cap: 12, color: INK.dim });
+      const at = y + 43 * (k + 1);
+      const style = { cap: SIDE.text, color: INK.dim };
+      d.text(SEAT_NAMES[seat].toUpperCase(), SIDE_MARGIN + 20, at, style);
       const id = holder(tug, seat);
       if (id === null) {
-        d.text("–", at, y + 27, { cap: 15, color: INK.faint });
+        d.text("–", 190, at, { cap: SIDE.text, color: INK.faint });
         return;
       }
       const name = id === s.me?.id ? "YOU" : crewLabel(id, s.players, null);
-      const width = d.text(name, at, y + 27, { cap: 15 });
+      d.text(name, 190, at, { cap: SIDE.text });
       // Votes at the departure board pass without an idle player.
       const idle = s.players.find((p) => p.id === id)?.idle;
-      if (idle) d.text("IDLE", at + width + 10, y + 27, { cap: 12, color: INK.caution });
+      if (idle) d.text("IDLE", right, at, { ...style, color: INK.caution, align: "right" });
     });
   });
+}
+
+/**
+ * The pilot's right screen: the hold, or in the berth, once the hold is empty,
+ * who sits where: that's when crews change seats and tugs, and vote.
+ */
+export function drawHoldOrCrew(d: Drawing, data: CabData): void {
+  if (data.tasks.pilot === "berth" && data.s.load <= 0) drawCrew(d, data);
+  else drawHold(d, data);
 }
 
 /** The cutter's left screen: the beam's four settings, each with the keys that turn it. */
 export function drawBeam(d: Drawing, { ship, s, seat }: CabData): void {
   const c = ship.cutting;
   const limits = s.rules?.cutter;
-  const right = d.width - LEFT;
+  const width = d.width - 2 * SIDE_MARGIN;
   heading(d, "BEAM", c.auto ? "AUTO-CUTTER" : "BY HAND", c.auto ? INK.accent : INK.dim);
   if (!limits) return;
   const hands = !c.auto && seat === "cutter";
   const log = (value: number, [lo, hi]: readonly [number, number]) => logShare(value, lo, hi);
   const rows = [
-    { label: "POWER", keys: "W S", value: formatPower(c.power), share: c.power / limits.power },
-    {
-      label: "SWEEP",
-      keys: "A D",
-      value: formatSweep(c.sweep),
-      share: log(c.sweep, limits.sweep),
-    },
-    { label: "SPOT", keys: "Q E", value: formatSize(c.spot), share: log(c.spot, limits.spot) },
-    {
-      label: "FOCUS",
-      keys: "WHEEL",
-      value: `${c.focus.toFixed(0)} m`,
-      share: log(c.focus, limits.focus),
-    },
-  ];
-  rows.forEach(({ label, keys, value, share }, i) => {
-    const y = 82 + i * 70;
-    d.text(label, LEFT, y, { cap: 15, color: INK.dim });
-    if (hands) d.text(keys, 124, y, { cap: 13, color: INK.dim });
-    d.text(value, right, y + 2, { cap: 21, font: "number", align: "right" });
-    d.bar(LEFT, y + 16, right - LEFT, 9, share, c.firing ? INK.accent : INK.ink);
+    ["POWER", "W S", formatPower(c.power), c.power / limits.power],
+    ["SWEEP", "A D", formatSweep(c.sweep), log(c.sweep, limits.sweep)],
+    ["SPOT", "Q E", formatSize(c.spot), log(c.spot, limits.spot)],
+    ["FOCUS", "WHEEL", `${c.focus.toFixed(0)} m`, log(c.focus, limits.focus)],
+  ] as const;
+  rows.forEach(([label, keys, value, share], i) => {
+    const y = ROW.first + i * ROW.pitch;
+    row(d, y, label, split(value));
+    if (hands) d.text(keys, 138, y, { cap: SIDE.text, color: INK.faint, maxWidth: 100 });
+    d.bar(SIDE_MARGIN, y + 11, width, 9, share, c.firing ? INK.accent : INK.ink);
   });
 }
 
-/** The cutter's right screen: the hold, and what the last scan read off its face. */
-export function drawHoldAndScan(d: Drawing, data: CabData): void {
-  hold(d, data);
-  const { scan } = data.s;
-  const right = d.width - LEFT;
-  d.line([LEFT, 192, right, 192], INK.line, WEIGHT.hair);
-  if (!scan) {
-    d.text("NO FACE SCANNED", LEFT, 224, { cap: 15, color: INK.dim });
-    return;
-  }
+/** What the last scan read off its face. */
+function drawFace(d: Drawing, scan: ScanState): void {
   const { name, color } = RESOURCE_INFO[scan.resource];
-  d.text(`${name.toUpperCase()} FACE`, LEFT, 217, { cap: 15, color });
-  const rows: [string, string, boolean][] = [
-    ["GRADE", `×${scan.grade.toFixed(2)}`, false],
-    ["HOLD AT", `${scan.band[0].toFixed(0)}–${scan.band[1].toFixed(0)} m`, false],
-    ["RESISTANCE", formatWhole(scan.resistance), !scan.ready],
-    ["CRACKS", `${Math.round(scan.crackDensity * 100)} %`, false],
-    ["UNSTABLE", scan.instability.toFixed(2), scan.instability > 0.5],
+  heading(d, `${name.toUpperCase()} FACE`);
+  d.fill(SIDE_MARGIN, 49, d.width - 2 * SIDE_MARGIN, 4, color);
+  const [lo, hi] = scan.band;
+  const cracks = `${Math.round(scan.crackDensity * 100)}`;
+  const rows: [string, [string, string], boolean][] = [
+    ["HOLD AT", [`${lo.toFixed(0)}–${hi.toFixed(0)}`, "m"], false],
+    ["GRADE", [`×${scan.grade.toFixed(2)}`, ""], false],
+    ["UNSTABLE", [scan.instability.toFixed(2), ""], scan.instability > 0.5],
+    // How hard the face is matters once the face is too hard for the head.
+    scan.ready
+      ? ["CRACKS", [cracks, "%"], false]
+      : ["TOO HARD", [formatWhole(scan.resistance), ""], true],
   ];
   rows.forEach(([label, value, caution], i) => {
-    const y = 241 + i * 21.5;
-    d.text(label, LEFT, y, { cap: 13, color: INK.dim });
-    if (caution) d.diamond(right - 120, y - 6, 6, INK.caution);
-    const ink = caution ? INK.caution : INK.ink;
-    d.text(value, right, y, { cap: 14, font: "number", align: "right", color: ink });
+    const y = ROW.first + 6 + i * ROW.pitch;
+    row(d, y, label, value, caution ? INK.caution : INK.ink);
+    if (i > 0) d.line([SIDE_MARGIN, y - 52, d.width - SIDE_MARGIN, y - 52], INK.cell, WEIGHT.hair);
   });
+}
+
+/** The cutter's right screen: the scanned face while choosing a block or cutting one, or the hold. */
+export function drawHoldOrFace(d: Drawing, data: CabData): void {
+  const { scan } = data.s;
+  const { cutter } = data.tasks;
+  if (scan && (cutter === "blocks" || cutter === "kerf")) drawFace(d, scan);
+  else drawHold(d, data);
 }

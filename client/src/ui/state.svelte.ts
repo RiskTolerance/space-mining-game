@@ -98,6 +98,8 @@ export class Ui {
   showHelp = $state(this.keysList.shown);
   /** The player looks at part of the cab, so marks on the world make way for it. */
   onCab = $state(false);
+  /** The player looks at their seat's repair panels, which the list of keys would cover. */
+  onRepair = $state(false);
   /** The open panels that take the keyboard and mouse, the one in front last. */
   panels = $state.raw<readonly PanelName[]>([]);
   /** Whether the mouse is captured for looking around (a click on the view takes it). */
