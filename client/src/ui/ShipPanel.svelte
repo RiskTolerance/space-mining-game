@@ -155,7 +155,7 @@
   class="absolute bottom-7 left-1/2 w-[440px] -translate-x-1/2 text-center max-sm:w-[calc(100vw-32px)]"
 >
   {#if call}
-    <div class="mb-1 text-sm tracking-[0.08em] text-accent">{call} · B to vote</div>
+    <div class="mb-1 text-sm tracking-[0.08em] text-accent">{call}</div>
   {/if}
   <div
     class={[

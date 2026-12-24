@@ -1,6 +1,7 @@
 import type { TugJets } from "../game/jets";
 import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
+import type { CampaignState } from "../net/protocol/CampaignState";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
@@ -22,6 +23,8 @@ export interface Heard {
   rules: Rules;
   /** The stop and its departure board. */
   mission: MissionState | null;
+  /** What the expedition owns and researches. */
+  campaign: CampaignState | null;
   /** The Meridian's drive: 0 is off, 1 lit, 2 full thrust. */
   meridianDrive: number;
   /** Main drive output: 1 is full thrust, more while boosting. */
@@ -55,6 +58,7 @@ export function hear(
     seat: me.seat,
     rules,
     mission: s.mission,
+    campaign: s.campaign,
     meridianDrive: s.mothership?.throttle ?? 0,
     throttle: ownShip.throttle,
     jets,

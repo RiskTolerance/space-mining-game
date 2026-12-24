@@ -237,7 +237,8 @@ impl World {
         if loan > 0.0 {
             note("Shield loan", format!("{loan:.0} t"), "borrowed water, added to today's water target", false);
         }
-        if self.campaign.research_queue().is_empty() {
+        let to_learn = mid_belt::RESEARCH.into_iter().any(|id| !self.campaign.known(id));
+        if to_learn && self.campaign.research_queue().is_empty() {
             note("Research", "nothing queued".into(), "waits and the leg ahead pass without research; press U", true);
         }
         notes.extend(self.repair_notes());

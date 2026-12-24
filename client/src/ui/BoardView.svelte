@@ -14,6 +14,7 @@
     wouldDecide,
   } from "../game/board";
   import { controls } from "../game/crew";
+  import { researchList } from "../game/shop";
   import Key from "./Key.svelte";
   import StandingText from "./StandingText.svelte";
   import type { BoardState, Ui } from "./state.svelte";
@@ -341,6 +342,11 @@
             be left.
           {/if}
         </p>
+        {#if preview.researched.length > 0}
+          <p class="mt-1 text-xs text-nominal">
+            The lab would finish {researchList(preview.researched, hud.catalogue)} during the wait.
+          </p>
+        {/if}
       {:else if board.waitHolds.length === 0}
         <p class="text-xs text-dim">Working out what a wait would bring…</p>
       {/if}
@@ -367,6 +373,12 @@
           {:else}
             <li class="text-nominal">Every target is met. The Meridian owes nothing.</li>
           {/each}
+          {#if leave.researched.length > 0}
+            <li class="text-dim">
+              The lab finishes {researchList(leave.researched, hud.catalogue)} on the way to the next
+              stop.
+            </li>
+          {/if}
         </ul>
       {/if}
     </VoteCard>

@@ -9,8 +9,10 @@
   } from "../game/board";
   import { crewed, crewLabel, holder, SEATS, tugName } from "../game/crew";
   import { formatClock, formatTonnes, totalTonnes, tugColor } from "../game/resources";
+  import { researchList } from "../game/shop";
   import StandingText from "./StandingText.svelte";
   import type {
+    Catalogue,
     DepartureState,
     MissionState,
     PlayerId,
@@ -21,12 +23,13 @@
   interface Props {
     mission: MissionState;
     departure: DepartureState;
+    catalogue: Catalogue | null;
     ships: readonly ShipState[];
     players: readonly PlayerState[];
     playerId: PlayerId | null;
   }
 
-  let { mission, departure, ships, players, playerId }: Props = $props();
+  let { mission, departure, catalogue, ships, players, playerId }: Props = $props();
 
   /** Each tug that hauled anything or has crew, best haul first. */
   const tugs = $derived(
@@ -114,6 +117,11 @@
         {:else}
           <li class="text-nominal">Every target was met. The Meridian owes nothing.</li>
         {/each}
+        {#if departure.researched.length > 0}
+          <li class="text-nominal">
+            The lab finishes {researchList(departure.researched, catalogue)} on the way.
+          </li>
+        {/if}
       </ul>
     {/if}
 
@@ -129,7 +137,7 @@
     </ul>
 
     <p class="mt-3.5 border-t border-line pt-3 text-xs text-dim">
-      {departure.ended ? "A new expedition starts in" : "The next stop starts in"}
+      {departure.ended ? "A new expedition starts in" : "The shop opens in"}
       <span class="font-mono text-ink tabular-nums">{formatClock(mission.timer ?? 0)}</span>
     </p>
   </div>

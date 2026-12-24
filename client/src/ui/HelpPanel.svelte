@@ -13,9 +13,11 @@
     cutter: boolean;
     /** The tug is in its berth. */
     docked: boolean;
+    /** The shop's panel can be opened. */
+    shop: boolean;
   }
 
-  let { seat, pilot, cutter, docked }: Props = $props();
+  let { seat, pilot, cutter, docked, shop }: Props = $props();
 
   interface Control {
     keys: string[];
@@ -30,6 +32,7 @@
   ];
   const LAUNCH: Control = { keys: ["L"], action: "launch from the bay" };
   const BOARD: Control = { keys: ["B"], action: "departure board · wait or leave" };
+  const SHOP: Control = { keys: ["U"], action: "shop · research · spare parts" };
   const CUT: Control[] = [
     { keys: ["F"], action: "scan the rock you look at" },
     { keys: ["1 2 3"], action: "cut a block" },
@@ -63,6 +66,7 @@
           ...LOOK,
           ...(pilot && docked ? [LAUNCH] : []),
           ...(docked ? [BOARD] : []),
+          ...(shop ? [SHOP] : []),
           ...(pilot && seat === "pilot" ? FLY : []),
           ...(cutter && seat === "cutter" ? [...CUT, ...KNOBS] : []),
           SWITCH[seat],

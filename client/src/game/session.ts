@@ -1,3 +1,5 @@
+import type { CampaignState } from "../net/protocol/CampaignState";
+import type { Catalogue } from "../net/protocol/Catalogue";
 import type { ClientMsg } from "../net/protocol/ClientMsg";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { MissionState } from "../net/protocol/MissionState";
@@ -17,6 +19,7 @@ import { controls } from "./crew";
 import { held } from "./dock";
 import { AsteroidField } from "./field";
 import { totalTonnes } from "./resources";
+import { fitted } from "./shop";
 import { type EntityFrame, type Frame, SnapshotBuffer } from "./snapshots";
 import { Upkeep } from "./upkeep";
 
@@ -41,6 +44,8 @@ export interface Situation {
   /** Both tugs, crewed or not. */
   ships: readonly ShipState[];
   mission: MissionState | null;
+  /** What the expedition owns and researches; null until the server says. */
+  campaign: CampaignState | null;
   mothership: EntityFrame | undefined;
   /** The local player; null while disconnected or not yet in a snapshot. */
   me: PlayerState | null;
@@ -75,6 +80,14 @@ export function atBoard({ mission, myShip }: Situation): boolean {
 }
 
 /**
+ * The shop's panel is ours to work: the Meridian is between stops, or our tug
+ * is docked at one, where the crew can still see to the research and the spares.
+ */
+export function atShop(s: Situation): boolean {
+  return (s.mission?.phase === "shop" && s.me !== null) || atBoard(s);
+}
+
+/**
  * The connection to the game server and everything learned over it: who we
  * are, the rules, the asteroid field, the snapshots and each tug's scan.
  * `onWelcome` runs each time the server gives us a fresh seat.
@@ -88,7 +101,12 @@ export class Session {
   readonly upkeep = new Upkeep();
 
   playerId: PlayerId | null = null;
+  /** The rules as the tugs' upgrades leave them. */
   rules: Rules | null = null;
+  /** What the shop sells and the lab teaches. */
+  catalogue: Catalogue | null = null;
+  /** What the expedition owns, holds and researches. */
+  campaign: CampaignState | null = null;
   /** Don't send input faster than the server ticks; `welcome` says how fast that is. */
   inputIntervalMs = 1000 / 30;
   tickSeconds = 1 / 30;
@@ -183,6 +201,7 @@ export class Session {
       players,
       ships,
       mission: frame?.mission ?? null,
+      campaign: this.campaign,
       mothership: frame?.entities.find((e) => e.kind === "mothership"),
       me,
       ownShipId: me?.ship ?? this.lastOwnShip,
@@ -225,6 +244,7 @@ export class Session {
         this.lastFrame = null; // the old world, read with the new player id, would mislead
         this.lastOwnShip = null;
         this.outlook = null;
+        this.campaign = null;
         this.skipped = null;
         this.lastWaitTick = undefined;
         this.onWelcome(msg.rules);
@@ -240,6 +260,13 @@ export class Session {
         break;
       case "scan":
         this.scans.set(msg.ship, msg.scan);
+        break;
+      case "catalogue":
+        this.catalogue = { upgrades: msg.upgrades, research: msg.research };
+        break;
+      case "campaign":
+        this.campaign = msg;
+        if (this.rules) this.rules = fitted(this.rules, msg.fit);
         break;
       case "outlook":
         this.outlook = { waits: msg.waits, leave: msg.leave };

@@ -4,6 +4,7 @@ import { impactStrength } from "../game/impact";
 import { JETS } from "../game/jets";
 import { bingo } from "../game/propellant";
 import { totalTonnes } from "../game/resources";
+import type { CampaignState } from "../net/protocol/CampaignState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { PlayerId } from "../net/protocol/PlayerId";
@@ -167,6 +168,10 @@ export class Ears {
       const waking = Math.max(this.awake - this.clock, 0);
       this.later(waking + (voted || waking > 0 ? ALL_HANDS : 0), { shot: "toneRecall" });
     }
+    if (is.phase === "onStation" && was.phase === "shop") cues.push({ shot: "toneStop" });
+    if (last.campaign && now.campaign && owned(now.campaign) > owned(last.campaign)) {
+      cues.push({ shot: "toneBought" });
+    }
     // The vote that settles things is never on the board: it's carried at once.
     const cast = (before: readonly PlayerId[], after: readonly PlayerId[]) =>
       after.some((id) => !before.includes(id));
@@ -261,6 +266,11 @@ export class Ears {
 function waited(last: Heard, now: Heard): boolean {
   const tick = now.mission?.lastWait?.tick;
   return tick !== undefined && tick !== last.mission?.lastWait?.tick;
+}
+
+/** How many upgrades the expedition has bought. */
+function owned({ upgrades }: CampaignState): number {
+  return upgrades.filter((u) => u.boughtBy !== null).length;
 }
 
 /** How hard the tug is being pushed: by its own drives, or by the Meridian's while the tug is docked. */

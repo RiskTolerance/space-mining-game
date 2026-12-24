@@ -3,6 +3,8 @@ import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
 import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
+import type { CampaignState } from "../net/protocol/CampaignState";
+import type { Catalogue } from "../net/protocol/Catalogue";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
@@ -28,6 +30,12 @@ export type { Hold } from "../net/protocol/Hold";
 export type { Line } from "../net/protocol/Line";
 export type { MissionPhase } from "../net/protocol/MissionPhase";
 export type { Standing } from "../net/protocol/Standing";
+export type { Briefing } from "../net/protocol/Briefing";
+export type { EffectRow } from "../net/protocol/EffectRow";
+export type { ResearchId } from "../net/protocol/ResearchId";
+export type { SpareOffer } from "../net/protocol/SpareOffer";
+export type { UpgradeId } from "../net/protocol/UpgradeId";
+export type { UpgradeState } from "../net/protocol/UpgradeState";
 export type { WaitPreview } from "../net/protocol/WaitPreview";
 export type { Blocked } from "../net/protocol/Blocked";
 export type { CatchState } from "../net/protocol/CatchState";
@@ -61,6 +69,8 @@ export type { SystemsState } from "../net/protocol/SystemsState";
 export type { TugSystem } from "../net/protocol/TugSystem";
 export type { ProbeReading, SystemLogEntry, SystemsView } from "./systems/view";
 export type {
+  CampaignState,
+  Catalogue,
   EntityId,
   MissionState,
   Outlook,
@@ -131,6 +141,10 @@ export class Ui {
     return this.panels.includes("board");
   }
 
+  get showShop(): boolean {
+    return this.panels.includes("shop");
+  }
+
   /** Applies a change and saves it, so it survives a reload. The game loop calls this. */
   updateSettings(change: Partial<Settings>): void {
     this.settings = { ...this.settings, ...change };
@@ -176,6 +190,10 @@ export interface HudState {
   mission: MissionState | null;
   /** What waiting and leaving would mean; null until the server first says. */
   outlook: Outlook | null;
+  /** What the shop sells and the lab teaches; null until the server first says. */
+  catalogue: Catalogue | null;
+  /** What the expedition owns, holds and researches; null until the server first says. */
+  campaign: CampaignState | null;
   /** Speed of the tug we're aboard, m/s. */
   speed: number;
   target: Target | null;
@@ -250,6 +268,8 @@ const EMPTY_HUD: HudState = {
   ships: [],
   mission: null,
   outlook: null,
+  catalogue: null,
+  campaign: null,
   speed: 0,
   target: null,
   seat: null,

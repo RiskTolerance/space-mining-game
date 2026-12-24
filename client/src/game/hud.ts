@@ -126,6 +126,8 @@ export function hudState(
     ships: s.ships,
     mission: s.mission,
     outlook: session.outlook,
+    catalogue: session.catalogue,
+    campaign: s.campaign,
     speed: s.ownShip?.velocity.length() ?? 0,
     target,
     seat: s.me?.seat ?? null,
