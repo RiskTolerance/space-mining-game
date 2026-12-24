@@ -1,27 +1,36 @@
 import { Vector3 } from "three";
 
+import type { DockPhase } from "../net/protocol/DockPhase";
+import type { Vec3 } from "../net/protocol/Vec3";
 import type { View } from "../render/view";
 import { CATCH_NEAR } from "../ui/cutting";
 import type { MarkerInput } from "../ui/markers";
 import type { HudState } from "../ui/state.svelte";
+import { held } from "./dock";
 import type { Session, Situation } from "./session";
 import type { Target } from "./targeting";
 
-/** The delivery zone: its centre (world) and how far our tug is from its edge (0 inside). */
+/**
+ * Where our tug goes to dock (world): the delivery zone's centre, or the
+ * tug's own berth once it's alongside. `distance` is to the zone's edge, m
+ * (0 inside).
+ */
 export interface DockPoint {
+  phase: DockPhase;
   position: Vector3;
   distance: number;
 }
 
-export function dockPoint({ mothership, rules, ownShip }: Situation): DockPoint | null {
-  if (!mothership || !rules || !ownShip) return null;
-  const position = new Vector3()
-    .fromArray(rules.dockOffset)
-    .applyQuaternion(mothership.orientation)
-    .add(mothership.position);
+export function dockPoint({ mothership, rules, myShip, ownShip }: Situation): DockPoint | null {
+  if (!mothership || !rules || !myShip || !ownShip) return null;
+  const inWorld = (local: Vec3) =>
+    new Vector3().fromArray(local).applyQuaternion(mothership.orientation).add(mothership.position);
+  const zone = inWorld(rules.dockOffset);
+  const berth = rules.berths[myShip.tug];
   return {
-    position,
-    distance: Math.max(position.distanceTo(ownShip.position) - rules.dockRange, 0),
+    phase: myShip.dock,
+    position: myShip.dock === "out" || !berth ? zone : inWorld(berth),
+    distance: Math.max(zone.distanceTo(ownShip.position) - rules.dockRange, 0),
   };
 }
 
@@ -91,7 +100,7 @@ export function markerInput(
     dock: flying ? dock : null,
     dockUrgent: s.hauling || mission?.phase === "recall",
     tugs: ships
-      .filter((ship) => ship.id !== ownShipId && !ship.docked)
+      .filter((ship) => ship.id !== ownShipId && !held(ship.dock))
       .flatMap((ship) => {
         const entity = frame?.entities.find((e) => e.id === ship.id);
         return entity ? [{ tug: ship.tug, position: entity.position }] : [];

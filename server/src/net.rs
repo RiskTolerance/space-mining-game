@@ -132,6 +132,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                 Ok(ClientMsg::TakeSeat { ship, seat }) => {
                     game.send(Command::TakeSeat { player_id, ship, seat }).await;
                 }
+                Ok(ClientMsg::Launch) => game.send(Command::Launch { player_id }).await,
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }
         }

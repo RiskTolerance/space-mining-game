@@ -1,6 +1,5 @@
-//! The EEV Meridian as the game model draws it: where its tugs berth and
-//! launch, its delivery zone, its drive, and a signed distance field of its
-//! hull to collide against.
+//! The EEV Meridian as the game model draws it: where its tugs berth, its
+//! delivery zone, and a signed distance field of its hull to collide against.
 //!
 //! assets/meridian/build.py writes `meridian.json` and `meridian_hull.bin`
 //! with the model (client/public/models/meridian.glb); rebuild all three
@@ -29,8 +28,6 @@ pub struct Layout {
     /// The delivery zone: a sphere centred under the bay's mouth, reaching up past the berths.
     pub dock_centre: DVec3,
     pub dock_range: f64,
-    /// Where each tug launches, by tug number: inside the zone, nose towards the belt.
-    pub launch: Vec<Pose>,
     /// Nothing of the hull is further than this from the origin, m.
     pub reach: f64,
 }
@@ -38,10 +35,6 @@ pub struct Layout {
 impl Layout {
     pub fn berth(&self, tug: u32) -> Pose {
         self.berths[tug as usize % self.berths.len()]
-    }
-
-    pub fn launch(&self, tug: u32) -> Pose {
-        self.launch[tug as usize % self.launch.len()]
     }
 }
 
@@ -60,7 +53,6 @@ pub static LAYOUT: LazyLock<Layout> = LazyLock::new(|| {
     struct LayoutJson {
         berths: Vec<PoseJson>,
         dock: DockJson,
-        launch: Vec<PoseJson>,
         reach: f64,
     }
     let json: LayoutJson = serde_json::from_str(LAYOUT_JSON).expect("meridian.json is the build's");
@@ -72,7 +64,6 @@ pub static LAYOUT: LazyLock<Layout> = LazyLock::new(|| {
         berths: json.berths.iter().map(pose).collect(),
         dock_centre: DVec3::from_array(json.dock.centre),
         dock_range: json.dock.range,
-        launch: json.launch.iter().map(pose).collect(),
         reach: json.reach,
     }
 });
@@ -141,9 +132,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_layout_has_two_berths_launches_and_a_zone() {
+    fn the_layout_has_two_berths_and_a_zone() {
         assert_eq!(LAYOUT.berths.len(), 2);
-        assert_eq!(LAYOUT.launch.len(), 2);
         assert!(LAYOUT.dock_range > 20.0);
         assert!(LAYOUT.reach > 200.0 && LAYOUT.reach < 260.0, "437 m long: {}", LAYOUT.reach);
     }
@@ -158,14 +148,11 @@ mod tests {
     }
 
     #[test]
-    fn the_zone_and_launch_points_are_clear_of_the_hull() {
+    fn the_zone_is_clear_of_the_hull_and_reaches_the_berths() {
         assert!(clearance(LAYOUT.dock_centre) > 6.0);
         for berth in &LAYOUT.berths {
             let out = berth.position.distance(LAYOUT.dock_centre);
             assert!(out < LAYOUT.dock_range, "the zone reaches the berth at {}", berth.position);
-        }
-        for launch in &LAYOUT.launch {
-            assert!(clearance(launch.position) > 6.0, "launch at {} is clear", launch.position);
         }
     }
 

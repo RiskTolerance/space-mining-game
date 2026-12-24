@@ -23,6 +23,7 @@ export type { CatchCheck } from "../net/protocol/CatchCheck";
 export type { BlockPlanState } from "../net/protocol/BlockPlanState";
 export type { SegmentState } from "../net/protocol/SegmentState";
 export type { CutterState } from "../net/protocol/CutterState";
+export type { DockPhase } from "../net/protocol/DockPhase";
 export type { Regime } from "../net/protocol/Regime";
 export type { MissionState, PlayerId, PlayerState, Rect, Rules, ScanState, Seat, ShipState };
 

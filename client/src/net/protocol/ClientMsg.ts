@@ -47,4 +47,4 @@ focus: number,
 /**
  * Despinning: where pulses land, as an offset from the block's centre, world axes.
  */
-aim: Vec3, } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, };
+aim: Vec3, } | { "type": "cutterJob", job: CutterJob, } | { "type": "assist", on: boolean, } | { "type": "takeSeat", ship: EntityId, seat: Seat, } | { "type": "launch" };

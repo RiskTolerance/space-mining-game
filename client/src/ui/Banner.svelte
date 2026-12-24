@@ -27,13 +27,14 @@
     const mission = hud.mission;
     if (mission?.phase === "recall") {
       const tugs = hud.ships.filter(crewed);
-      const aboard = tugs.filter((s) => s.docked).length;
+      const aboard = tugs.filter((s) => s.dock !== "out").length;
       const clock = formatClock(mission.timer ?? 0);
       return {
         title: "Quotas met · all hands return",
-        detail: myShip?.docked
-          ? `Aboard. ${aboard}/${tugs.length} tugs docked · departing in ${clock}`
-          : `Fly into the Meridian's bay · drive ignition in ${clock}`,
+        detail:
+          myShip && myShip.dock !== "out"
+            ? `Aboard. ${aboard}/${tugs.length} tugs back · departing in ${clock}`
+            : `Fly into the Meridian's bay · drive ignition in ${clock}`,
       };
     }
     if (mission?.phase === "departing") {

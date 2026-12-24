@@ -10,6 +10,7 @@ import type { ScanState } from "../net/protocol/ScanState";
 import type { ShipState } from "../net/protocol/ShipState";
 import { Connection, type ConnectionStatus, type InboundMsg } from "../net/connection";
 import { controls } from "./crew";
+import { held } from "./dock";
 import { AsteroidField } from "./field";
 import { totalTonnes } from "./resources";
 import { type EntityFrame, type Frame, SnapshotBuffer } from "./snapshots";
@@ -40,7 +41,7 @@ export interface Situation {
   /** Our tug's game state and its motion, while aboard. */
   myShip: ShipState | null;
   ownShip: EntityFrame | undefined;
-  /** Aboard a tug that's out of the bay. */
+  /** Aboard a tug that the Meridian isn't holding (see `held`). */
   flying: boolean;
   /** The pilot's and the cutter's controls are ours (both when alone in a tug). */
   canPilot: boolean;
@@ -143,7 +144,7 @@ export class Session {
       ownShipId: me?.ship ?? this.lastOwnShip,
       myShip,
       ownShip,
-      flying: myShip !== null && !myShip.docked && ownShip !== undefined,
+      flying: myShip !== null && !held(myShip.dock) && ownShip !== undefined,
       canPilot,
       canCut,
       flies: canPilot && me?.seat === "pilot",

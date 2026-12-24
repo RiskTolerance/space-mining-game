@@ -2,6 +2,7 @@ import { Quaternion } from "three";
 
 import { Attitude } from "./attitude";
 import type { Intent } from "./controls";
+import { held } from "./dock";
 import { Look, MOUSE_SENSITIVITY } from "./look";
 import type { Session, Situation } from "./session";
 
@@ -26,7 +27,8 @@ export class Head {
   /**
    * Predicts our tug's attitude from what we're asking of it (`intent`; see
    * Attitude), writes the prediction into `s.ownShip`, and turns the head by
-   * the mouse movement (CSS pixels).
+   * the mouse movement (CSS pixels). While the Meridian holds the tug, the
+   * attitude is the snapshots', and the gaze turns with the tug.
    */
   update(
     dt: number,
@@ -36,20 +38,21 @@ export class Head {
     mouse: { dx: number; dy: number },
   ): void {
     const { ownShip, myShip, me, rules } = s;
+    const berthed = !myShip || held(myShip.dock);
     const seat = me && ownShip ? `${me.ship}:${me.seat}` : "";
     if (seat !== this.lastSeat) this.attitude.reset();
     if (ownShip && rules) {
-      if (!session.snapshots.latestOrientation(ownShip.id, this.server)) {
+      if (berthed || !session.snapshots.latestOrientation(ownShip.id, this.server)) {
         this.server.copy(ownShip.orientation);
       }
-      const docked = myShip?.docked ?? true;
-      this.attitude.update(dt, this.server, intent.thrust, intent.aim, docked, rules);
+      this.attitude.update(dt, this.server, intent.thrust, intent.aim, berthed, rules);
       ownShip.orientation.copy(this.attitude.orientation);
     }
     if (seat !== this.lastSeat) {
       this.lastSeat = seat;
       if (ownShip) this.look.reset(ownShip.orientation);
     }
+    if (berthed && ownShip) this.look.ride(ownShip.orientation);
     this.look.update(
       mouse.dx * MOUSE_SENSITIVITY,
       mouse.dy * MOUSE_SENSITIVITY,

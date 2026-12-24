@@ -23,6 +23,8 @@ export type UiAction =
   | { kind: "settings"; change: Partial<Settings> }
   /** Flight assist on or off; without `on`, the other way from now. */
   | { kind: "assist"; on?: boolean }
+  /** Launch our docked tug from its berth. */
+  | { kind: "launch" }
   | { kind: "switchSeat" }
   | { kind: "changeTug" }
   /** Scan the rock in the player's line of sight. */

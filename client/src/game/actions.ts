@@ -64,6 +64,9 @@ export class Actions {
           this.session.send({ type: "assist", on: action.on ?? !myShip.assist });
         }
         break;
+      case "launch":
+        if (s.canPilot && myShip?.dock === "docked") this.session.send({ type: "launch" });
+        break;
       case "switchSeat":
         if (me) this.session.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
         break;

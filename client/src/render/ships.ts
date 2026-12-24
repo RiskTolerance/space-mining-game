@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { held } from "../game/dock";
 import { RESOURCE_INFO } from "../game/resources";
 import type { EntityFrame } from "../game/snapshots";
 import type { EntityId } from "../net/protocol/EntityId";
@@ -135,8 +136,8 @@ export class ShipRenderer {
         showTugNumber(visual.body, tug);
       }
 
-      // A stowed tug rides in its berth in the Meridian's open bay, engines off.
-      const docked = state?.docked ?? false;
+      // A tug in its berth in the Meridian's open bay, or on the way in, has its engines off.
+      const off = state !== undefined && held(state.dock);
       visual.body.visible = ship.id !== ownShip;
       visual.root.position.copy(ship.position);
       visual.root.quaternion.copy(ship.orientation);
@@ -144,8 +145,8 @@ export class ShipRenderer {
       for (const part of visual.interior) part.visible = range < INTERIOR_RANGE;
       for (const part of visual.controls) part.visible = range < CONTROL_RANGE;
 
-      this.updatePlume(visual, docked ? 0 : ship.throttle, time);
-      this.updateSpot(visual, docked ? null : (state?.cutting ?? null), targets, dt);
+      this.updatePlume(visual, off ? 0 : ship.throttle, time);
+      this.updateSpot(visual, off ? null : (state?.cutting ?? null), targets, dt);
     }
 
     for (const [id, visual] of this.visuals) {

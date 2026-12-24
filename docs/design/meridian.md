@@ -65,13 +65,20 @@ The build also writes what the server needs, in the game's frame (nose -Z, up +Y
 - **`server/src/game/meridian.json`:**
   - **Berths:** the study's docked Sidecars, shifted so the game tug's origin, not its hull box's centre, sits there. Tug 1 rides aft and tug 2 forward, both nose down out of the bay's mouth, roofs to starboard, resting on their cradles.
   - **The delivery zone:** a sphere of 45 m radius centred 24 m under the bay's mouth, so it reaches up past both berths. A tug unloads and refuels anywhere from its berth to about 70 m under the bay.
-  - **Launch points:** inside the zone, 44 m under the bay's mouth and 30 m from the zone's centre towards the belt, level with each berth, nose towards the belt.
+  - **Launch points:** inside the zone, 44 m under the bay's mouth and 30 m from the zone's centre towards the belt, level with each berth, nose towards the belt. The server doesn't read the launch points: a tug launches from its berth.
 - **`server/src/game/meridian_hull.bin`:** the signed distance from a surface 1.1 m off the hull, on a 2 m grid (100 × 82 × 230 samples, 661 KB run-length encoded). It's positive outside, and negative in enclosed space (such as the habitat jacket and the tanks) and within 1.1 m of any part. That margin makes the thinnest parts, the radiator panels, read as solid slabs on a 2 m grid. The enclosed space is found by flood-filling the outside from the grid's edges. The tugs' cradles are left out of the field: a docked tug touches them, and would otherwise sit inside that margin.
 
 ## In the game
 
 - **Orientation:** the ship rides upright on the belt's plane with its nose at -Z, as the whitebox did. The belt lies to starboard (+X), so a returning tug comes in under the keel and up into the zone.
-- **Stowed tugs** ride in their berths. Launching, changing tug and the recall work as before, from the new berths, zone and launch points.
+- **Docked tugs** ride in their berths. Crews start each level docked, an empty tug left alongside docks by itself, and every tug is docked for the departure. A tug counts as aboard for the recall anywhere in the delivery zone.
+- **Berth catch (`world/docking.rs`):**
+  - A berth catches its own crewed tug within 13 m of the berth and slower than 5 m/s relative to the Meridian. The bay's mouth is about 15 m from the berths, so a tug has to come inside. The berth takes a tug at any attitude.
+  - The berth lays the tug's belly to its floor while it spins the tug about the floor's normal until the nose points out. A tug that comes in nose up with its belly to the floor turns flat, end for end, and clears the walls and the other berth.
+  - Berthing takes 3 s, and a second more for each 60° the tug has to turn: about 6 s for a tug that comes in nose up. The way in starts at the tug's own velocity and ends at rest.
+  - The berth checks the way in against the hull's distance field first. If the straight way cuts more than 0.8 m into the field's 1.1 m margin, the berth tries lifting the tug off the floor and then swinging it out towards the mouth to turn, at a second for each 5 m. A tug rolled crosswise in the bay can still clip a wall, by up to about 0.6 m in tests, because no way tried clears it.
+- **Launching:** the berth pushes the tug straight out at 4 m/s, nose first. The flight computer holds that speed until the pilot thrusts, and otherwise stops the tug 30 m from its berth, clear of the mouth. The berth leaves the tug alone until it's out of the 13 m range.
+- **Launch slack:** a docked tug's belly is about 0.13 m inside the hull field's margin, which would push a launched tug sideways. A launched tug may therefore sit 0.8 m into the margin until its hull is clear of the field.
 - **Hull collisions (`meridian.rs`):**
   - A tug's hull box is tested against the distance field at points no more than 2 m apart over its surface.
   - The deepest point inside the field pushes the tug out along its slope, up to four times a step, so a tug keeps about 1.1 m off the hull even in a corner.

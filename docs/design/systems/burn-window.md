@@ -60,7 +60,7 @@ It replaces `MissionPhase` Mining → Recall → Departing: `Open` is Mining, an
 - **Order.** `fly_ships`, `mine`, `unload`, `refuel`, then the harvesters fill the tanks in real time. Then call `window.step`, act on its event, and finally `carry_docked_ships`. Skip the step while the server is empty, as `elapsed` does today.
 - **Inputs.**
   - `held` is the harvesters' tanks plus the bay's clean cuts in standard tonnes (clean ice as water), less propellant issued as water (core-loop §3: the tugs refuel from the water line). The plan's `carried` is counted from arrival.
-  - `in_holds` is the sum of the tugs' cargo, `crew` the connected players, and `docked` today's check that every crewed tug is stowed.
+  - `in_holds` is the sum of the tugs' cargo, `crew` the connected players, and `docked` whether every crewed tug's `Ship::dock` is `Dock::Docked`.
 - **Events.**
   - `Waited { from_day, days }`: reel in any uncrewed tug in the field; run the harvesters forward `days` (with the swarm's spread from `spread_on(from_day)` to `spread_on(from_day + days)`); re-lay the rocks, scaling each offset from the swarm's centre by the ratio of the two spreads; and do the repairs that wait for one (maintenance). Then play the time-lapse.
   - `Burn(outcome)`: dock everything and deliver the holds, start `Departing`, and pass `outcome.departure()` to `campaign.depart`.
