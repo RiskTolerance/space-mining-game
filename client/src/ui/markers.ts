@@ -166,7 +166,7 @@ function faces(view: View, input: MarkerInput, onCab: OnCab): MarkerView["faces"
     if (p.behind || p.x < 0 || p.y < 0 || p.x > w || p.y > h || onCab(p.x, p.y)) return [];
     const out = position.clone().sub(rock);
     const near = Math.hypot(p.x - w / 2, p.y - h / 2) < FACE_DETAIL;
-    const drones = face.drones.length > 0 ? face.drones.map(droneName).join(" ") : "no drones";
+    const drones = dronesOn(face);
     const label = `F${face.number} · ${formatIce(face.left)}`;
     const detail = near ? `${Math.round(face.loose * 100)}% loose · ${drones}` : "";
     const lines = detail ? [label, detail] : [label];
@@ -184,6 +184,12 @@ function faces(view: View, input: MarkerInput, onCab: OnCab): MarkerView["faces"
       },
     ];
   });
+}
+
+/** The drones at work on a face: by name while the names fit on one short line. */
+function dronesOn({ drones }: FaceView): string {
+  if (drones.length === 0) return "no drones";
+  return drones.length > 4 ? `${drones.length} drones` : drones.map(droneName).join(" ");
 }
 
 function bracket(view: View, input: MarkerInput, onCab: OnCab): MarkerView["bracket"] {

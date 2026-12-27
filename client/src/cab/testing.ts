@@ -178,8 +178,8 @@ export const HARVEST: HarvestView = {
   ).map((phase, i) => ({ number: i + 1, phase, face: 2, load: 15, progress: 0.5 })),
 };
 
-/** Rock 5 in sight, `distance` metres from the cutting head. */
-export function rock(distance: number, inArc = true): Target {
+/** Rock 5 in sight, `distance` metres from the cutting head, to scanners that read `reach` metres out. */
+export function rock(distance: number, inArc = true, reach = 100): Target {
   return {
     asteroid: {
       id: 5,
@@ -192,8 +192,8 @@ export function rock(distance: number, inArc = true): Target {
       spinRate: 0,
     } as unknown as Target["asteroid"],
     distance,
-    inRange: distance <= 100,
-    reach: 100,
+    inRange: distance <= reach,
+    reach,
     inArc,
   };
 }
@@ -214,6 +214,7 @@ export function situation({ seat = "pilot", ship, cutting, systems, s }: TugLike
       cargoCapacity: 60,
       propellantCapacity: 18,
       beamRange: 100,
+      scanRange: 100,
       berths: [
         [0, 0, 0],
         [30, 0, 0],

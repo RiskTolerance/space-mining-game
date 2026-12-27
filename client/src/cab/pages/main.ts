@@ -22,6 +22,7 @@ import {
   cellIn,
   distance,
   holdBand,
+  inBeam,
   kerfOf,
   type KerfStretch,
   LINED_UP,
@@ -671,12 +672,13 @@ function search(d: Drawing, { target, s }: CabData): void {
     return;
   }
   const ready = target.inRange && target.inArc;
+  const near = inBeam(target, s) ? "IN REACH" : "NEAR ENOUGH TO SCAN";
   figure(
     d,
     {
       label: RESOURCE_INFO[target.asteroid.resource].name.toUpperCase(),
       ...distance(target.distance),
-      foot: ready ? "IN REACH" : target.inRange ? "OUT OF THE BEAM'S ARC" : "TOO FAR TO SCAN",
+      foot: ready ? near : target.inRange ? "OUT OF THE BEAM'S ARC" : "TOO FAR TO SCAN",
       tone: ready ? "nominal" : "dim",
     },
     MARGIN,

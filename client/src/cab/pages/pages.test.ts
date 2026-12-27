@@ -161,7 +161,17 @@ const SCENES: Record<string, TugLike> = {
     s: { scan: { ...SCAN, ready: false, resistance: 26_857, instability: 0.72 } },
     target: rock(48),
   },
+  "a rock that only the lidar reaches": { target: rock(480, true, 600) },
+  "over a face that the lidar scanned from far off": {
+    s: { scan: SCAN },
+    target: rock(480, true, 600),
+  },
+  "the same, with a pilot and a cutter": {
+    s: { scan: SCAN, canPilot: false },
+    target: rock(480, true, 600),
+  },
   "looking at a rock from far off": { target: rock(3120, false) },
+  "beam at the strongest cutter's power": { cutting: { auto: false, power: 1 } },
   "beam by hand": { cutting: { auto: false, power: 9.87, sweep: 0.34, spotSetting: 0.045 } },
   cutting: {
     s: { scan: SCAN },

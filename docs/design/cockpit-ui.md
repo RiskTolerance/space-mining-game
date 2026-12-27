@@ -74,6 +74,8 @@ The light is a term in the materials of the cabin's own parts (`Cockpit.dressIns
 
 **Between stops** Main names the next stop, the window and the targets there, and how many of the crew have voted to start. The shop opens by itself over the cab (`ui/shop/`). `voteCall` in `game/board.ts` writes Main's line about a vote, at the board or in the shop.
 
+**Upgrades** reach the screens through `Situation.rules`, which `Session` keeps as the tugs' fit leaves them (`fitted` in `game/shop.ts`). A page takes a tank's size, the beam's power or a range from `rules`, never from a constant. `Target.inRange` means that the scanners reach the rock, which a lidar does from 600 m; `inBeam` in `cab/readouts.ts` says whether the beam does.
+
 **Keys** (`input/key-map.ts`). Every key that the game reads, and every letter that a screen, a softkey, a panel or the list of keys shows, comes from one table: `KEYS.launch` is the key and `keyLabel("launch")` its letter. To move a key, change its line there; a test fails if two keys of one seat share a place. A panel's own keys, such as those of the systems page, are in the panel.
 
 ## Adding an action

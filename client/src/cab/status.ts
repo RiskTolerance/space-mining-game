@@ -6,7 +6,7 @@ import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
 import type { CabData } from "./cab-data";
-import type { Tone } from "./readouts";
+import { inBeam, type Tone } from "./readouts";
 
 export interface Status {
   text: string;
@@ -136,6 +136,11 @@ export function statusOf(data: CabData, seat: Seat): Status {
     const name = RESOURCE_INFO[scan.resource].name;
     const ice = c.crazeCheck === "ready";
     if (scan.blocks.length > 0 || ice) {
+      if (rules && !inBeam(target, s)) {
+        const range = `${rules.beamRange} m`;
+        const move = pilot ? `close to ${range} to cut` : `your pilot closes to ${range}`;
+        return { text: `${name} scanned · ${move}`, tone: "ink" };
+      }
       if (!cutter) {
         const picks = ice ? "your cutter picks the job" : "your cutter picks a block";
         return { text: `${name} face scanned · ${picks}`, tone: "ink" };

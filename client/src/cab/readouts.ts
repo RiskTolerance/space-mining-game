@@ -1,3 +1,5 @@
+import type { Situation } from "../game/session";
+import type { Target } from "../game/targeting";
 import { keyLabel } from "../input/key-map";
 import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
@@ -259,6 +261,11 @@ function speed({ s, ship }: CabData): Readout {
   };
 }
 
+/** Whether the beam reaches `rock` from here. A lidar scans a rock from much further out. */
+export function inBeam(rock: Target, { rules }: Situation): boolean {
+  return rock.distance <= (rules?.beamRange ?? 0);
+}
+
 /** The rock in sight and how long until the tug is there, or the way home when there's none. */
 function target({ s, target: rock, approach }: CabData): Readout | null {
   if (rock) {
@@ -266,7 +273,7 @@ function target({ s, target: rock, approach }: CabData): Readout | null {
       return {
         label: "ROCK",
         ...distance(rock.distance),
-        foot: rock.inArc ? "IN REACH" : "TURN NOSE",
+        foot: !rock.inArc ? "TURN NOSE" : inBeam(rock, s) ? "IN REACH" : "CAN SCAN",
         tone: rock.inArc ? "nominal" : "ink",
       };
     }
