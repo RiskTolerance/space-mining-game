@@ -12,6 +12,7 @@ import type {
   SystemsState,
   SystemStatus,
   TugSystem,
+  ThermalPage,
 } from "../state.svelte";
 
 /** The systems in the order of their lights and their keys. */
@@ -392,4 +393,27 @@ export function ratePerMinute(trend: readonly number[]): number | null {
   const steps = Math.min(RATE_OVER / TREND_INTERVAL, trend.length - 1);
   if (steps < 1) return null;
   return ((trend.at(-1)! - trend.at(-1 - steps)!) / (steps * TREND_INTERVAL)) * 60;
+}
+
+/** What the heat sink holds the beam to, in a line: how long it can fire, or how long it must wait. */
+export function heatOutlook(page: ThermalPage): { text: string; caution: boolean } {
+  const { restIn, readyIn, sink, derateFrom } = page;
+  if (restIn !== null) {
+    return { text: `The beam must rest in ${span(restIn)} at this rate.`, caution: false };
+  }
+  if (readyIn !== null) {
+    return { text: `The heat sink's caution light goes out in ${span(readyIn)}.`, caution: true };
+  }
+  if (sink >= derateFrom) {
+    return { text: "The heat sink is nearly full, so the laser loses power.", caution: true };
+  }
+  return { text: "The heat sink isn't filling.", caution: false };
+}
+
+/** Seconds in words: "42 s", "2 min 5 s". */
+function span(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  if (minutes === 0) return `${rest} s`;
+  return rest === 0 ? `${minutes} min` : `${minutes} min ${rest} s`;
 }

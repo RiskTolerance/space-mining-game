@@ -10,9 +10,22 @@ sink: number, derateFrom: number,
  */
 sinkTemp: number, 
 /**
- * Heat going into the loop, and what the radiators and vent take out, MW.
+ * How fast the laser and the cabin fill the heat sink, and how fast the
+ * radiators and the vent empty it, as shares of the whole sink a minute.
+ * The tug's heat is counted on the cut-rate bend, so in watts these flows
+ * would dwarf the beam that makes them.
  */
-load: number, rejection: number, venting: number, 
+filling: number, cooling: number, venting: number, 
+/**
+ * Seconds until the sink reaches `derate_from` at this rate, when the beam
+ * has to rest. `None` while the sink isn't filling, or once it is there.
+ */
+restIn: number | null, 
+/**
+ * Seconds until a hot sink has cooled enough for the auto-cutter to fire
+ * again. `None` while the sink isn't hot, or isn't cooling.
+ */
+readyIn: number | null, 
 /**
  * kg, of how much. Below `coolant_starved` the loop loses flow.
  */

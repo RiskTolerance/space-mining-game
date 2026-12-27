@@ -2059,10 +2059,19 @@ pub struct ThermalPage {
     pub derate_from: f64,
     /// K.
     pub sink_temp: f64,
-    /// Heat going into the loop, and what the radiators and vent take out, MW.
-    pub load: f64,
-    pub rejection: f64,
+    /// How fast the laser and the cabin fill the heat sink, and how fast the
+    /// radiators and the vent empty it, as shares of the whole sink a minute.
+    /// The tug's heat is counted on the cut-rate bend, so in watts these flows
+    /// would dwarf the beam that makes them.
+    pub filling: f64,
+    pub cooling: f64,
     pub venting: f64,
+    /// Seconds until the sink reaches `derate_from` at this rate, when the beam
+    /// has to rest. `None` while the sink isn't filling, or once it is there.
+    pub rest_in: Option<f64>,
+    /// Seconds until a hot sink has cooled enough for the auto-cutter to fire
+    /// again. `None` while the sink isn't hot, or isn't cooling.
+    pub ready_in: Option<f64>,
     /// kg, of how much. Below `coolant_starved` the loop loses flow.
     pub coolant: f64,
     pub coolant_full: f64,

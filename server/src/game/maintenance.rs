@@ -1416,9 +1416,11 @@ impl ShipSystems {
                 sink: round(self.sink_share(), 1e-3),
                 derate_from: DERATE_FROM,
                 sink_temp: round(SINK_COLD + SINK_SWING * self.sink_share(), 0.1),
-                load: round(t.load * 1e-6, 0.1),
-                rejection: round(self.rejection() * 1e-6, 0.1),
-                venting: round(t.venting * 1e-6, 0.1),
+                filling: round(self.sink_shares(t.load) * 60.0, 1e-3),
+                cooling: round(self.sink_shares(self.rejection()) * 60.0, 1e-3),
+                venting: round(self.sink_shares(t.venting) * 60.0, 1e-3),
+                rest_in: self.sink_reaches(DERATE_FROM).filter(|_| self.sink_share() < DERATE_FROM),
+                ready_in: self.sink_reaches(SINK_CAUTION).filter(|_| self.sink_share() > SINK_CAUTION),
                 coolant: round(t.coolant, 0.01),
                 coolant_full: COOLANT_FULL,
                 coolant_starved: COOLANT_STARVED * COOLANT_FULL,
@@ -2345,7 +2347,21 @@ impl ShipSystems {
     }
 
     fn sink_share(&self) -> f64 {
-        self.thermal.heat / self.sink_capacity()
+        self.sink_shares(self.thermal.heat)
+    }
+
+    /// `heat`, J, as a share of what the sink holds.
+    fn sink_shares(&self, heat: f64) -> f64 {
+        heat / self.sink_capacity()
+    }
+
+    /// Whole seconds until the sink is `share` full at the present rate, if it
+    /// is heading there.
+    fn sink_reaches(&self, share: f64) -> Option<f64> {
+        let t = &self.thermal;
+        let rate = self.sink_shares(t.load - self.rejection() - t.venting);
+        let seconds = (share - self.sink_share()) / rate;
+        (seconds.is_finite() && seconds > 0.0).then(|| seconds.ceil())
     }
 
     /// The laser's own protection: full power below DERATE_FROM, none with the sink full.
@@ -2569,6 +2585,44 @@ mod tests {
             t += DT;
         }
         assert!((90.0..180.0).contains(&t), "cooling took {t:.0} s");
+    }
+
+    #[test]
+    fn the_thermal_page_says_how_fast_the_sink_fills_and_when_the_beam_must_rest() {
+        let page = |s: &ShipSystems| match s.page(TugSystem::Thermal) {
+            SystemPage::Thermal(page) => page,
+            other => panic!("not the thermal page: {other:?}"),
+        };
+        let mut s = systems();
+        let beam = cutting(STOCK_BEAM, 40.0, Resource::Iron);
+        run(&mut s, &beam, 10.0);
+        let (before, first) = (s.sink_share(), page(&s));
+        let rest_in = first.rest_in.expect("a stock beam outruns the radiators");
+        assert_eq!(first.ready_in, None);
+
+        // The sink fills by as much in the next half minute as the page says.
+        run(&mut s, &beam, 30.0);
+        let filled = (s.sink_share() - before) * 2.0;
+        let said = first.filling - first.cooling - first.venting;
+        assert!((filled - said).abs() < 0.01, "{said} of the sink a minute said, {filled} filled");
+        assert!((0.7..0.85).contains(&first.filling), "about three quarters of a sink a minute: {}", first.filling);
+
+        // The beam has to rest when the page said it would.
+        let mut t = 30.0;
+        while s.effects().cutter_power >= 1.0 {
+            s.step(&beam, DT);
+            t += DT;
+        }
+        assert!((t - rest_in).abs() < 2.0, "{rest_in} s said, {t:.0} s until the laser slowed");
+        assert_eq!(page(&s).rest_in, None);
+
+        // With the beam off the page counts down to when the sink is cool enough.
+        run(&mut s, &Inputs::IDLE, 1.0);
+        let ready_in = page(&s).ready_in.expect("a hot sink cools");
+        run(&mut s, &Inputs::IDLE, ready_in);
+        assert!((s.sink_share() - SINK_CAUTION).abs() < 0.01, "{ready_in} s left the sink at {}", s.sink_share());
+        run(&mut s, &Inputs::IDLE, 1.0);
+        assert_eq!((page(&s).rest_in, page(&s).ready_in), (None, None));
     }
 
     #[test]

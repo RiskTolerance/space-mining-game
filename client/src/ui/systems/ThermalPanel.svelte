@@ -4,7 +4,7 @@
   import Meter from "./Meter.svelte";
   import PanelButton from "./PanelButton.svelte";
   import Trend from "./Trend.svelte";
-  import { ratePerMinute } from "./words";
+  import { heatOutlook, ratePerMinute } from "./words";
 
   interface Props {
     page: ThermalPage;
@@ -24,8 +24,10 @@
     if (change === null) return "";
     return change > -0.05 ? "steady" : `−${Math.abs(change).toFixed(1)} kg/min`;
   });
+  const perMinute = (v: number) => `${percent(v)} a minute`;
   /** One scale for all three bars, so what goes in and what comes out compare. */
-  const most = $derived(Math.max(200, page.load, page.rejection + page.venting));
+  const most = $derived(Math.max(1, page.filling, page.cooling + page.venting));
+  const outlook = $derived(heatOutlook(page));
 
   const setPanel = (panel: number) =>
     act({ kind: "setPanel", panel, open: !switches.panels[panel] });
@@ -114,22 +116,25 @@
     </div>
 
     <div class="flex flex-col gap-3">
-      <h3 class="label text-dim">Heat in and out</h3>
+      <h3 class="label text-dim">Heat sink, in and out</h3>
       <Meter
-        label="In from the laser and cabin"
-        reading="{page.load.toFixed(0)} MW"
-        share={page.load / most}
+        label="Laser and cabin fill the sink"
+        reading={perMinute(page.filling)}
+        share={page.filling / most}
       />
       <Meter
-        label="Out through the radiators"
-        reading="{page.rejection.toFixed(0)} MW"
-        share={page.rejection / most}
+        label="Radiators empty the sink"
+        reading={perMinute(page.cooling)}
+        share={page.cooling / most}
       />
       <Meter
-        label="Out through the vent"
-        reading="{page.venting.toFixed(0)} MW"
+        label="Vent empties the sink"
+        reading={perMinute(page.venting)}
         share={page.venting / most}
       />
+      <p class={["text-xs", outlook.caution ? "text-caution" : "text-dim"]}>
+        {outlook.caution ? "◆ " : ""}{outlook.text}
+      </p>
       <Meter
         label="Feedwater for the vent"
         reading="{Math.round(page.feedwater)} / {page.feedwaterFull} kg"
