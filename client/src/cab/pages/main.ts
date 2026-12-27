@@ -333,7 +333,7 @@ function kerf(d: Drawing, data: CabData): void {
   const line = kerfOf(data);
   if (!line) return;
   kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 4, d.width - 2 * MARGIN, 18);
-  d.number((c.progress * 100).toFixed(0), "%", MARGIN, 145, { cap: 44, color: INK.accent });
+  d.number(String(Math.floor(c.progress * 100)), "%", MARGIN, 145, { cap: 44, color: INK.accent });
   const regime = REGIME[c.regime];
   const caution = c.blocked !== null || regime.tone === "caution";
   if (caution) d.diamond(MARGIN + 8, 169, 8, INK.caution);
