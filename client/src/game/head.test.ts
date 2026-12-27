@@ -74,3 +74,89 @@ describe("the head of a player whose tug rolls", () => {
     expect(head.look.forward().angleTo(seen) / DEG).toBeLessThan(0.1);
   });
 });
+
+/** A pilot in a tug that the Meridian holds at `berth`, who has just taken the seat. */
+function docked(berth = new Quaternion()) {
+  const head = new Head();
+  const session = {
+    snapshots: { latestShip: () => undefined, latestOrientation: () => false },
+  } as unknown as Session;
+  const thrusting: Intent = { ...IDLE, thrust: new Vector3(0, 0, -1) };
+  let dock = "docked";
+  const frame = (dx = 0, dy = 0) => {
+    const s = {
+      ownShip: { id: 1, orientation: berth.clone() },
+      myShip: { dock, cutting: { mode: "idle" } },
+      me: { ship: 1, seat: "pilot" },
+      rules: {},
+      flies: false,
+    } as unknown as Situation;
+    const mouse = { dx: (dx * DEG) / 0.0022, dy: (dy * DEG) / 0.0022 };
+    head.update(DT, s, session, dock === "docked" ? IDLE : thrusting, mouse, meetsCab);
+  };
+  return {
+    head,
+    turn: (right: number, down: number, seconds: number) => {
+      const frames = Math.max(Math.round(seconds / DT), 1);
+      for (let i = 0; i < frames; i++) frame(right / frames, down / frames);
+    },
+    wait: (seconds: number) => {
+      for (let i = 0; i < seconds / DT; i++) frame();
+    },
+    launch: () => {
+      dock = "alongside";
+      frame();
+    },
+    /** Degrees from the tug's nose to the way W pushes the tug. */
+    swing: () => head.course.forward().angleTo(NOSE.clone().applyQuaternion(berth)) / DEG,
+  };
+}
+
+describe("a pilot who launches while they read a screen", () => {
+  const berths = [new Quaternion(), new Quaternion(-0.5, -0.5, -0.5, 0.5)];
+
+  it("goes out nose first, however they came to look at the screen", () => {
+    for (const berth of berths) {
+      for (const seconds of [0, 0.2, 2]) {
+        const p = docked(berth);
+        p.turn(-6, 41, seconds);
+        p.wait(1);
+        p.launch();
+        expect(p.swing()).toBeLessThan(0.1);
+        p.wait(3);
+        expect(p.head.course.reading).toBe(true);
+        expect(p.swing()).toBeLessThan(0.1);
+      }
+    }
+  });
+
+  it("goes out nose first after looking round the bay, and in the middle of a glance down", () => {
+    const p = docked();
+    p.turn(50, 0, 0.4);
+    p.wait(1);
+    p.turn(-50, 41, 0.3);
+    p.wait(0.5);
+    p.launch();
+    p.wait(1);
+    expect(p.swing()).toBeLessThan(0.1);
+
+    const q = docked();
+    q.wait(1);
+    q.turn(0, 15, 0.1);
+    q.launch();
+    q.turn(0, 26, 0.15);
+    q.wait(1);
+    expect(q.swing()).toBeLessThan(0.1);
+  });
+
+  it("flies where they look once they look out", () => {
+    const p = docked();
+    p.turn(0, 41, 0.2);
+    p.launch();
+    p.wait(1);
+    p.turn(20, -41, 0.3);
+    p.wait(1);
+    expect(p.head.course.held).toBe(false);
+    expect(p.swing()).toBeCloseTo(20, 1);
+  });
+});

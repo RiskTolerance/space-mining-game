@@ -178,4 +178,50 @@ describe("Course", () => {
     expect(p.course.held).toBe(false);
     expect(p.off(60, 0)).toBeLessThan(0.01);
   });
+
+  it("comes back to where the pilot looked out, however soon they glance down again", () => {
+    for (const down of [26, 41]) {
+      for (const seconds of [0.12, 0.2, 0.35]) {
+        for (const pause of [0, 0.03, 0.05, 0.1, 0.15, 0.2, 0.25, 0.4]) {
+          const p = pilot();
+          p.wait(0.5);
+          p.turn(0, down, seconds);
+          p.wait(1);
+          p.turn(0, -down, seconds);
+          p.wait(pause);
+          p.turn(0, down, seconds);
+          p.wait(2);
+          expect(p.course.held).toBe(true);
+          expect(p.off(0, 0), `${down}° in ${seconds} s after ${pause} s`).toBeLessThan(2.5);
+        }
+      }
+    }
+  });
+
+  it("holds still through a quick second glance", () => {
+    const frames = 7;
+    for (const down of [26, 33, 41]) {
+      for (let pause = 0; pause < 0.5; pause += DT) {
+        const p = pilot();
+        p.wait(0.5);
+        p.turn(0, down, frames * DT);
+        p.wait(1);
+        p.turn(0, -down, frames * DT);
+        p.wait(pause);
+        for (let i = 0; i < frames; i++) p.turn(0, down / frames, DT);
+        p.wait(DT);
+        expect(p.off(0, 0), `${down}° after ${pause.toFixed(2)} s`).toBeLessThan(2.5);
+      }
+    }
+  });
+
+  it("goes along the nose in the berth only while the pilot reads a screen", () => {
+    const p = pilot(false);
+    p.turn(30, 0, 0.3);
+    p.course.alongNose(p.attitude);
+    expect(p.off(30, 0)).toBeLessThan(0.01);
+    p.turn(0, 41, 0.3);
+    p.course.alongNose(p.attitude);
+    expect(p.off(0, 0)).toBeLessThan(0.01);
+  });
 });

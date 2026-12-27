@@ -36,7 +36,8 @@ export class Head {
    * Attitude), writes the prediction into `s.ownShip`, and turns the head by
    * the mouse movement (CSS pixels). While somebody else flies the tug, the
    * attitude is the snapshots'. While the Meridian holds the tug, it is too,
-   * and the gaze turns with the tug.
+   * and the gaze turns with the tug. A pilot who reads a screen there will
+   * launch along the nose.
    *
    * `meetsCab` says whether a line of sight from the player's eye, ship-local,
    * lands on part of the cab: the course doesn't follow the gaze there, unless
@@ -77,11 +78,13 @@ export class Head {
     const dx = mouse.dx * MOUSE_SENSITIVITY;
     const dy = mouse.dy * MOUSE_SENSITIVITY;
     this.look.update(dx, dy, ownShip ? ownShip.orientation : null);
-    if (berthed || !ownShip) this.course.reset(this.look.gaze);
-    else {
-      const steering =
-        intent.turn || intent.thrust.lengthSq() > 0 || myShip.cutting.mode === "despin";
-      this.course.update(dt, this.look, dx, dy, meetsCab, steering, intent.turn);
+    if (!ownShip) {
+      this.course.reset(this.look.gaze);
+      return;
     }
+    const steering =
+      !berthed && (intent.turn || intent.thrust.lengthSq() > 0 || myShip.cutting.mode === "despin");
+    this.course.update(dt, this.look, dx, dy, meetsCab, steering, !berthed && intent.turn);
+    if (berthed) this.course.alongNose(ownShip.orientation);
   }
 }

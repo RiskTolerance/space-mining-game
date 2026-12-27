@@ -18,6 +18,8 @@ const ONSET = 0.05;
 const SETTLE = 0.35;
 /** The course eases back onto the gaze over this long, s. */
 const EASE = 0.3;
+/** A look out between two glances at the cab says where the pilot means to go once it lasts this long, s. */
+const LOOK_OUT = 0.05;
 
 /**
  * The way the pilot means to go: thrust, the nose and the line of sight that
@@ -34,6 +36,9 @@ const EASE = 0.3;
  *
  * Like the gaze, a course that is held takes its roll from the tug, so up and
  * right stay the tug's own when the pilot rolls while reading a screen.
+ *
+ * A tug in its berth goes out nose first: there a held course is the nose
+ * (`alongNose`), so a pilot can launch while they read a screen.
  */
 export class Course {
   /** The course in world axes, like `Look.gaze`. */
@@ -65,6 +70,11 @@ export class Course {
    */
   get reading(): boolean {
     return this.eyesOnCab;
+  }
+
+  /** Puts a held course along the nose of a tug at `attitude`. */
+  alongNose(attitude: Quaternion): void {
+    if (this.held) this.direction.copy(attitude);
   }
 
   /** Puts the course on `gaze` and forgets what came before. */
@@ -133,7 +143,12 @@ export class Course {
         }
         break;
       case "easing":
-        if (looking) this.enter("held");
+        if (looking || heading) {
+          // A second glance goes back to where the pilot looked out between the two.
+          const lookedOut = sweeping && this.time >= LOOK_OUT;
+          this.direction.copy(lookedOut ? this.trail.at(-1)!.gaze : this.easeFrom);
+          this.enter(looking ? "held" : "turning");
+        }
         break;
     }
 
