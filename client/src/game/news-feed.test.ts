@@ -33,6 +33,21 @@ describe("the crew's news", () => {
     ]);
   });
 
+  it("waits for a player who looks away, but not for good", () => {
+    const feed = new NewsFeed();
+    feed.tell(line("a"), 0);
+    feed.play(20, false);
+    expect(feed.showing?.text).toBe("a");
+    feed.play(0.9);
+    expect(feed.showing?.text).toBe("a");
+    feed.play(0.2);
+    expect(feed.showing).toBeNull();
+
+    feed.tell(line("b"), 0);
+    feed.play(25, false);
+    expect(feed.showing).toBeNull();
+  });
+
   it("doesn't repeat a line that is up or waits", () => {
     const feed = new NewsFeed();
     for (const text of ["a", "b", "a", "b"]) feed.tell(line(text), 0);

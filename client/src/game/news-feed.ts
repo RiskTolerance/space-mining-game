@@ -2,6 +2,8 @@
 const READING_TIME = 6;
 /** Lines go by this much faster while others wait. */
 const HURRY = 1.5;
+/** A line lasts this many times as long while the player looks away from it. */
+const PATIENCE = 4;
 /** Of more lines than this, the oldest that waits is dropped: by its turn, it would be old news. */
 const LONGEST = 5;
 
@@ -54,11 +56,11 @@ export class NewsFeed {
     if (this.lines.length > LONGEST) this.lines.splice(1, 1);
   }
 
-  /** Counts `dt` seconds of the player having the showing line in front of them. */
-  play(dt: number): void {
+  /** Counts `dt` seconds of the showing line's time; `seen` is whether the line is in the player's view. */
+  play(dt: number, seen = true): void {
     const first = this.lines[0];
     if (!first) return;
-    first.left -= this.lines.length > 1 ? dt * HURRY : dt;
+    first.left -= (seen ? dt : dt / PATIENCE) * (this.lines.length > 1 ? HURRY : 1);
     if (first.left <= 0) this.lines.shift();
   }
 

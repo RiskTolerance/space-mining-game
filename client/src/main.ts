@@ -168,7 +168,9 @@ view.start((dt, now) => {
   ui.keysList.play(pointer.locked ? dt : 0, keysOfUse(s, rocks));
   if (ui.keys !== ui.keysList.shown) ui.keys = ui.keysList.shown;
   // The menu covers the news and doesn't show it, so the news waits.
-  if (s.me && s.news && ui.panels.at(-1) !== "settings") session.news.play(dt);
+  if (s.me && s.news && ui.panels.at(-1) !== "settings") {
+    session.news.play(dt, cab.showsNews(s.me.seat));
+  }
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
   const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);

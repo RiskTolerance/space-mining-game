@@ -4,6 +4,7 @@ import type { ShipAudio } from "../audio/ship-audio";
 import type { InputFocus } from "../input/focus";
 import type { Pointer } from "../input/pointer";
 import type { EntityId } from "../net/protocol/EntityId";
+import type { Seat } from "../net/protocol/Seat";
 import type { SystemsState } from "../net/protocol/SystemsState";
 import type { View } from "../render/view";
 import type { PanelName, UiAction } from "../ui/actions";
@@ -102,6 +103,11 @@ export class Cab {
   get readsScreen(): boolean {
     const screen = this.focus.panels.at(-1) === "screen" ? this.view.focusedScreen() : null;
     return screen !== null && !screenSystem(screen.name);
+  }
+
+  /** Whether the news of the crew is in the player's view: on Main, or on the panel in front of Main. */
+  showsNews(seat: Seat): boolean {
+    return this.focus.panels.length > 0 || this.view.seesMainLine(seat);
   }
 
   /** Puts the view on the screen named `name`, which takes the keyboard and frees the mouse. */

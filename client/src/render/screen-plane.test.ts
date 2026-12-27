@@ -1,7 +1,14 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vite-plus/test";
 
-import { planeRound, rectOnView, type ScreenPlane, screenPlane, squareOn } from "./screen-plane";
+import {
+  planeRound,
+  rectOnView,
+  type ScreenPlane,
+  screenPlane,
+  squareOn,
+  topLineInView,
+} from "./screen-plane";
 
 /** A pilot's eye behind a dash screen, as in the tug: -Z is forward. */
 const EYE = new THREE.Vector3(0, 1.3, 0);
@@ -106,6 +113,19 @@ describe("squareOn and rectOnView", () => {
     camera.rotation.y = Math.PI;
     camera.updateMatrixWorld();
     expect(rectOnView(plane, camera, 800, 600)).toBeNull();
+  });
+});
+
+describe("topLineInView", () => {
+  it("needs the whole line, but not the rest of the screen", () => {
+    const inView = (x: number, y: number) =>
+      topLineInView({ x, y, width: 290, height: 170 }, 1280, 720);
+    expect(inView(500, 535)).toBe(true);
+    expect(inView(500, 680)).toBe(true); // the screen's foot is off the page
+    expect(inView(500, 700)).toBe(false);
+    expect(inView(500, -20)).toBe(false);
+    expect(inView(-40, 535)).toBe(false);
+    expect(inView(1100, 535)).toBe(false);
   });
 });
 
