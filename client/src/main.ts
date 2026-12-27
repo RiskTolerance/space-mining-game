@@ -6,7 +6,7 @@ import { Vector3 } from "three";
 import { hear } from "./audio/heard";
 import { ShipAudio } from "./audio/ship-audio";
 import { CabDisplay } from "./cab/display";
-import { switchesPressed } from "./cab/softkeys";
+import { SwitchWatch } from "./cab/switch-watch";
 import { Actions } from "./game/actions";
 import { Cab } from "./game/cab";
 import { ControlRegistry } from "./game/cab-controls";
@@ -22,8 +22,6 @@ import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
-import type { EntityId } from "./net/protocol/EntityId";
-import type { ShipState } from "./net/protocol/ShipState";
 import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
@@ -80,10 +78,12 @@ const session = new Session(serverUrl(), (rules) => {
   controls.reset();
   head.reset();
   lookReport.reset();
+  switchWatch.reset();
 });
 const lookReport = new LookReport((head) => session.send({ type: "look", head }));
 const controls = new Controls(keys, head.course, session);
 const display = new CabDisplay(view);
+const switchWatch = new SwitchWatch();
 const jets = new JetWorks();
 const actions = new Actions(session, ui, focus, pointer, cab, display);
 session.connect();
@@ -142,8 +142,6 @@ if (import.meta.env.DEV) {
 }
 
 let lastHudAt = -Infinity;
-/** Each tug as of the last frame, to see which of its switches somebody has worked. */
-const lastShips = new Map<EntityId, ShipState>();
 const _sight = new Vector3();
 
 view.start((dt, now) => {
@@ -205,11 +203,8 @@ view.start((dt, now) => {
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
   display.update(s, rocks, ui.hud.harvest, head.course.direction, dt, now);
-  for (const ship of s.ships) {
-    for (const key of switchesPressed(lastShips.get(ship.id), ship)) {
-      cab.pushKey(ship.id, key, ship.id === s.myShip?.id);
-    }
-    lastShips.set(ship.id, ship);
+  for (const { ship, key } of switchWatch.worked(s.ships)) {
+    cab.pushKey(ship, key, ship === s.myShip?.id);
   }
 
   const events = session.snapshots.takeEvents();
