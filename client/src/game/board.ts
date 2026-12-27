@@ -190,8 +190,8 @@ export function consequences(leave: DepartureState): Consequence[] {
       costs.push(`${name}: ${formatNeeded(line.owed)} t added to the next stop's target`);
     }
     if (line.surplus > SLACK) {
-      const use = line.line === "water" ? "kept" : "for the shop or kept";
-      gains.push(`${name}: ${formatAboard(line.surplus)} t to spare, ${use} for the next stop`);
+      const spare = `${formatAboard(line.surplus)} t to spare`;
+      gains.push(`${name}: ${spare}, for the shop or kept for the next stop`);
     }
   }
   return [
