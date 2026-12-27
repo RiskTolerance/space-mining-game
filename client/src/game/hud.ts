@@ -41,10 +41,10 @@ export function dockEmphasis({ hauling, load }: Situation): number {
   return load > 0 ? 0.5 : 0;
 }
 
-/** Every cracked ice face with ice still on it, for a marker each. */
-export function faceMarks({ frame }: Situation, session: Session): FaceMark[] {
+/** Every cracked ice face with ice still on it, for a marker each while the player flies. */
+export function faceMarks({ frame, flying }: Situation, session: Session): FaceMark[] {
   const { harvest, field, tickSeconds } = session;
-  if (!harvest || !frame || harvest.sites.length === 0) return [];
+  if (!flying || !harvest || !frame || harvest.sites.length === 0) return [];
   const { faces } = harvestView(harvest, null, frame.tick, tickSeconds);
   return faces.flatMap((face, i) => {
     const rock = field.asteroids.get(face.rock);
