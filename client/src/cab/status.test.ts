@@ -40,7 +40,7 @@ describe("the line on Main", () => {
   it("says why a launch was refused", () => {
     const docked = (launchHeld: boolean) =>
       statusOf(cab({ ship: { dock: "docked" }, s: { launchHeld } }), "pilot");
-    expect(docked(true).text).toMatch(/^Can't launch yet · the other tug is coming in/);
+    expect(docked(true).text).toMatch(/^Can't launch · the other tug is crossing/);
     expect(docked(true).tone).toBe("caution");
     expect(docked(false).text).toMatch(/L to launch/);
   });
