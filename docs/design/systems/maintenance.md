@@ -142,7 +142,7 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 | -------------------------------- | ---------------- | -------------- | -------------- |
 | Faults in each half hour         | 2.0 and 2.4      | 4.9 and 6.7    | 0              |
 | Minutes out of the bay per fault | 12.9 (target 20) | 4.8 (target 7) | –              |
-| Time at the panels               | 45 s (1%)        | 124 s (3%)     | 2 s            |
+| Time at the panels               | 45 s (1.24%)     | 124 s (3.45%)  | 2 s            |
 | Time with a fault open           | 162 s            | 454 s          | 0 s            |
 | Time with the laser out          | 15 s             | 43 s           | 0 s            |
 | Blocks brought home              | 19.4             | 18.6           | 19.4           |
@@ -165,8 +165,8 @@ The test `every_kind_of_fault_comes_over_a_dozen_shifts` works twelve of the pai
 
 **Noticed in play:**
 
-- **Faults come too often.** The robot crews meet a fault about one and a half times as often as the targets ask, because long cuts run the loop and the jets hot. The gaps in `SOLO` and `PAIR` (1,000 and 330 s) are still to be retuned; about 1,600 and 520 s would meet both targets.
-- **Faults cost little time.** The robot crews spend 1–3% of a shift at the panels, against the [research note's](../../research/ship-maintenance.md) target of 10–20% of play. People will be slower than the robots; whether maintenance should fill an engineer's time is a question for the owner.
+- **Faults come faster than the targets.** The robot crews meet a fault every 12.9 minutes out of the bay solo (target 20) and every 4.8 as a pair (target 7), because long cuts run the loop and the jets hot. The solo pilots of `world/pacing.rs`, who fly every leg and catch every block, met one every 16.4 minutes in a one-off count over 40 hours. In the simulation, a `mean_gap` of 1,600 s solo and 520 s for a pair would meet the targets (19.8 and 7.0 minutes). `SOLO` and `PAIR` keep 1,000 and 330 s, because how often repairs should come is a question for the owner.
+- **Faults cost little time.** Repairs take 1.24% of a solo robot's shift and 3.45% of a pair's, against the [research note's](../../research/ship-maintenance.md) target of 10–20% of play. People will be slower than the robots; whether maintenance should fill an engineer's time is a question for the owner.
 - **Grit and frost build slowly.** Ordinary cutting coats the window with metal film; grit and frost arrive mostly as splashes.
 - **A crew can run out of spares.** With no laser crystals or electronics left in the ledger, a cracked window or a burnt laser circuit stays broken, and that tug can't cut.
 

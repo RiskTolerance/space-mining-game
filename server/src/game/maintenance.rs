@@ -1998,8 +1998,9 @@ impl ShipSystems {
     }
 
     /// How much each cause weighs right now. Over a working cycle at stock
-    /// (flying out, cutting, catching, hauling home) they average about 1, so
-    /// a crew's `mean_gap` is what it says (tuning, from `upkeep_sim.rs`).
+    /// (flying out, cutting, catching, hauling home) the weights add up to
+    /// about 1.7 on average, so faults come faster than a crew's `mean_gap`
+    /// alone suggests (tuning, measured with the crews of `upkeep_sim.rs`).
     fn hazards(&self, inputs: &Inputs) -> [f64; Cause::COUNT] {
         let beam = (self.beam / STOCK_BEAM).min(2.0);
         let debris = (non_negative(inputs.debris_flux) / TYPICAL_DEBRIS).min(20.0);
