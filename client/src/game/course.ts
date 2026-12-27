@@ -77,6 +77,13 @@ export class Course {
     if (this.held) this.direction.copy(attitude);
   }
 
+  /** Turns the course, and where the gaze has been, by `turn` (world axes), for a player whose view goes with the tug. */
+  carry(turn: Quaternion): void {
+    this.direction.premultiply(turn);
+    this.easeFrom.premultiply(turn);
+    for (const { gaze } of this.trail) gaze.premultiply(turn);
+  }
+
   /** Puts the course on `gaze` and forgets what came before. */
   reset(gaze: Quaternion): void {
     this.enter("free");

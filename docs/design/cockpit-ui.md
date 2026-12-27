@@ -183,6 +183,8 @@ Thrust, the nose and the line of sight that picks targets follow the pilot's **c
 
 A tug in its berth goes out nose first. While the Meridian holds the tug, a pilot who reads a screen therefore has their course along the tug's nose (`Course.alongNose`), wherever they looked before, and can launch and hold W without looking up. A pilot who looks out of the window launches along their gaze, as everywhere else.
 
+**Whoever doesn't fly** looks around like a passenger, also a lone player in the cutter's seat, where no key flies the tug: their view turns and rolls with the tug (`Watch` in `game/watch.ts`). Their eyes stay on the crew's work, though: the rock of a cut, a block being caught or stopped from spinning, or the target within reach. Once the player's eyes rest on one of these, the view follows it while the tug turns or drifts, so the beam's aim stays where it was on the rock. Where the head can't turn far enough, the view goes with the tug again. A rock that sweeps past while the pilot turns doesn't catch the eye. The course goes where the view goes, and while the player reads a screen, the course stays on the work they looked up from.
+
 **Two rocks.** `findRocks` (`game/targeting.ts`) gives the cab the rock at the crosshair and the rock of the tug's last scan. The block keys and Main's list are about the scanned rock, wherever the cutter looks, so the windscreen and the line on Main tell the two rocks apart when the crosshair is on another one. A pilot with a cutter aboard has a rock at the crosshair too, to fly by; whatever puts the beam to work asks `Situation.canCut`.
 
 ## Known gaps

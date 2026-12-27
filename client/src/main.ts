@@ -17,7 +17,8 @@ import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./gam
 import { JetWorks } from "./game/jets";
 import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
-import { findRocks } from "./game/targeting";
+import { findRocks, type Target } from "./game/targeting";
+import { workOf } from "./game/watch";
 import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
@@ -142,6 +143,8 @@ if (import.meta.env.DEV) {
 }
 
 let lastHudAt = -Infinity;
+/** The target as of the last frame. */
+let lastTarget: Target | null = null;
 const _sight = new Vector3();
 
 view.start((dt, now) => {
@@ -162,7 +165,9 @@ view.start((dt, now) => {
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
   const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);
-  head.update(dt, s, session, controls.intent, pointer.take(), meetsCab);
+  const eye = me ? view.cab.eye(me.seat) : _sight.set(0, 0, 0);
+  const work = workOf(s, session.field, lastTarget);
+  head.update(dt, s, session, controls.intent, pointer.take(), meetsCab, eye, work);
   display.look(me?.seat ?? null, _sight.set(0, 0, -1).applyQuaternion(head.look.head));
   if (ui.onCab !== display.onCab) ui.onCab = display.onCab;
   if (ui.onRepair !== display.onRepair) ui.onRepair = display.onRepair;
@@ -194,6 +199,7 @@ view.start((dt, now) => {
     view.rock(rock)?.surface(from),
   );
   const { target } = rocks;
+  lastTarget = target;
   for (const action of [...controls.takeActions(), ...ui.takeActions()]) {
     actions.perform(action, s, target);
   }
