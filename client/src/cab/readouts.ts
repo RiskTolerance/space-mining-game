@@ -119,12 +119,12 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
             : standoff("FACE", data.target?.distance ?? 0, s.scan?.band ?? [0, 0]),
       };
     case "blocks":
+      if (!onScanned(data)) {
+        return { left: seat === "pilot" ? speed(data) : elsewhere(data), right: target(data) };
+      }
       return {
         left: seat === "pilot" ? speed(data) : offers(data),
-        right:
-          data.target?.asteroid.id === s.scan?.rock && data.target
-            ? standoff("FACE", data.target.distance, s.scan?.band ?? [0, 0])
-            : target(data),
+        right: standoff("FACE", data.target!.distance, s.scan?.band ?? [0, 0]),
       };
     case "despin": {
       const move = mustMoveRound(c);
@@ -172,6 +172,23 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
   }
 }
 
+/** Whether the rock at the crosshair is the one of the tug's last scan. */
+export function onScanned({ target: rock, s: { scan } }: CabData): boolean {
+  return rock !== null && rock.asteroid.id === scan?.rock;
+}
+
+/**
+ * How far off the scanned rock is while the crosshair is on another one, or on
+ * none: the keys still pick from the scanned rock's face.
+ */
+function elsewhere({ s, ship, scanned }: CabData): Readout | null {
+  if (!s.scan || !scanned) return null;
+  const blocks = `KEYS ${keyLabel("block1")} TO ${keyLabel("block3")}`;
+  const keys = s.scan.blocks.length > 0 ? blocks : CRAZE_SHORT[ship.cutting.crazeCheck ?? "ready"];
+  const foot = inBeam(scanned, s) ? keys : "OUT OF REACH";
+  return { label: "SCANNED", ...distance(scanned.distance), foot, tone: "ink" };
+}
+
 /** How many blocks the scanned face offers, or for shattered ice, how many faces its rock still has. */
 function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
   if (!scan) return null;
@@ -192,10 +209,12 @@ function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
 }
 
 /** What the crew should know of an ice face next to the crosshair's own numbers. */
-function crazeLine({ s, ship, tasks, seat }: CabData): Readouts["craze"] {
+function crazeLine(data: CabData): Readouts["craze"] {
+  const { s, ship, tasks, seat } = data;
   const c = ship.cutting;
   const task = tasks[seat];
-  if (task === "blocks" && s.scan?.blocks.length && c.crazeCheck === "ready") {
+  const offered = task === "blocks" && onScanned(data);
+  if (offered && s.scan?.blocks.length && c.crazeCheck === "ready") {
     return { text: `${keyLabel("craze")} CRAZES THE WHOLE FACE`, tone: "nominal" };
   }
   if (!c.craze || (task !== "craze" && task !== "station")) return null;

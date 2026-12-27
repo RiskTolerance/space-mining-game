@@ -3,7 +3,7 @@ import * as THREE from "three";
 import type { HarvestView } from "../game/harvest";
 import type { Situation } from "../game/session";
 import { screenSystem } from "../game/system-controls";
-import type { Target } from "../game/targeting";
+import type { Rocks } from "../game/targeting";
 import type { Seat } from "../net/protocol/Seat";
 import type { View } from "../render/view";
 import { type CabData, cabDataOf } from "./cab-data";
@@ -91,7 +91,7 @@ export class CabDisplay {
    */
   update(
     s: Situation,
-    target: Target | null,
+    rocks: Rocks,
     harvest: HarvestView | null,
     course: THREE.Quaternion,
     dt: number,
@@ -105,7 +105,7 @@ export class CabDisplay {
     let drawn = false;
     if (now - this.refreshedAt >= REFRESH) {
       this.refreshedAt = now;
-      this.data = cabDataOf(s, target, harvest, course, view.cab.bright, this.data);
+      this.data = cabDataOf(s, rocks, harvest, course, view.cab.bright, this.data);
       const system = focused && screenSystem(focused.name);
       const readouts = this.data && view.cab.hasScreens ? readoutsOf(this.data, system) : null;
       drawn = this.visor.show(

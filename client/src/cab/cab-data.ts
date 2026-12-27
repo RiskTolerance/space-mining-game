@@ -3,7 +3,7 @@ import type { Quaternion } from "three";
 import { held } from "../game/dock";
 import type { HarvestView } from "../game/harvest";
 import type { Situation } from "../game/session";
-import type { Target } from "../game/targeting";
+import type { Rocks, Target } from "../game/targeting";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import { CATCH_NEAR } from "../ui/cutting";
@@ -43,6 +43,8 @@ export interface CabData {
   /** The seat the local player sits in. */
   seat: Seat;
   target: Target | null;
+  /** The rock of the tug's last scan, whose blocks the cutter's keys pick (see `Rocks`). */
+  scanned: Target | null;
   /** The cracked ice faces and the Meridian's drones; null at a stop without a water line. */
   harvest: HarvestView | null;
   approach: Approach | null;
@@ -101,7 +103,7 @@ export function taskOf(
 /** Works out the cab's data for one refresh; null while the player isn't aboard a tug. */
 export function cabDataOf(
   s: Situation,
-  target: Target | null,
+  { target, scanned }: Rocks,
   harvest: HarvestView | null,
   view: Quaternion,
   cabinLights: boolean,
@@ -117,6 +119,7 @@ export function cabDataOf(
     ship: myShip,
     seat: me.seat,
     target,
+    scanned,
     harvest: harvest?.limit === "off" ? null : harvest,
     approach,
     tasks: { pilot: task("pilot"), cutter: task("cutter") },

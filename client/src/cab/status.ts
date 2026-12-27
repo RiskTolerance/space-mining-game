@@ -7,7 +7,7 @@ import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
 import type { CabData } from "./cab-data";
-import { inBeam, ROOF_LINED_UP, type Tone } from "./readouts";
+import { inBeam, onScanned, ROOF_LINED_UP, type Tone } from "./readouts";
 
 export interface Status {
   text: string;
@@ -148,6 +148,14 @@ export function statusOf(data: CabData, seat: Seat): Status {
   }
   if (s.hauling)
     return { text: "Hold full · take the load to the Meridian's bay", tone: "caution" };
+  if (tasks[seat] === "blocks" && data.scanned && !onScanned(data)) {
+    // The page lists the scanned rock's blocks, whatever is at the crosshair.
+    const reach = target?.inRange && target.inArc;
+    const next = reach
+      ? `${keyLabel("scan")} scans this rock`
+      : `that rock is ${formatDistance(data.scanned.distance)} away`;
+    return { text: `The last scan's list · ${next}`, tone: "ink" };
+  }
   if (scan && target?.asteroid.id === scan.rock) {
     const name = RESOURCE_INFO[scan.resource].name;
     const ice = c.crazeCheck === "ready";
@@ -159,7 +167,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
       }
       if (!cutter) {
         const picks = ice ? "your cutter picks the job" : "your cutter picks a block";
-        return { text: `${name} face scanned · ${picks}`, tone: "ink" };
+        return { text: `${name} scanned · ${picks}`, tone: "ink" };
       }
       const keys = !ice
         ? `face scanned · ${BLOCKS} cuts a block`
@@ -175,15 +183,15 @@ export function statusOf(data: CabData, seat: Seat): Status {
     if (target.inRange && target.inArc) {
       return cutter
         ? { text: `${name} in reach · ${keyLabel("scan")} scans the face`, tone: "nominal" }
-        : { text: `${name} in reach · hold here while your cutter scans`, tone: "ink" };
+        : { text: `${name} in reach · hold here for the scan`, tone: "ink" };
     }
     if (target.inRange) {
       return {
         text: flies
-          ? `${name} is behind the beam's arc · look at the rock and hold ${keyLabel("turn")}`
+          ? `Out of the beam's arc · look at the rock, hold ${keyLabel("turn")}`
           : alone
-            ? `${name} is behind the beam's arc · ${keyLabel("switchSeat")} to fly`
-            : `${name} is behind the beam's arc · your pilot turns the nose`,
+            ? `Out of the beam's arc · ${keyLabel("switchSeat")} to fly`
+            : `Out of the beam's arc · your pilot turns to it`,
         tone: "ink",
       };
     }

@@ -585,8 +585,7 @@ function blocks(d: Drawing, data: CabData): void {
   if (!scan) return;
   const right = d.width - MARGIN;
   const check = data.ship.cutting.crazeCheck;
-  const rock = data.target?.asteroid;
-  const left = rock?.id === scan.rock ? rock.facesLeft : null;
+  const left = data.scanned?.asteroid.facesLeft ?? null;
   if (scan.blocks.length === 0) {
     const words = { cap: MAIN.text, color: INK.dim };
     d.text("THE FACE IS SHATTERED: NO CLEAN BLOCKS", MARGIN, TOP + 24, {

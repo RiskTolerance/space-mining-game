@@ -182,6 +182,8 @@ Thrust, the nose and the line of sight that picks targets follow the pilot's **c
 
 A tug in its berth goes out nose first. While the Meridian holds the tug, a pilot who reads a screen therefore has their course along the tug's nose (`Course.alongNose`), wherever they looked before, and can launch and hold W without looking up. A pilot who looks out of the window launches along their gaze, as everywhere else.
 
+**Two rocks.** `findRocks` (`game/targeting.ts`) gives the cab the rock at the crosshair and the rock of the tug's last scan. The block keys and Main's list are about the scanned rock, wherever the cutter looks, so the windscreen and the line on Main tell the two rocks apart when the crosshair is on another one. A pilot with a cutter aboard has a rock at the crosshair too, to fly by; whatever puts the beam to work asks `Situation.canCut`.
+
 ## Known gaps
 
 - The main breaker, the bus selector, the cabin vent, the radiators, the jets' switches and the work on the optics have no control in the cab, only their keys on the systems page (**M**).

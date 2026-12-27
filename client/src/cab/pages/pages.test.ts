@@ -169,6 +169,33 @@ const SCENES: Record<string, TugLike> = {
   flying: { target: rock(1240) },
   "flying without assist": { ship: { assist: false, speedLimit: null } },
   "over a scanned face": { s: { scan: SCAN }, target: rock(48) },
+  "over a scanned face, looking at the next rock": {
+    s: { scan: SCAN },
+    scanned: rock(72),
+    target: { ...rock(45), asteroid: { ...rock(45).asteroid, id: 6 } },
+  },
+  "over a scanned face, with the next rock far off": {
+    s: { scan: SCAN },
+    scanned: rock(1240),
+    target: { ...rock(480), asteroid: { ...rock(480).asteroid, id: 6 } },
+  },
+  "over a scanned face, with a pilot and a cutter": {
+    s: { scan: SCAN, canCut: false },
+    target: rock(48),
+  },
+  "over a scanned ice face, with a pilot and a cutter": {
+    s: { scan: ICE, canCut: false },
+    target: iceRock(48),
+    cutting: { crazeCheck: "ready" },
+  },
+  "a rock in reach": { target: rock(45) },
+  "a rock in reach, with a pilot and a cutter": { s: { canCut: false }, target: rock(45) },
+  "a rock behind the beam's arc": { target: rock(45, false) },
+  "a rock behind the beam's arc, with a pilot and a cutter": {
+    s: { canPilot: false },
+    target: rock(45, false),
+  },
+  "a rock out of reach, with a pilot and a cutter": { s: { canCut: false }, target: rock(240) },
   "over a face too hard for the head": {
     s: { scan: { ...SCAN, ready: false, resistance: 26_857, instability: 0.72 } },
     target: rock(48),

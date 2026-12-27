@@ -43,4 +43,25 @@ describe("the line on Main", () => {
     const crew = cab({ ...far, seat: "cutter", s: { scan: SCAN, canPilot: false } });
     expect(statusOf(crew, "cutter").text).toMatch(/your pilot closes to 100 m$/);
   });
+
+  it("tells a pilot whose cutter is aboard what the rock in sight wants", () => {
+    const line = (like: TugLike) => statusOf(cab({ s: { canCut: false }, ...like }), "pilot").text;
+    expect(line({ target: rock(45) })).toMatch(/in reach · hold here for the scan$/);
+    expect(line({ target: rock(45, false) })).toMatch(/look at the rock, hold Z$/);
+    expect(line({ target: rock(240) })).toMatch(/close to 100 m to scan$/);
+    const s = { canCut: false, scan: SCAN };
+    expect(line({ s, target: rock(40) })).toMatch(/scanned · your cutter picks a block$/);
+    expect(cab({ s, target: rock(40) }).tasks.pilot).toBe("station");
+  });
+
+  it("says whose blocks the page lists while the cutter looks at another", () => {
+    const other = { ...rock(45), asteroid: { ...rock(45).asteroid, id: 6 } };
+    const line = (target: TugLike["target"]) => {
+      const like = { seat: "cutter", s: { scan: SCAN }, scanned: rock(72), target } as const;
+      return statusOf(cab(like), "cutter").text;
+    };
+    expect(line(other)).toBe("The last scan's list · V scans this rock");
+    expect(line(null)).toBe("The last scan's list · that rock is 72 m away");
+    expect(line(rock(48))).toMatch(/face scanned · 1, 2 or 3 cuts a block$/);
+  });
 });

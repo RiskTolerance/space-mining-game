@@ -176,4 +176,17 @@ describe("the windscreen's readouts", () => {
       "",
     ]);
   });
+
+  it("tell the scanned rock from the one the cutter looks at", () => {
+    const other = { ...rock(45), asteroid: { ...rock(45).asteroid, id: 6 } };
+    const like = { seat: "cutter", s: { scan: SCAN }, target: other } as const;
+    const [left, right] = sides({ ...like, scanned: rock(72) });
+    expect(words(left)).toEqual(["SCANNED", "72", "m", "KEYS 1 TO 3", "ink"]);
+    expect(words(right)).toEqual(["ROCK", "45", "m", "IN REACH", "nominal"]);
+    expect(sides({ ...like, scanned: rock(340) })[0]).toMatchObject({ foot: "OUT OF REACH" });
+    const ice = { ...like, s: { scan: ICE }, scanned: iceRock(72) };
+    const crazeable = { ...ice, cutting: { crazeCheck: "ready" } } as const;
+    expect(readoutsOf(cab(crazeable)).craze).toBeNull();
+    expect(sides({ ...like, target: rock(48) })[0]).toMatchObject({ label: "BLOCKS", value: "3" });
+  });
 });

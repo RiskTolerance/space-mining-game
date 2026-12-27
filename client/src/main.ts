@@ -17,7 +17,7 @@ import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./gam
 import { JetWorks } from "./game/jets";
 import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
-import { findTarget } from "./game/targeting";
+import { findRocks } from "./game/targeting";
 import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
@@ -192,9 +192,10 @@ view.start((dt, now) => {
   );
   cab.update(s, pointer.locked, pointer.cursor);
 
-  const target = findTarget(s, session.field, head.course, (rock, from) =>
+  const rocks = findRocks(s, session.field, head.course, (rock, from) =>
     view.rock(rock)?.surface(from),
   );
+  const { target } = rocks;
   for (const action of [...controls.takeActions(), ...ui.takeActions()]) {
     actions.perform(action, s, target);
   }
@@ -203,7 +204,7 @@ view.start((dt, now) => {
   const notches = pointer.takeNotches();
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
-  display.update(s, target, ui.hud.harvest, head.course.direction, dt, now);
+  display.update(s, rocks, ui.hud.harvest, head.course.direction, dt, now);
   for (const ship of s.ships) {
     for (const key of switchesPressed(lastShips.get(ship.id), ship)) {
       cab.pushKey(ship.id, key, ship.id === s.myShip?.id);
