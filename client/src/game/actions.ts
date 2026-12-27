@@ -5,7 +5,7 @@ import type { PanelName, UiAction } from "../ui/actions";
 import type { Ui } from "../ui/state.svelte";
 import type { Cab } from "./cab";
 import { holder, otherSeat, SEATS } from "./crew";
-import { atBoard, type Session, type Situation } from "./session";
+import { atBoard, atWork, type Session, type Situation } from "./session";
 import type { Target } from "./targeting";
 
 /**
@@ -116,7 +116,7 @@ export class Actions {
         if (myShip?.catch) this.cutterJob(s, { kind: "despin", block: myShip.catch.block });
         break;
       case "openSystem":
-        if (!me) break;
+        if (!atWork(s)) break;
         this.focus.openPanel("systems");
         this.session.openSystem(action.system);
         break;
@@ -131,9 +131,13 @@ export class Actions {
     }
   }
 
-  /** Closes the departure board once our tug has left its berth or the Meridian is leaving. */
+  /**
+   * Closes the departure board once our tug has left its berth or the Meridian
+   * is leaving, and the systems panel once we're no longer at work aboard.
+   */
   keepUp(s: Situation): void {
     if (!atBoard(s)) this.closePanel("board");
+    if (!atWork(s) && this.focus.panels.includes("systems")) this.closePanel("systems");
   }
 
   /** Backs out one level: the text field, the panel in front, the captured mouse, then the menu. */
