@@ -52,6 +52,10 @@ describe("the windscreen's readouts", () => {
     };
     expect(seen(level)).toEqual([true, false, "POINT THE NOSE UP THE BAY"]);
     expect(seen(UP_THE_BAY)).toEqual([true, false, "POINT THE NOSE UP THE BAY"]);
+    // The nose still points down out of the bay, as a launch leaves it.
+    const down = UP_THE_BAY.clone().invert();
+    like.s!.ownShip!.orientation.copy(down);
+    expect(seen(down)).toEqual([true, false, "POINT THE NOSE UP THE BAY"]);
     like.s!.ownShip!.orientation.copy(UP_THE_BAY);
     expect(seen(level)).toEqual([true, false, "LOOK UP THE BAY"]);
     expect(seen(UP_THE_BAY)).toEqual([false, false, "4.4 m LEFT"]);

@@ -9,7 +9,7 @@ import type { WayRound } from "../game/way-round";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import { CATCH_NEAR } from "../ui/cutting";
-import { type Approach, approachOf, POINTS_IN } from "./approach";
+import { type Approach, approachOf } from "./approach";
 import { type Lamps, lampsOf, type Warning, warningsOf } from "./warnings";
 
 /**
@@ -84,7 +84,7 @@ export function taskOf(
   if (pilot && approach && approach.distance < APPROACH_RANGE) {
     const leaving = approach.closing < -(was === "docking" ? TURNED_BACK : LEAVING);
     // A pilot who stops in front of the bay to turn and roll is still on the way in.
-    const facingIn = myShip.dock === "alongside" && approach.noseIn > POINTS_IN;
+    const facingIn = myShip.dock === "alongside" && approach.across !== "nose";
     const homeward = load > 0 || facingIn || approach.closing > COMING_IN || was === "docking";
     if (homeward && !leaving) return "docking";
   }

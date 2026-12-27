@@ -9,7 +9,6 @@ import type { CutterState } from "../net/protocol/CutterState";
 import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
-import { POINTS_IN } from "./approach";
 import type { CabData } from "./cab-data";
 import { holdBand, inBeam, moveInto, onScanned, ROOF_LINED_UP, type Tone } from "./readouts";
 
@@ -110,8 +109,8 @@ export function statusOf(data: CabData, seat: Seat): Status {
   }
   if (tasks[seat] === "docking" && approach) {
     const limit = rules?.berthSpeed ?? 5;
-    const { closing, noseIn, roll } = approach;
-    if (noseIn < POINTS_IN) {
+    const { closing, across, roll } = approach;
+    if (across === "nose") {
       const text = `Point the nose up the bay · look up it, hold ${keyLabel("turn")}`;
       return { text, tone: "ink" };
     }
