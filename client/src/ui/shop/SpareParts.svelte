@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { priceText, SPARE_INFO, spareCount, stripConfirm, stripCosts } from "../../game/shop";
+  import {
+    debtLosses,
+    priceText,
+    SPARE_INFO,
+    spareCount,
+    stripConfirm,
+    stripDebt,
+  } from "../../game/shop";
   import AskButton from "../AskButton.svelte";
   import type { CampaignState, SpareOffer } from "../state.svelte";
 
@@ -12,16 +19,18 @@
   let { campaign, onstrip }: Props = $props();
 
   const inShop = $derived(campaign.briefing !== null);
+  const losses = $derived(debtLosses(campaign.spareOffers));
 </script>
 
 <section aria-label="Spare parts">
   <h3 class="label text-dim">Spare parts</h3>
   <p class="mt-1 text-xs leading-snug text-dim">
-    Belt rock holds no such parts. The workshop can strip one out of the Meridian, at a price.
+    The workshop can strip a part out of the Meridian.
   </p>
   {#each campaign.spareOffers as offer (offer.spare)}
     {@const { one, count } = SPARE_INFO[offer.spare]}
     {@const stored = campaign.spares[count]}
+    {@const debt = stripDebt(offer, inShop)}
     <div class="mt-2 border-t border-line pt-1.5">
       <p class={stored === 0 ? "text-caution" : "text-ink"}>
         {stored === 0 ? "◆ " : ""}The stores hold {spareCount(offer.spare, stored)}.
@@ -37,14 +46,17 @@
         <p class="mt-1 text-xs leading-snug text-dim">
           One costs {priceText(offer.price)}.
         </p>
-        {#each stripCosts(offer, inShop) as cost (cost)}
-          <p class="mt-1 text-xs leading-snug text-caution">◆ {cost}</p>
-        {/each}
+        {#if debt !== null}
+          <p class="text-xs leading-snug text-caution">◆ {debt}</p>
+        {/if}
       {:else}
         <p class="text-xs leading-snug text-dim">
           The Meridian gives up another only once the stores hold none.
         </p>
       {/if}
     </div>
+  {/each}
+  {#each losses as loss (loss)}
+    <p class="mt-1 text-xs leading-snug text-caution">◆ {loss}</p>
   {/each}
 </section>

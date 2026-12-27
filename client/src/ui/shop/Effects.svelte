@@ -17,7 +17,7 @@
 {#snippet rows(list: readonly EffectRow[], better: boolean)}
   <dl class="mt-0.5">
     {#each list as row (row.label)}
-      <div class="flex justify-between gap-3 border-b border-line py-0.5">
+      <div class="flex justify-between gap-3 border-b border-line">
         <dt class="text-xs">{row.label}</dt>
         <dd class="font-mono text-xs whitespace-nowrap tabular-nums">
           <span class="text-dim">{row.from} →</span>

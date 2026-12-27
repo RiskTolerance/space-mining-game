@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { blockText, priceText } from "../../game/shop";
+  import { blockTexts, priceText } from "../../game/shop";
   import AskButton from "../AskButton.svelte";
   import type { Catalogue, UpgradeState } from "../state.svelte";
   import Effects from "./Effects.svelte";
@@ -32,25 +32,23 @@
     <Effects effects={upgrade.effects} tradeOff={info.tradeOff} />
     {#if upgrade.boughtBy !== null}
       <p class="text-nominal">✓ P{upgrade.boughtBy + 1} bought this upgrade. Both tugs carry it.</p>
-    {:else}
+    {:else if buyable}
       <p class="text-xs text-dim">
         The price for both tugs is <span class="text-ink">{price}</span>.
       </p>
-      {#if buyable}
-        <AskButton
-          bind:this={button}
-          key="E"
-          label="Buy {info.name} for both tugs"
-          confirm="Press again to spend {price}"
-          onpress={onbuy}
-        />
-      {:else}
-        <ul class="text-xs leading-relaxed text-caution">
-          {#each upgrade.blocked as block (blockText(block, catalogue))}
-            <li>◆ {blockText(block, catalogue)}</li>
-          {/each}
-        </ul>
-      {/if}
+      <AskButton
+        bind:this={button}
+        key="E"
+        label="Buy {info.name} for both tugs"
+        confirm="Press again to spend {price}"
+        onpress={onbuy}
+      />
+    {:else}
+      <ul class="text-xs leading-snug text-caution">
+        {#each blockTexts(upgrade.blocked, catalogue) as text (text)}
+          <li>◆ {text}</li>
+        {/each}
+      </ul>
     {/if}
   </section>
 {/if}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dayCount, formatDays } from "../../game/board";
+  import { dayCount } from "../../game/board";
   import { labIsIdle, queuedProjects, researchName } from "../../game/shop";
   import type { CampaignState, Catalogue, ResearchId } from "../state.svelte";
 
@@ -48,42 +48,36 @@
   {/if}
   <ol class="mt-1">
     {#each queue as project, i (project.id)}
-      <li class="border-b border-line py-1">
-        <div class="flex items-center gap-1.5">
-          <span class="font-mono text-xs text-dim">{i + 1}</span>
-          {@render pick(project.id)}
-          <button
-            type="button"
-            class="cursor-pointer border border-line-strong px-1.5 text-xs hover:border-accent disabled:cursor-default disabled:opacity-30"
-            aria-label="Research {project.name} earlier"
-            disabled={i === 0}
-            onclick={() => onmove(project.id, i - 1)}>↑</button
-          >
-          <button
-            type="button"
-            class="cursor-pointer border border-line-strong px-1.5 text-xs hover:border-accent disabled:cursor-default disabled:opacity-30"
-            aria-label="Research {project.name} later"
-            disabled={i === queue.length - 1}
-            onclick={() => onmove(project.id, i + 1)}>↓</button
-          >
-        </div>
-        <div class="mt-1 flex items-center gap-2 pl-4 text-xs">
-          <span class="h-1 w-16 shrink-0 bg-white/8" aria-hidden="true">
-            <span
-              class="block h-full bg-accent"
-              style:width="{Math.min(project.doneDays / project.days, 1) * 100}%"
-            ></span>
-          </span>
-          <span class="text-dim">
-            {#if coming !== null && project.until <= coming + 1e-6}
-              <span class="text-nominal">Known by the next shop</span>
-            {:else}
-              Known after <span class="font-mono text-ink tabular-nums"
-                >{formatDays(project.until)}</span
-              > more days
-            {/if}
-          </span>
-        </div>
+      <li class="relative flex items-center gap-1.5 border-b border-line py-1">
+        <span class="font-mono text-xs text-dim">{i + 1}</span>
+        {@render pick(project.id)}
+        <span class="text-xs whitespace-nowrap text-dim">
+          {#if coming !== null && project.until <= coming + 1e-6}
+            <span class="text-nominal">Known by the next shop</span>
+          {:else}
+            Known in <span class="font-mono text-ink tabular-nums">{dayCount(project.until)}</span>
+          {/if}
+        </span>
+        <button
+          type="button"
+          class="cursor-pointer border border-line-strong px-1.5 text-xs hover:border-accent disabled:cursor-default disabled:opacity-30"
+          aria-label="Research {project.name} earlier"
+          disabled={i === 0}
+          onclick={() => onmove(project.id, i - 1)}>↑</button
+        >
+        <button
+          type="button"
+          class="cursor-pointer border border-line-strong px-1.5 text-xs hover:border-accent disabled:cursor-default disabled:opacity-30"
+          aria-label="Research {project.name} later"
+          disabled={i === queue.length - 1}
+          onclick={() => onmove(project.id, i + 1)}>↓</button
+        >
+        <!-- The days the lab has put in, as a line along the row's foot. -->
+        <span
+          class="absolute bottom-0 left-0 h-0.5 bg-accent"
+          style:width="{Math.min(project.doneDays / project.days, 1) * 100}%"
+          aria-hidden="true"
+        ></span>
       </li>
     {/each}
   </ol>

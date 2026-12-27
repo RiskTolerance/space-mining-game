@@ -8,7 +8,8 @@ import type { Rules } from "../net/protocol/Rules";
 import type { SpareOffer } from "../net/protocol/SpareOffer";
 import type { UpgradeState } from "../net/protocol/UpgradeState";
 import {
-  blockText,
+  blockTexts,
+  debtLosses,
   fitted,
   heldRepairs,
   labIsIdle,
@@ -17,7 +18,7 @@ import {
   queuedProjects,
   researchList,
   stripConfirm,
-  stripCosts,
+  stripDebt,
   upgradeStatus,
 } from "./shop";
 
@@ -54,21 +55,24 @@ describe("an upgrade on the shop's list", () => {
     expect(upgradeStatus(upgrade([{ kind: "closed" }]), CATALOGUE).text).toBe("Shop closed");
   });
 
-  it("explains every reason in a sentence", () => {
+  it("explains each kind of reason in one sentence", () => {
     const reasons: BuyBlock[] = [
       { kind: "upgrade", upgrade: "cutter400" },
+      { kind: "upgrade", upgrade: "optics" },
       MACHINING,
+      { kind: "short", line: "nickelIron", short: 12 },
       SHORT,
-      { kind: "noSpare", spare: "laserCrystal" },
+      { kind: "noSpare", spare: "electronics" },
       { kind: "closed" },
     ];
-    expect(reasons.map((r) => blockText(r, CATALOGUE))).toEqual([
-      "The crew has to buy “Cutter 400 kW” first.",
+    expect(blockTexts(reasons, CATALOGUE)).toEqual([
+      "The crew has to buy “Cutter 400 kW” and “Optics package” first.",
       "The crew has to research “Machining” first.",
-      "The Meridian is 3.5 t of platinum ore short.",
-      "The Meridian's stores hold no laser crystal for this upgrade.",
+      "The Meridian is 12.0 t of nickel-iron and 3.5 t of platinum ore short.",
+      "The Meridian's stores hold too few electronics spares for this upgrade.",
       "The shop is closed during a stop. The shop opens once the Meridian has left.",
     ]);
+    expect(blockTexts([], CATALOGUE)).toEqual([]);
   });
 });
 
@@ -139,31 +143,32 @@ describe("a spare stripped out of the Meridian", () => {
   });
 
   it("costs its price and nothing more while the stock covers it", () => {
-    expect(stripCosts(offer([], 0), true)).toEqual([]);
+    expect(stripDebt(offer([], 0), true)).toBeNull();
+    expect(debtLosses([offer([], 0)])).toEqual([]);
     expect(stripConfirm(offer([], 0))).toBe("Press again to strip out one electronics spare");
   });
 
-  it("says what a debt adds to and breaks, before the second press and on it", () => {
-    const debt = offer([{ line: "nickelIron", amount: 5 }], 1);
-    expect(stripCosts(debt, true)).toEqual([
+  it("says how much of the price is owed, and at which stop", () => {
+    const part = offer([{ line: "nickelIron", amount: 5 }], 1);
+    expect(stripDebt(part, true)).toBe(
       "5.0 t of nickel-iron of the price goes on the next stop's targets.",
-      "Each tug loses 1 of its 3 radiator panels at once, until a stop pays the nickel-iron owed.",
-    ]);
-    expect(stripConfirm(debt)).toBe("Press again: each tug loses a radiator panel now");
-    const atStop = offer([{ line: "nickelIron", amount: 15 }], 0);
-    expect(stripCosts(atStop, false)).toEqual([
-      "15.0 t of nickel-iron of the price goes on this stop's targets.",
-    ]);
+    );
+    const whole = offer([{ line: "nickelIron", amount: 15 }], 0);
+    expect(stripDebt(whole, false)).toBe("The whole price goes on this stop's targets.");
   });
 
-  it("says that a debt of ore slows the refinery", () => {
-    const ore = offer([{ line: "pgmOre", amount: 5 }], 0, 0.25);
-    expect(stripCosts(ore, true)).toEqual([
-      "5.0 t of platinum ore of the price goes on the next stop's targets.",
-      "The refinery slows to 75% of its rate at once, until a stop pays the platinum ore owed.",
+  it("says what a debt breaks, once for all the spares and on the second press", () => {
+    const metal = offer([{ line: "nickelIron", amount: 5 }], 1);
+    const both = offer([{ line: "pgmOre", amount: 5 }], 1, 0.25);
+    expect(debtLosses([metal, both])).toEqual([
+      "While nickel-iron is owed, each tug loses 1 of its 3 radiator panels.",
+      "While platinum ore is owed, the refinery works at 75% of its rate.",
     ]);
-    expect(stripConfirm(ore)).toBe("Press again: the refinery slows to 75% now");
-    expect(stripConfirm({ ...ore, panelsLost: 1 })).toBe(
+    expect(stripConfirm(metal)).toBe("Press again: each tug loses a radiator panel now");
+    expect(stripConfirm({ ...both, panelsLost: 0 })).toBe(
+      "Press again: the refinery slows to 75% now",
+    );
+    expect(stripConfirm(both)).toBe(
       "Press again: each tug loses a radiator panel and the refinery slows to 75% now",
     );
   });

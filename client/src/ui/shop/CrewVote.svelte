@@ -10,28 +10,24 @@
     votes: MissionState["votes"];
     /** A tug still waits for a repair, so a vote to start asks once more. */
     held?: boolean;
+    /** Shows the vote for a new expedition. */
+    onrenew: () => void;
   }
 
-  /** The votes the crew takes in the shop: to start the next stop, or a new expedition. */
-  let { ui, campaign, votes, held = false }: Props = $props();
+  /** The vote to start the next stop, and the way to the vote for a new expedition. */
+  let { ui, campaign, votes, held = false, onrenew }: Props = $props();
 
   const me = $derived(ui.hud.playerId);
   const players = $derived(ui.hud.players);
-  const iStart = $derived(me !== null && votes.start.includes(me));
-  const iRenew = $derived(me !== null && votes.newExpedition.includes(me));
-  const startDecides = $derived(!iStart && wouldDecide(votes.start, players, me));
-  const renewDecides = $derived(!iRenew && wouldDecide(votes.newExpedition, players, me));
+  const mine = $derived(me !== null && votes.start.includes(me));
+  const decides = $derived(!mine && wouldDecide(votes.start, players, me));
 
-  const startConfirm = $derived.by(() => {
-    if (iStart) return undefined;
+  const confirm = $derived.by(() => {
+    if (mine) return undefined;
     if (held) return `Press again: start stop ${campaign.stop} with repairs on hold`;
-    return startDecides ? `Press again: stop ${campaign.stop} starts now` : undefined;
+    return decides ? `Press again: stop ${campaign.stop} starts now` : undefined;
   });
-
-  /** The player asked to see the vote for a new expedition. */
-  let asked = $state(false);
-  /** That vote also shows as soon as anyone casts one. */
-  const renewing = $derived(asked || votes.newExpedition.length > 0);
+  const called = $derived(votes.newExpedition.length);
   let start = $state<AskButton>();
 
   export function press() {
@@ -59,52 +55,26 @@
       <AskButton
         bind:this={start}
         key="G"
-        label={iStart ? "Take back your vote to start" : `Vote to start stop ${campaign.stop}`}
-        confirm={startConfirm}
-        onpress={() => ui.act({ kind: "voteStart", yes: !iStart })}
+        label={mine ? "Take back your vote to start" : `Vote to start stop ${campaign.stop}`}
+        {confirm}
+        onpress={() => ui.act({ kind: "voteStart", yes: !mine })}
       />
     </div>
   </section>
 {/if}
 
-{#if renewing}
-  <section class="border border-warning p-3" aria-label="New expedition">
-    <h3 class="-mx-1 bg-warning px-2 py-0.5 text-xs font-semibold text-white">
-      Warning · A new expedition erases this one
-    </h3>
-    <p class="mt-1.5 text-xs leading-snug">
-      The crew would lose every upgrade, all research and the whole stock, and start again at the
-      first stop. Nobody can bring this expedition back.
-    </p>
-    <div class="mt-2">
-      <Ballot
-        label="Votes for a new expedition"
-        players={ballot(votes.newExpedition, players, me)}
-      />
-    </div>
-    <div class="mt-2 flex flex-col gap-1.5">
-      <AskButton
-        label={iRenew ? "Take back your vote for a new expedition" : "Vote for a new expedition"}
-        confirm={renewDecides ? "Press again: this expedition ends now" : undefined}
-        onpress={() => ui.act({ kind: "voteNewExpedition", yes: !iRenew })}
-      />
-      {#if votes.newExpedition.length === 0}
-        <button
-          type="button"
-          class="cursor-pointer text-left text-xs text-dim hover:text-ink"
-          onclick={() => (asked = false)}
-        >
-          Keep this expedition
-        </button>
-      {/if}
-    </div>
-  </section>
-{:else}
-  <button
-    type="button"
-    class="cursor-pointer self-start text-xs text-faint hover:text-ink"
-    onclick={() => (asked = true)}
-  >
+<button
+  type="button"
+  class={[
+    "cursor-pointer self-start text-left text-xs hover:text-ink",
+    called > 0 ? "text-caution" : "text-faint",
+  ]}
+  onclick={onrenew}
+>
+  {#if called > 0}
+    ◆ {called === 1 ? "One player has" : `${called} players have`} voted for a new expedition. Show the
+    vote…
+  {:else}
     Start a new expedition…
-  </button>
-{/if}
+  {/if}
+</button>

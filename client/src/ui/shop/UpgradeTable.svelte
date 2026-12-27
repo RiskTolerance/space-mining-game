@@ -36,7 +36,7 @@
     </tr>
   </thead>
   <tbody>
-    <tr class="bg-surface [&>*]:py-1.5 [&>*]:pl-3">
+    <tr class="bg-surface [&>*]:py-1 [&>*]:pl-3">
       <th class="text-left font-normal" scope="row">The Meridian has</th>
       {#each lines as line (line)}
         <td class="font-mono text-[15px] tabular-nums">
@@ -54,7 +54,7 @@
       {@const picked = upgrade.id === chosen}
       <tr
         class={[
-          "cursor-pointer border-t border-line hover:bg-accent/10 [&>*]:py-1 [&>td]:pl-3",
+          "cursor-pointer border-t border-line hover:bg-accent/10 [&>*]:py-0.5 [&>td]:pl-3",
           picked && "bg-accent/15",
           owned && "text-dim",
         ]}
@@ -82,7 +82,9 @@
         {/each}
         {#each parts as part (part.count)}
           {@const n = upgrade.spares[part.count]}
-          <td class="font-mono tabular-nums">{owned || n === 0 ? "" : n}</td>
+          <td class={["font-mono tabular-nums", n > campaign.spares[part.count] && "text-caution"]}>
+            {owned || n === 0 ? "" : n}
+          </td>
         {/each}
         <td
           class={[

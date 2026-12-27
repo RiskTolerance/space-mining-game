@@ -10,6 +10,7 @@
     UpgradeId,
   } from "../state.svelte";
   import CrewVote from "./CrewVote.svelte";
+  import NewExpedition from "./NewExpedition.svelte";
   import NextStop from "./NextStop.svelte";
   import ProjectDetail from "./ProjectDetail.svelte";
   import ResearchQueue from "./ResearchQueue.svelte";
@@ -35,15 +36,21 @@
   let { ui, campaign, catalogue, mission, front, onclose }: Props = $props();
 
   type Item = { kind: "upgrade"; id: UpgradeId } | { kind: "project"; id: ResearchId };
+  /** What the panel below the table shows: an item, or the vote for a new expedition. */
+  type Shown = Item | { kind: "expedition" };
 
   const items = $derived<Item[]>([
     ...campaign.upgrades.map((u) => ({ kind: "upgrade" as const, id: u.id })),
     ...campaign.research.map((r) => ({ kind: "project" as const, id: r.id })),
   ]);
-  /** What the player last chose or acted on; null opens on the first upgrade the crew can buy. */
-  let picked = $state.raw<Item | null>(null);
-  const chosen = $derived.by((): Item | null => {
+  /**
+   * What the player last chose or acted on. Null opens on a vote for a new
+   * expedition that someone has called, or else on the first upgrade the crew can buy.
+   */
+  let picked = $state.raw<Shown | null>(null);
+  const chosen = $derived.by((): Shown | null => {
     if (picked) return picked;
+    if (mission.votes.newExpedition.length > 0) return { kind: "expedition" };
     const upgrades = campaign.upgrades;
     const first =
       upgrades.find((u) => u.boughtBy === null && u.blocked.length === 0) ??
@@ -64,8 +71,12 @@
   let vote = $state<{ press: () => void }>();
 
   function step(by: number) {
-    const at = items.findIndex((i) => i.kind === chosen?.kind && i.id === chosen.id);
+    const at = items.findIndex((i) => i.id === (upgrade ?? project)?.id);
     picked = items[Math.min(Math.max(at + by, 0), items.length - 1)] ?? null;
+  }
+
+  function showExpedition() {
+    picked = { kind: "expedition" };
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -136,6 +147,8 @@
           onqueue={() => ui.act({ kind: "queueResearch", research: project.id })}
           onremove={() => ui.act({ kind: "unqueueResearch", research: project.id })}
         />
+      {:else if chosen?.kind === "expedition"}
+        <NewExpedition {ui} votes={mission.votes} />
       {/if}
     </div>
 
@@ -149,7 +162,7 @@
       />
       <SpareParts {campaign} onstrip={(spare) => ui.act({ kind: "buySpare", spare })} />
       {#if !campaign.briefing}
-        <CrewVote {ui} {campaign} votes={mission.votes} />
+        <CrewVote {ui} {campaign} votes={mission.votes} onrenew={showExpedition} />
       {/if}
     </div>
 
@@ -163,7 +176,14 @@
             {/each}
           </ul>
         {/if}
-        <CrewVote bind:this={vote} {ui} {campaign} votes={mission.votes} held={held.length > 0} />
+        <CrewVote
+          bind:this={vote}
+          {ui}
+          {campaign}
+          votes={mission.votes}
+          held={held.length > 0}
+          onrenew={showExpedition}
+        />
       </div>
     {/if}
   </div>

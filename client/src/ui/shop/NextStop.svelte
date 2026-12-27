@@ -31,7 +31,7 @@
     </thead>
     <tbody>
       {#each briefing.lines as line (line.line)}
-        <tr class="border-t border-line [&>*]:py-1" style:--res={LINE_INFO[line.line].color}>
+        <tr class="border-t border-line [&>*]:py-0.5" style:--res={LINE_INFO[line.line].color}>
           <th class="text-left font-normal text-(--res)" scope="row">{LINE_INFO[line.line].name}</th
           >
           <td class="font-mono tabular-nums">{formatAboard(line.held)}</td>
@@ -41,7 +41,7 @@
       {/each}
     </tbody>
   </table>
-  <ul class="mt-1.5 text-xs leading-relaxed text-dim">
+  <ul class="mt-1.5 flex flex-col gap-0.5 text-xs leading-snug text-dim">
     <li>Whatever the crew leaves in the stock counts at the next stop.</li>
     <li>
       The burn window has <span class="font-mono text-ink tabular-nums"

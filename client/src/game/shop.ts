@@ -78,20 +78,30 @@ export function researchList(ids: readonly ResearchId[], catalogue: Catalogue | 
   return listText(ids.map((id) => researchName(id, catalogue)));
 }
 
-/** Why the crew can't buy an upgrade now, as a sentence that says what would help. */
-export function blockText(block: BuyBlock, catalogue: Catalogue): string {
-  switch (block.kind) {
-    case "upgrade":
-      return `The crew has to buy “${upgradeName(block.upgrade, catalogue)}” first.`;
-    case "research":
-      return `The crew has to research “${researchName(block.research, catalogue)}” first.`;
-    case "short":
-      return `The Meridian is ${priceText([{ line: block.line, amount: block.short }])} short.`;
-    case "noSpare":
-      return `The Meridian's stores hold no ${SPARE_INFO[block.spare].one} for this upgrade.`;
-    case "closed":
-      return "The shop is closed during a stop. The shop opens once the Meridian has left.";
+/** Why the crew can't buy an upgrade now: a sentence for each kind of reason, that says what would help. */
+export function blockTexts(blocks: readonly BuyBlock[], catalogue: Catalogue): string[] {
+  const upgrades = blocks.flatMap((b) =>
+    b.kind === "upgrade" ? [`“${upgradeName(b.upgrade, catalogue)}”`] : [],
+  );
+  const research = blocks.flatMap((b) =>
+    b.kind === "research" ? [`“${researchName(b.research, catalogue)}”`] : [],
+  );
+  const short = blocks.flatMap((b) =>
+    b.kind === "short" ? [{ line: b.line, amount: b.short }] : [],
+  );
+  const spares = blocks.flatMap((b) => (b.kind === "noSpare" ? [SPARE_INFO[b.spare].many] : []));
+
+  const texts: string[] = [];
+  if (upgrades.length > 0) texts.push(`The crew has to buy ${listText(upgrades)} first.`);
+  if (research.length > 0) texts.push(`The crew has to research ${listText(research)} first.`);
+  if (short.length > 0) texts.push(`The Meridian is ${priceText(short)} short.`);
+  if (spares.length > 0) {
+    texts.push(`The Meridian's stores hold too few ${listText(spares)} for this upgrade.`);
   }
+  if (blocks.some((b) => b.kind === "closed")) {
+    texts.push("The shop is closed during a stop. The shop opens once the Meridian has left.");
+  }
+  return texts;
 }
 
 /** What stands in the way first: know-how, then the price, then the closed shop. */
@@ -121,7 +131,7 @@ export function upgradeStatus(upgrade: UpgradeState, catalogue: Catalogue): Upgr
     : { state: "ready", text: "Can buy" };
 }
 
-/** What `blockText` explains, short enough for the shop's list. */
+/** What `blockTexts` explains, short enough for the shop's list. */
 function blockLabel(block: BuyBlock, catalogue: Catalogue): string {
   switch (block.kind) {
     case "upgrade":
@@ -131,7 +141,7 @@ function blockLabel(block: BuyBlock, catalogue: Catalogue): string {
     case "short":
       return "Too little stock";
     case "noSpare":
-      return "No spare part";
+      return "Too few spares";
     case "closed":
       return "Shop closed";
   }
@@ -164,24 +174,28 @@ export function labIsIdle(campaign: CampaignState): boolean {
   return campaign.queue.length === 0 && campaign.research.some((r) => !r.known);
 }
 
-/** What a spare on `offer` costs the crew beyond its price: the debt, and what the debt breaks. */
-export function stripCosts(offer: SpareOffer, inShop: boolean): string[] {
-  const costs: string[] = [];
-  if (offer.owed.length > 0) {
-    const targets = inShop ? "the next stop's targets" : "this stop's targets";
-    costs.push(`${priceText(offer.owed)} of the price goes on ${targets}.`);
+/** How much of the price of a spare on `offer` the crew would owe, as a sentence; null for nothing. */
+export function stripDebt({ price, owed }: SpareOffer, inShop: boolean): string | null {
+  if (owed.length === 0) return null;
+  const whole = price.every((p) => formatNeeded(amountOf(owed, p.line)) === formatNeeded(p.amount));
+  const part = whole ? "The whole price" : `${priceText(owed)} of the price`;
+  return `${part} goes on ${inShop ? "the next stop's" : "this stop's"} targets.`;
+}
+
+/** What a debt for any of the spares on offer would break, a sentence for each. */
+export function debtLosses(offers: readonly SpareOffer[]): string[] {
+  const panels = Math.max(0, ...offers.map((o) => o.panelsLost));
+  const refinery = Math.max(0, ...offers.map((o) => o.refineryLost));
+  const losses: string[] = [];
+  if (panels > 0) {
+    losses.push(`While nickel-iron is owed, each tug loses ${panels} of its 3 radiator panels.`);
   }
-  if (offer.panelsLost > 0) {
-    costs.push(
-      `Each tug loses ${offer.panelsLost} of its 3 radiator panels at once, until a stop pays the nickel-iron owed.`,
+  if (refinery > 0) {
+    losses.push(
+      `While platinum ore is owed, the refinery works at ${rateLeft(refinery)} of its rate.`,
     );
   }
-  if (offer.refineryLost > 0) {
-    costs.push(
-      `The refinery slows to ${rateLeft(offer.refineryLost)} of its rate at once, until a stop pays the platinum ore owed.`,
-    );
-  }
-  return costs;
+  return losses;
 }
 
 /** What the second press for a spare on `offer` does. */
