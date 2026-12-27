@@ -165,6 +165,21 @@ fn trips(belts: u64, resource: Resource, upgrades: &[UpgradeId], hand: Hand) -> 
     })
 }
 
+#[test]
+fn a_400_kw_cutter_shortens_a_metal_trip_by_a_quarter_and_far_more_with_the_heat_sink() {
+    use UpgradeId::{Cutter400, HeatSink};
+    for hand in [Hand::Auto, Hand::Skilled] {
+        let cutting = |upgrades: &[UpgradeId]| -> f64 {
+            trips(3, Resource::Iron, upgrades, hand).iter().map(Trip::seconds).sum::<f64>() / 3.0
+        };
+        let (stock, laser, sink) = (cutting(&[]), cutting(&[Cutter400]), cutting(&[HeatSink]));
+        let both = cutting(&[Cutter400, HeatSink]);
+        assert!(laser < 0.75 * stock, "{hand:?}: {stock:.0} s of cutting at stock, {laser:.0} s at 400 kW");
+        assert!(sink < 0.75 * stock, "{hand:?}: the heat sink alone is worth its price: {sink:.0} s");
+        assert!(both < 0.5 * laser, "{hand:?}: {laser:.0} s at 400 kW, {both:.0} s with the heat sink too");
+    }
+}
+
 /// A forecast is honest within this share of the real time.
 const HONEST: f64 = 0.15;
 

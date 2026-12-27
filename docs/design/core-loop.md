@@ -304,12 +304,27 @@ Things the belt can't supply, such as laser crystals, electronics and supercondu
 
 | Shop: tug                                                                         | Shop: Meridian                                                                        |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Cutter power, from 150 kW toward 1 MW. Needs heat upgrades to use                 | Refinery throughput: more water per day. Drone flight: more drones, bought separately |
+| Cutter power, from 150 kW toward 1 MW. The 1 MW head needs the heat sink          | Refinery throughput: more water per day. Drone flight: more drones, bought separately |
 | 2 µm head for clean ice kerfs; 3 µm head for maximum push (fictional at MW scale) | Volatiles still: makes carbon and nitrogen spendable (not needed to meet the lines)   |
 | Optics package: shutters, cover slides, self-cleaning                             | Drive thrust: the window closes later                                                 |
 | Heat sink and radiators: longer duty                                              | Thicker jacket                                                                        |
 | Catch cone and net, a sealed volatile hold, floodlights and lidar, cab shielding  |                                                                                       |
 | Tug tankage and engine                                                            |                                                                                       |
+
+**The 400 kW cutter's cooler diodes (decided 2026-12-27).** Heat sets the pace of nickel-iron. A block sheds the same waste heat at any beam power, and the stock radiators carry that heat away at one rate, so a 400 kW beam on the stock diodes cut a hold of nickel-iron no faster than the stock beam did. The 400 kW cutter therefore comes with cooler pump diodes: 52% wall-plug efficiency against 45%, so a watt of beam sheds 0.92 W of waste heat rather than 1.22 W, and a tonne of metal a quarter less. The real range for fibre lasers is about 40–50%, so 52% is a small step past today's best. The 1 MW cutter drives the same diodes past their best current, back to 45%, so 1 MW still needs the heat sink. The stock tug is unchanged, because the stages' targets are tuned to it.
+
+`measure_cuts` in `server/src/game/world/cut_pace.rs` measures the pace. Each figure is an average over eight belts, from a cold heat sink, with the tug at rest at the block's best distance and a fresh cover slide whenever the window's light comes on. Trip times count only the cutting and the waits for the heat sink.
+
+| Nickel-iron            | Auto-cutter: first 25 t | Auto-cutter: 56 t trip | Skilled hand: first 25 t | Skilled hand: 56 t trip |
+| ---------------------- | ----------------------- | ---------------------- | ------------------------ | ----------------------- |
+| Stock                  | 4.1 min                 | 10.7 min (5.3 t/min)   | 1.6 min                  | 5.3 min (10.6 t/min)    |
+| 400 kW, stock diodes   | 3.9 min                 | 10.7 min (5.3 t/min)   | 1.4 min                  | 5.0 min (11.4 t/min)    |
+| **400 kW, as decided** | 2.4 min                 | 7.1 min (7.9 t/min)    | 0.6 min                  | 3.0 min (18.5 t/min)    |
+| Heat sink              | 2.7 min                 | 6.1 min (9.3 t/min)    | 1.6 min                  | 3.6 min (15.6 t/min)    |
+| 400 kW and heat sink   | 1.0 min                 | 2.3 min (24.5 t/min)   | 0.6 min                  | 1.4 min (41.4 t/min)    |
+| 1 MW and heat sink     | 0.5 min                 | 1.3 min (43.8 t/min)   | 0.3 min                  | 0.6 min (94.1 t/min)    |
+
+Heat never holds up ice or PGM ore, so their pace follows the beam's power: the auto-cutter clears 36 t of PGM ore a minute at stock, 96 t at 400 kW and 240 t at 1 MW, and 50, 133 and 332 t of ice. The auto-cutter works at 60% of a skilled hand's pace but fires at full power, so each tonne of metal costs the auto-cutter 1.67 times the heat.
 
 **Why later stages need upgrades:**
 

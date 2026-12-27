@@ -166,8 +166,8 @@ A crew queueing in the briefings' order (machining, carbonyl chemistry, adaptive
 
 | Upgrade                 | Effect (`Loadout`)                                     | Trade-off                                  | Cost                                 | Needs             | Research           |
 | ----------------------- | ------------------------------------------------------ | ------------------------------------------ | ------------------------------------ | ----------------- | ------------------ |
-| Cutter 400 kW           | cutter 150 → 400 kW                                    | 2.7× the heat per second; +1.5 t           | 160 Fe-Ni, 35 PGM, 1 electronics     | —                 | Machining          |
-| Cutter 1 MW             | → 1,000 kW                                             | can't finish a metal block on a stock sink | 240 Fe-Ni, 70 PGM, 2 electronics     | 400 kW, heat sink | Carbonyl chemistry |
+| Cutter 400 kW           | cutter 150 → 400 kW, waste heat per tonne ×0.75        | 2× the heat per second; +1.5 t             | 160 Fe-Ni, 35 PGM, 1 electronics     | —                 | Machining          |
+| Cutter 1 MW             | → 1,000 kW, waste heat per tonne back to stock         | can't finish a metal block on a stock sink | 240 Fe-Ni, 70 PGM, 2 electronics     | 400 kW, heat sink | Carbonyl chemistry |
 | 2 µm head               | `head_2um`                                             | metal absorbs it poorly                    | 50 Fe-Ni, 45 PGM, 1 crystal          | —                 | Machining          |
 | 3 µm head               | `head_3um`                                             | useless on metal                           | 60 Fe-Ni, 60 PGM, 2 crystals         | 2 µm head         | Glass and fibre    |
 | Optics package          | fouling ×0.4                                           | beam duty ×0.9                             | 40 Fe-Ni, 35 PGM                     | —                 | —                  |

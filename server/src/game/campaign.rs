@@ -580,6 +580,8 @@ pub struct Cost {
 pub enum Effect {
     /// Sets beam power, kW.
     CutterPower(f64),
+    /// Multiplies the lasers' wall-plug efficiency: the cutter's `Head::diodes`.
+    Diodes(f64),
     /// Adds a head to the rack.
     Head(Head),
     /// Pulsed rather than continuous beam: the cutter's `Head::pulsed`.
@@ -692,6 +694,15 @@ const fn cost(water: f64, nickel_iron: f64, pgm_ore: f64, carbon: f64, spares: [
     }
 }
 
+/// The 400 kW cutter's pump diodes take the laser's wall-plug efficiency from
+/// 45% to 52%, so a watt of beam sheds 0.92 W of waste heat rather than 1.2, and
+/// each tonne of metal sheds a quarter less. On the stock diodes the 400 kW
+/// cutter would cut a hold of nickel-iron no sooner than the stock cutter: the
+/// radiators set the pace, and the same metal would shed the same heat
+/// (core-loop.md §6). The 1 MW cutter drives the same diodes past their best
+/// current, back to 45%.
+const COOL_DIODES: f64 = 0.52 / 0.45;
+
 /// §6's tug and Meridian hardware. Prices are tuning values, set so a crew on
 /// the research curve (about 50% over the targets at stage 1, 30–35% after),
 /// researching sensibly, can afford about two-thirds of them by stage 5.
@@ -700,23 +711,23 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Cutter400,
         name: "Cutter 400 kW",
         part: Part::Tug,
-        summary: "A stronger laser cuts every material faster and stops a tumbling rock sooner.",
-        trade_off: "The laser sheds 2.7 times the waste heat, so the stock heat sink lasts about one nickel-iron block instead of one and a half.",
+        summary: "A stronger laser cuts ice and ore in under half the time and stops a tumbling block sooner. Cooler diodes shed a quarter less heat for each tonne, so a hold of nickel-iron takes about a third less time to cut.",
+        trade_off: "The laser sheds twice the waste heat while it fires, so on nickel-iron the beam still waits for the stock heat sink to cool. With the bigger heat sink as well, a hold of nickel-iron takes about three quarters less time.",
         cost: PRICES[UpgradeId::Cutter400 as usize],
         requires: &[],
         research: &[ResearchId::Machining],
-        effects: &[Effect::CutterPower(400.0), Effect::TugMass(1.5)],
+        effects: &[Effect::CutterPower(400.0), Effect::Diodes(COOL_DIODES), Effect::TugMass(1.5)],
     },
     Upgrade {
         id: UpgradeId::Cutter1000,
         name: "Cutter 1 MW",
         part: Part::Tug,
         summary: "The strongest laser cuts everything fastest, cold metal included.",
-        trade_off: "The laser sheds 1.2 MW of waste heat, more than a stock heat sink can take for one nickel-iron block.",
+        trade_off: "At 1 MW the diodes run past their best, and the laser sheds 1.2 MW of waste heat: more than a stock heat sink can take for one nickel-iron block.",
         cost: PRICES[UpgradeId::Cutter1000 as usize],
         requires: &[UpgradeId::Cutter400, UpgradeId::HeatSink],
         research: &[ResearchId::Carbonyl],
-        effects: &[Effect::CutterPower(1000.0), Effect::TugMass(3.0)],
+        effects: &[Effect::CutterPower(1000.0), Effect::Diodes(1.0 / COOL_DIODES), Effect::TugMass(3.0)],
     },
     Upgrade {
         id: UpgradeId::Head2um,
@@ -755,7 +766,7 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::HeatSink,
         name: "Heat sink and radiators",
         part: Part::Tug,
-        summary: "A bigger heat sink and bigger radiators let a tug cut for much longer before its laser has to rest.",
+        summary: "A bigger heat sink and bigger radiators let a tug cut nickel-iron for much longer before its laser has to rest.",
         trade_off: "Each tug is 6 t heavier, so it accelerates more slowly.",
         cost: PRICES[UpgradeId::HeatSink as usize],
         requires: &[],
@@ -1131,6 +1142,7 @@ impl Loadout {
     fn apply(&mut self, effect: Effect) {
         match effect {
             Effect::CutterPower(kw) => self.cutter_power_kw = self.cutter_power_kw.max(kw),
+            Effect::Diodes(scale) => self.diodes *= scale,
             Effect::Head(Head::Micron2) => self.head_2um = true,
             Effect::Head(Head::Micron3) => self.head_3um = true,
             Effect::Pulsed => self.pulsed = true,

@@ -261,6 +261,28 @@ mod tests {
     }
 
     #[test]
+    fn the_cards_count_the_waits_for_the_heat_sink_in_a_hold_of_metal() {
+        let hold = "60 t of nickel-iron cut by hand, heat waits included";
+        let minutes = |id: UpgradeId| {
+            let (from, to, cost) = row(id, hold);
+            assert!(!cost, "{id:?} cuts metal sooner: {from} to {to}");
+            (from.parse::<f64>().unwrap(), to.trim_end_matches(" min").parse::<f64>().unwrap())
+        };
+        let (stock, laser) = minutes(UpgradeId::Cutter400);
+        let beam = Head::STOCK.cut_time(Material::NickelIron, CARGO_CAPACITY) / 60.0;
+        assert!(stock > beam + 1.0, "{stock} min has {beam:.1} min of beam in it, and waits");
+        assert!(
+            (0.5..0.7).contains(&(laser / stock)),
+            "about a third less, as the summary says: {stock} to {laser} min"
+        );
+        let (_, sink) = minutes(UpgradeId::HeatSink);
+        assert!(sink < 0.8 * stock, "the heat sink takes waits away: {stock} to {sink} min");
+        let shown = |from: &str, to: &str, cost| (from.to_string(), to.to_string(), cost);
+        assert_eq!(row(UpgradeId::Cutter400, "Waste heat for each tonne of metal"), shown("437", "330 MJ", false));
+        assert_eq!(row(UpgradeId::Cutter400, "Waste heat, cutting metal"), shown("183", "369 kW", true));
+    }
+
+    #[test]
     fn know_how_that_only_unlocks_parts_shows_no_numbers() {
         let campaign = Campaign::new();
         for (id, does_something) in

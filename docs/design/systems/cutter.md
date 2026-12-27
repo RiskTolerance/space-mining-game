@@ -40,7 +40,7 @@ Stock head: 150 kW, 1.07 µm, a 30 cm optic, M² 5, 40 µrad of jitter, continuo
 - **Pacing (tested).** A skilled cutter, stock, frees 25 t of ice in 17 s, 20 t of veined PGM ore in 22 s and 25 t of Fe-Ni in 87 s. Dark ore absorbs 0.9 of the beam and metal 0.35, which matters as much as the cut energy. The auto-cutter takes 29 s on the same ice block (60%).
 - **Crazing (tested).** A skilled 2 s checkerboard on a 20 m face has 75% loose at 49 s, 85% at 56 s and the whole face at 64 s. The auto-crazer reaches 85% in about 92 s (62%).
 - **Despin (tested through rocks).** A 25 t Fe-Ni block tumbling at 0.2 rad/s takes about three pulses (2.5 s) and leaves at about 0.08 m/s. A sloppily cut 20 t PGM block (0.32 rad/s) takes about 14 (13 s) and leaves at 0.17 m/s.
-- **Heat:** 1.22 W per W of beam (45% wall-plug), plus whatever dirty optics absorb: 183 kW stock. **Fouling** ∝ power ÷ standoff², 4× at 35 m against 70 m. Metal film fouls 4× faster than frost.
+- **Heat:** 1.22 W per W of beam (45% wall-plug; the 400 kW cutter's cooler diodes reach 52%, so 0.92 W), plus whatever dirty optics absorb: 183 kW stock. **Fouling** ∝ power ÷ standoff², 4× at 35 m against 70 m. Metal film fouls 4× faster than frost.
 
 ## The modes
 
