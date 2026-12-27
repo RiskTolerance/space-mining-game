@@ -172,8 +172,10 @@ export class ShipRenderer {
       for (const part of visual.controls) part.visible = range < CONTROL_RANGE;
       visual.switches.update(dt);
       if (visual.crew && state) {
-        visual.crew.group.visible = range < INTERIOR_RANGE;
-        visual.crew.sync(state, players, range < CREW_RANGE, null, dt);
+        // The crew shows the harness of an empty seat, which is hidden with the interior out here.
+        const near = range < INTERIOR_RANGE;
+        visual.crew.group.visible = near;
+        if (near) visual.crew.sync(state, players, range < CREW_RANGE, null, dt);
       }
 
       this.updatePlume(visual, off ? 0 : ship.throttle, time);
