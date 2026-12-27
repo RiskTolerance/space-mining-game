@@ -116,12 +116,12 @@
   function voteWait() {
     if (!preview) return;
     if (iWait) {
-      ui.act({ kind: "voteWait", yes: false });
+      ui.act({ kind: "voteWait", yes: false, days: board.wait ?? 0 });
     } else if (waitDecides && !waitArmed) {
       arm(waitAsk);
       return;
-    } else if (onTable) {
-      ui.act({ kind: "voteWait", yes: true });
+    } else if (onTable && board.wait !== null) {
+      ui.act({ kind: "voteWait", yes: true, days: board.wait });
     } else {
       chosen = preview.days;
       ui.act({ kind: "proposeWait", days: preview.days });
@@ -279,6 +279,13 @@
     <p class="text-xs text-caution">
       ◆ A crew member dropped out. Votes count again in
       <span class="font-mono tabular-nums">{Math.ceil(board.countHeld)} s</span>.
+    </p>
+  {/if}
+
+  {#if hud.missedVote}
+    <p class="text-xs text-caution" role="status">
+      ◆ Your vote to wait {dayCount(hud.missedVote.days)} didn't count: the wait on the table had changed
+      to {dayCount(hud.missedVote.now)}.
     </p>
   {/if}
 

@@ -4,6 +4,8 @@ import type { HarvestDrone } from "../net/protocol/HarvestDrone";
 import type { HarvestSite } from "../net/protocol/HarvestSite";
 import type { HarvestState } from "../net/protocol/HarvestState";
 import { fleetSummary, formatIce, harvestView, iceLeft, phaseProgress } from "./harvest";
+import { faceMarks } from "./hud";
+import type { Session, Situation } from "./session";
 
 const TICK = 1 / 30;
 const IDLE: HarvestDrone = { phase: "idle", site: null, saddle: null, load: 0, takes: 0, left: 0 };
@@ -60,6 +62,20 @@ describe("the harvest the crew reads", () => {
     expect([old.dry, old.faces[0]!.dry]).toEqual([null, null]);
     expect(fleetSummary(view)).toBe("1 flying out · 1 loading · 1 flying home · 1 at the intake");
     expect(fleetSummary({ ...view, drones: view.drones.slice(4) })).toBe("all in their cells");
+  });
+
+  it("marks the faces only for a player who is flying", () => {
+    const turn = { spinAxis: [0, 1, 0], spinAngle: 0, spinRate: 0, baseOrientation: [0, 0, 0, 1] };
+    const rock = { state: { position: [0, 0, 0], ...turn }, tick: 300 };
+    const site = { ...STATE.sites[0]!, at: [40, 0, 0], right: [0, 0, -1], up: [0, 1, 0] };
+    const session = {
+      harvest: { ...STATE, sites: [site] },
+      field: { asteroids: new Map([[7, rock]]) },
+      tickSeconds: TICK,
+    } as unknown as Session;
+    const marks = (flying: boolean) =>
+      faceMarks({ frame: { tick: 300 }, flying } as Situation, session).length;
+    expect([marks(true), marks(false)]).toEqual([1, 0]);
   });
 
   it("gives ice in tonnes, or kilotonnes for a faceful", () => {

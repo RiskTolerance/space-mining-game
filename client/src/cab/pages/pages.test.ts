@@ -120,6 +120,7 @@ const SCENES: Record<string, TugLike> = {
     },
   },
   "paused by a turned face": { cutting: { mode: "kerf", blocked: "faceTurnedAway" } },
+  "stopped by the other tug's crazing": { cutting: { mode: "kerf", blocked: "faceCracked" } },
   "docked with the drones out": {
     ship: { dock: "docked" },
     s: { mission: BOARD },

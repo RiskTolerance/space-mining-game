@@ -133,6 +133,7 @@ const BEAM_BLOCKED: Record<Blocked, string> = {
   outOfRange: "BEAM PAUSED · CLOSE IN",
   outOfArc: "BEAM PAUSED · TURN NOSE",
   rockSpent: "ROCK SPENT · STOP CUT",
+  faceCracked: "FACE CRACKED · STOP CUT",
   unsteady: "BEAM PAUSED · BOOSTING",
   cooling: "HEAT SINK HOT · BEAM WAITS",
 };

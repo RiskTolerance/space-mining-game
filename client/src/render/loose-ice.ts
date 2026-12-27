@@ -48,7 +48,10 @@ export class LooseIce {
 
   private readonly mesh: THREE.InstancedMesh;
   private readonly lumps: Lump[];
-  private laid = "";
+  /** What the mesh shows: these cells, and the lumps on them but for the first `gone`. */
+  private cells: readonly number[] = [];
+  private loose: readonly Lump[] = [];
+  private gone = 0;
 
   /** Lays the lumps on `surface`, the rock under the face; `seed` picks the lumps. */
   constructor(face: FacePlace, surface: FaceSurface, seed: number) {
@@ -65,14 +68,18 @@ export class LooseIce {
    * down to the `share` of it (0–1) that is still there.
    */
   show(cells: readonly number[], share: number): void {
-    const loose = this.lumps.filter(
-      ({ cell }) => ((cells[Math.floor(cell / FACE_GRID)] ?? 0) >> (cell % FACE_GRID)) & 1,
-    );
-    const gone = Math.round(loose.length * (1 - Math.min(Math.max(share, 0), 1)));
-    const key = `${cells.join()}/${gone}`;
-    if (key === this.laid) return;
-    this.laid = key;
-    const left = loose.slice(gone);
+    // This runs every frame, and nearly always with nothing new to show.
+    const fresh = cells.length !== this.cells.length || cells.some((c, i) => c !== this.cells[i]);
+    if (fresh) {
+      this.cells = cells;
+      this.loose = this.lumps.filter(
+        ({ cell }) => ((cells[Math.floor(cell / FACE_GRID)] ?? 0) >> (cell % FACE_GRID)) & 1,
+      );
+    }
+    const gone = Math.round(this.loose.length * (1 - Math.min(Math.max(share, 0), 1)));
+    if (!fresh && gone === this.gone) return;
+    this.gone = gone;
+    const left = this.loose.slice(gone);
     left.forEach((lump, i) => {
       this.mesh.setMatrixAt(i, lump.matrix);
       this.mesh.setColorAt(i, lump.color);

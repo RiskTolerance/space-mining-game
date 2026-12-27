@@ -107,14 +107,14 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 
 - `BurnWindow::new(plan: StagePlan)` opens the window on the plan's arrival day.
 - `step(&Inputs { dt, held, in_holds, crew, docked, blocked }) -> Option<Event>`, with `Event::Waited { from_day, days }` and `Event::Burn(Outcome)`.
-- Votes: `propose_wait(player, days) -> Option<f64>` (the days it would run, or refused), `vote_wait(player, yes) -> bool`, `vote_leave(player, yes) -> bool`.
+- Votes: `propose_wait(player, days) -> Option<f64>` (the days it would run, or refused), `vote_wait(player, yes, days) -> bool`, `vote_leave(player, yes) -> bool`.
 - State: `plan()`, `day()`, `days_left()`, `spread()`, `spread_on(day)`, `longest_wait()`, `docked()`, `can_wait()`, `leave_lit()`, `board()`.
 - Previews: `preview_wait(days)`, and `outcome(reason, delivered)` for leaving now. The world settles that outcome on a copy of the campaign, with the code a real departure runs.
 - `Outcome { reason, day, lines, delivered }`, whose `departure()` is what `Campaign::depart` takes.
 
 ### Protocol
 
-- The client sends `ProposeWait { days }`, `VoteWait { yes }` and `VoteLeave { yes }`. It also sends `Active` at most every five seconds while the player touches the keys or the mouse (`client/src/input/activity.ts`), and `PlayerState.idle` says who has stopped.
+- The client sends `ProposeWait { days }`, `VoteWait { yes, days }` and `VoteLeave { yes }`. `days` is the wait the voter saw on the board. A vote for a wait that has since been changed doesn't count, and the server answers its voter with `WaitVoteRefused { days, now }`. The client also sends `Active` at most every five seconds while the player touches the keys or the mouse (`client/src/input/activity.ts`), and `PlayerState.idle` says who has stopped.
 - Every snapshot carries `MissionState`: the `phase` (`onStation`, `departing`, `complete`), the `board`, the `lastWait` and, once the Meridian is leaving, the `departure`. Every amount is in tonnes, water included.
 - The board's `waitHolds` and `leaveHolds` say why a vote is shut: a tug that's out, a line below its floor, a stop that doesn't allow waiting, or a system's own words. An empty list means the vote is open.
 - `Outlook { waits, leave }` goes out about once a second while every crewed tug is docked: each wait the crew could choose, by whole days and then to the close, and how the stop would end if the Meridian left now.

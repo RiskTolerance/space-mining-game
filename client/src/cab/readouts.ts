@@ -215,9 +215,10 @@ function pocketNearBursting({ cell, heat, pockets, burstHeat }: CrazeState): boo
   return cellIn(pockets, at) && (heat[at] ?? 0) / burstHeat > POCKET_HOT;
 }
 
-/** Why the beam is off, in a word. */
+/** Why the beam is off, in a word. A face that the other tug cracked never takes the beam again. */
 export function pausedWord({ blocked }: CutterState): string {
-  return blocked === "cooling" ? "COOLING" : "PAUSED";
+  if (blocked === "cooling") return "COOLING";
+  return blocked === "faceCracked" ? "CRACKED" : "PAUSED";
 }
 
 function docking(a: Approach, limit: number): Pick<Readouts, "left" | "right"> {
