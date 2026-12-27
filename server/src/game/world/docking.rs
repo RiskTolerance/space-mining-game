@@ -57,8 +57,8 @@ const DELIVERY_RATE: f64 = 30.0; // t/s unloaded at the mothership
 pub(super) enum Dock {
     /// Flying. The tug's berth catches it if it comes into the bay slowly.
     Free,
-    /// Flying, launched but not yet out of the bay: the berth doesn't catch the
-    /// tug again unless its pilot turns back.
+    /// Flying, launched but not yet `LAUNCH_RUN` from its berth: the berth
+    /// doesn't catch the tug again unless its pilot turns back.
     Leaving,
     /// Caught: the berth is drawing the tug in. Nobody flies it.
     Berthing(Box<Berthing>),
@@ -169,11 +169,12 @@ impl World {
         for ship in self.ships.values_mut() {
             let (berth, facing) = ms.berth(ship.tug);
             let out = facing * DVec3::NEG_Z;
-            if ship.position.distance(berth) > LAUNCH_RUN {
+            let clear = ship.position.distance(berth) > LAUNCH_RUN;
+            if clear {
                 ship.drift = None;
             }
             let turned_back = (ship.velocity - ms.velocity).dot(out) < -TURNED_BACK && ship.thrusts_along(-out);
-            if matches!(ship.dock, Dock::Leaving) && (turned_back || !ms.in_bay(ship)) {
+            if matches!(ship.dock, Dock::Leaving) && (turned_back || clear) {
                 ship.dock = Dock::Free;
             }
 
@@ -749,6 +750,33 @@ mod tests {
                     fly(&mut world, DVec3::ZERO, out, wait);
                     let way = facing * way;
                     assert!(!fly(&mut world, way, way, 4.0), "tug {tug}, {wait} s out, leaving along {way}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_launched_tug_that_turns_aside_near_the_bay_is_not_pulled_back() {
+        // Turned across the bay's mouth, a tug has neither end in the bay for a
+        // moment; turned back, its tail is in the mouth again.
+        for tug in [0, 1] {
+            for wait in [2.5, 3.5, 4.0, 5.0, 6.0] {
+                for side in [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y] {
+                    let mut world = alone_in(tug);
+                    ship_mut(&mut world, P1).dock = Dock::Docked;
+                    world.carry_docked_ships();
+                    let facing = world.mothership.berth(tug).1;
+                    let (out, side) = (facing * DVec3::NEG_Z, facing * side);
+                    assert!(world.launch(P1));
+                    fly(&mut world, DVec3::ZERO, out, wait);
+                    let caught = fly(&mut world, side * 0.1, side, 1.0) || {
+                        world.set_input(P1, turning(side, 0.0));
+                        steps(&mut world, 1.5);
+                        world.set_input(P1, turning(out, 0.0));
+                        steps(&mut world, 2.0);
+                        fly(&mut world, out * 0.1, out, 0.8) || fly(&mut world, DVec3::ZERO, out, 2.0)
+                    };
+                    assert!(!caught, "tug {tug}, turned along {side} after {wait} s");
                 }
             }
         }
