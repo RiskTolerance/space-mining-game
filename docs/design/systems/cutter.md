@@ -91,7 +91,7 @@ Stock head: 150 kW, 1.07 µm, a 30 cm optic, M² 5, 40 µrad of jitter, continuo
 - `ClientMsg::Cutter { firing, power, sweep, spot, focus, aim, cell }`, sent at the input rate. It replaces `Input.mine`.
 - `ClientMsg::CutterJob { job }`, as above, including `finish`.
 - `ShipState.cutter: CutterState`, the `Readout` fields: mode, regime, charge, window, lineEnergy, lineBand, spot, focalBand, standoff, band, progress (the loose share while crazing), segment, quality, glare, spin, axialSpin, spinAfterPulse and aim.
-- `ServerMsg::Scan { rock, resistance, crackDensity, instability, grade, band, kit, blocks }`, sent to that tug's crew. Each block has tonnes, grade, estimate, band and segments (length, crack, grain, pocket). Once face maps are generated from the seed on both sides, only the verdict needs to cross the wire.
+- `ServerMsg::Scan { rock, resistance, crackDensity, instability, grade, band, kit, blocks }`, sent to that tug's crew. Each block has tonnes, grade, time, band and segments (length, crack, grain, pocket). Once face maps are generated from the seed on both sides, only the verdict needs to cross the wire.
 - While crazing, the 64 cell temperatures and the cracked edges go to that tug's crew.
 - Snapshot `cutterEvents` for sound and effects: SegmentCut, Glazed, BlockFreed, Ejecta, CurrentSpike, FaceCracked (with its loose share).
 - `Rules.miningRange` becomes `beamRange`.
@@ -103,7 +103,7 @@ Stock head: 150 kW, 1.07 µm, a 30 cm optic, M² 5, 40 µrad of jitter, continuo
 - **Pilot's HUD.** The standoff tape shows the optimal band, and the focal band as a narrower bracket inside it (wider with adaptive focus).
 - **Despin view.** The block's spin vector, rocks' aim as the reticle, a rough ghost of the spin one pulse at the cutter's own aim leaves, and a "move round" cue when there is no aim.
 - **Crazing view.** An 8 × 8 heat map with cracks and the scan's pockets, the loose share against 75% (and the auto-crazer's 85%), and a FINISH control that lights at 75%.
-- **Scan card.** Three blocks with tonnes, grade, estimate, band and the kit verdict. The laser camera dims as glare rises.
+- **Scan card.** Three blocks with tonnes, grade, time, band and the kit verdict. The laser camera dims as glare rises.
 
 ## In the game (2026-11-21)
 
@@ -120,6 +120,8 @@ Stock head: 150 kW, 1.07 µm, a 30 cm optic, M² 5, 40 µrad of jitter, continuo
 - **A weak beam** makes the auto-crazer stay on each cell for longer, by the square of the power lost to a dirty window, a hot coolant loop or a short bus: 92 s for a face at full power, 149 s at 70%.
 - **The tug's systems** take the cutter's heat, fouling, ejecta and current spikes, from every job, crazing included ([maintenance.md](maintenance.md)). The auto-cutter and the auto-crazer hold fire once the heat sink is 90% full, where the laser derates, and fire again once the sink is down to 75% and its light goes out. Meanwhile the beam's blocked reason is `Cooling`, and the windscreen and the Main screens say that the auto-cutter waits. A hand on the beam can fire on, but on nickel-iron the beam a full sink allows clears no metal and keeps the sink hot.
 - **Noticed in play:** a clean cut on ice frees a block at 0.03 rad/s (rocks' `CLEAN_SPIN` × `SHATTER_SPIN`), under `DESPUN_SPIN`, so the despin ends at once and Despin only shows after a sloppy cut. The auto-cutter fires only while rocks offers an aim, so a block whose spin lies along the beam needs the pilot to move round it, more than once if the tumble carries the spin back along the new line of sight.
+
+- **Times** (since 2026-12-27) come from `cutter/forecast.rs`, which plays the cut ahead: the auto-cutter's pace when it has the beam, the heat sink from where it stands now, the rests while the sink cools, and a window that dirties on the way. A scanned block's `time` and `CutterState.timeLeft` hold that forecast, and both are empty when the beam would never get through. The shown number moves in steps of 5 s (1 s in the last half minute), and only once the forecast is a whole step away, so the number doesn't flicker. In tests that play the cut, the times hold to within 15% for stock and 400 kW, a cold and a hot sink, by hand and with the auto-cutter.
 
 ## Tuning values
 

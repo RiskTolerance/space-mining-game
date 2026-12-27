@@ -42,6 +42,7 @@ const CUTTING: CutterState = {
   standoff: 0,
   band: [30, 70],
   progress: 0,
+  timeLeft: null,
   segment: [0, 4],
   glazed: [],
   quality: 1,
@@ -118,7 +119,7 @@ export const SCAN: ScanState = {
   blocks: [0, 1, 2].map((i) => ({
     tonnes: 12.4 + i,
     grade: 0.3,
-    estimate: 145,
+    time: 145,
     band: [35, 60],
     segments: [
       { length: 2, crack: false, grain: false, pocket: false },

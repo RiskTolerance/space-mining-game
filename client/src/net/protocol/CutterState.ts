@@ -57,6 +57,11 @@ standoff: number, band: [number, number],
  */
 progress: number, 
 /**
+ * Kerf Line: seconds until the block is free, waits for the heat sink
+ * included. `None` when the beam can't finish the cut.
+ */
+timeLeft: number | null, 
+/**
  * Kerf Line: the segment under the beam, of how many, and those glazed.
  */
 segment: [number, number], glazed: Array<number>, 

@@ -24,7 +24,7 @@ use super::World;
 use super::outfit::systems_fit;
 use super::ship::Ship;
 use crate::game::campaign::Spare;
-use crate::game::cutter::{Conditions, Contaminant, Event};
+use crate::game::cutter::{Conditions, Event};
 use crate::game::maintenance::{Crew, Director, Effects, Inputs, Reply, ShipSystems};
 use crate::protocol::{
     BoardNote, Deposit, DockPhase, EntityId, MissionPhase, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction,
@@ -126,11 +126,7 @@ impl Ship {
                 }
                 Event::Fouling { amount, contaminant } => {
                     self.strain.fouling += amount;
-                    self.strain.deposit = Some(match contaminant {
-                        Contaminant::Frost => Deposit::Frost,
-                        Contaminant::MetalFilm => Deposit::Film,
-                        Contaminant::Grit | Contaminant::Soot => Deposit::Grit,
-                    });
+                    self.strain.deposit = Some(contaminant.deposit());
                 }
                 Event::Ejecta { .. } => {
                     self.strain.strikes += 1.0;

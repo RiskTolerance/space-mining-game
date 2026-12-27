@@ -48,13 +48,17 @@
 
 #![allow(dead_code)] // The other heads wait for the shop; heat, fouling and ejecta wait for maintenance.
 
+mod forecast;
+
 use std::f64::consts::PI;
 
 use glam::DVec3;
 
 use super::field::Rng;
 use super::maintenance::{DERATE_FROM, SINK_CAUTION};
-use crate::protocol::{EntityId, Resource};
+use crate::protocol::{Deposit, EntityId, Resource};
+
+pub use forecast::{CutLimits, steady};
 
 // The beam.
 /// The beam director's reach, measured to the spot. The physics note: keep a
@@ -226,8 +230,9 @@ impl Laser {
         }
     }
 
-    /// Wall-plug efficiency [R]. At 45%, a watt of beam costs 1.2 W of waste
-    /// heat. The 3 µm chemical laser's waste heat leaves with its exhaust.
+    /// Wall-plug efficiency on the stock pump diodes [R]. At 45%, a watt of
+    /// beam costs 1.2 W of waste heat. The 3 µm chemical laser's waste heat
+    /// leaves with its exhaust.
     fn efficiency(self) -> f64 {
         match self {
             Self::Ytterbium => 0.45,
@@ -250,6 +255,8 @@ pub struct Head {
     pub laser: Laser,
     /// Output optic diameter, m.
     pub aperture: f64,
+    /// The pump diodes: multiplies each laser's wall-plug efficiency. 1 stock.
+    pub diodes: f64,
     /// Beam quality M²: 1 is a perfect Gaussian beam.
     pub beam_quality: f64,
     /// Pointing jitter, rad (one sigma).
@@ -272,6 +279,7 @@ impl Head {
         power: 0.15,
         laser: Laser::Ytterbium,
         aperture: 0.30,
+        diodes: 1.0,
         beam_quality: 5.0,
         jitter: 40e-6,
         pulsed: false,
@@ -347,14 +355,28 @@ impl Head {
         spec.cut_energy * tonnes / (spec.absorptance[self.laser.index()] * self.power * CUT_RATE_BEND)
     }
 
+    /// Waste heat from cutting a tonne of `material` free, with no cracks to
+    /// help, MJ: what it really is, off the cut-rate bend.
+    pub fn waste_per_tonne(&self, material: Material) -> f64 {
+        let spec = material.spec();
+        spec.cut_energy / spec.absorptance[self.laser.index()] * self.waste_per_watt()
+    }
+
     /// Share of an ice block that stays whole as this head frees it.
     pub fn ice_yield(&self) -> f64 {
         if self.laser == Laser::Ytterbium { SHATTER_YIELD } else { 1.0 }
     }
 
+    /// Watts of beam for each watt from the bus, with the fitted diodes. The
+    /// 3 µm chemical laser has no diodes.
+    pub fn wall_plug(&self) -> f64 {
+        let diodes = if self.laser == Laser::HydrogenFluoride { 1.0 } else { self.diodes };
+        self.laser.efficiency() * diodes
+    }
+
     /// Waste heat for each watt of beam, W.
     pub fn waste_per_watt(&self) -> f64 {
-        1.0 / self.laser.efficiency() - 1.0
+        1.0 / self.wall_plug() - 1.0
     }
 
     /// The top of the charge window as a multiple of a continuous beam's.
@@ -425,6 +447,11 @@ impl Material {
     pub fn typical_grade(self) -> f64 {
         let veins = if self == Self::PgmOre { GRAIN_SHARE * GRAIN_GRADE } else { 0.0 };
         (self.spec().grade + veins).min(1.0)
+    }
+
+    /// Share of a typical face's cut line that follows a crack, 0–1.
+    pub fn typical_cracks(self) -> f64 {
+        self.spec().crack_density
     }
 
     /// What a block counts for on the departure board: contained tonnes,
@@ -603,6 +630,15 @@ pub enum Contaminant {
 }
 
 impl Contaminant {
+    /// What the tug's window shows for it.
+    pub fn deposit(self) -> Deposit {
+        match self {
+            Self::Frost => Deposit::Frost,
+            Self::MetalFilm => Deposit::Film,
+            Self::Grit | Self::Soot => Deposit::Grit,
+        }
+    }
+
     /// How much worse than grit it fouls, per unit of plume. Tuning [J].
     fn stickiness(self) -> f64 {
         match self {
@@ -694,10 +730,19 @@ pub struct BlockPlan {
     pub tonnes: f64,
     pub grade: f64,
     pub segments: Vec<Segment>,
-    /// Seconds to free it at full power, in the window, with this head.
+    /// Seconds of beam a skilled hand needs to free it: full power, in the
+    /// window, with this head. [`Cutter::time_for`] forecasts the time it
+    /// takes, with the auto-cutter's pace and the waits for the heat sink.
     pub estimate: f64,
     /// Standoff to hold: the material's band, nearer the cliff if it crosses veins.
     pub band: (f64, f64),
+}
+
+impl BlockPlan {
+    /// What the beam cuts along `segment`: veins cut like nickel-iron.
+    fn under(&self, segment: &Segment) -> Material {
+        if segment.grain { Material::NickelIron } else { self.material }
+    }
 }
 
 /// Whether the kit can do the job.
@@ -854,7 +899,7 @@ pub struct Kerf {
 impl Kerf {
     /// What the beam is cutting right now: veins cut like nickel-iron.
     fn material(&self) -> Material {
-        if self.plan.segments[self.segment].grain { Material::NickelIron } else { self.plan.material }
+        self.plan.under(&self.plan.segments[self.segment])
     }
 
     fn quality(&self) -> f64 {
@@ -1138,8 +1183,10 @@ pub struct Cutter {
     rack: Vec<Laser>,
     /// The auto-cutter is covering the seat (solo).
     pub auto: bool,
-    /// The auto-cutter is letting the heat sink cool (see [`AUTO_HOLD_HEAT`]).
-    cooling: bool,
+    /// The beam is resting while the heat sink cools (see [`AUTO_HOLD_HEAT`]).
+    /// The auto-cutter holds its fire by this, and forecasts take a hand on
+    /// the beam to do the same until the hand fires again.
+    resting: bool,
     controls: Controls,
     job: Job,
     /// Ejecta and current spikes owed, as fractions. Deterministic, so hazards
@@ -1156,7 +1203,7 @@ impl Cutter {
             stock: head,
             rack: Vec::new(),
             auto: false,
-            cooling: false,
+            resting: false,
             controls: Controls::default(),
             job: Job::Idle,
             ejecta_due: 0.0,
@@ -1191,7 +1238,7 @@ impl Cutter {
 
     /// Whether the auto-cutter is holding a cut or a craze until the heat sink has cooled.
     pub fn cooling(&self) -> bool {
-        self.cooling
+        self.auto && self.resting
     }
 
     /// Ignores non-finite settings and clamps the rest to what the head can do.
@@ -1372,8 +1419,9 @@ impl Cutter {
     /// while despinning.
     pub fn step(&mut self, dt: f64, at: &Conditions, block: Option<&BlockView>) -> Vec<Event> {
         let mut events = Vec::new();
-        let resting = if self.cooling { AUTO_RESUME_HEAT } else { AUTO_HOLD_HEAT };
-        self.cooling = self.auto && matches!(self.job, Job::Kerf(_) | Job::Crazing(_)) && at.loop_heat >= resting;
+        let fired_early = !self.auto && self.controls.firing;
+        let limit = if self.resting && !fired_early { AUTO_RESUME_HEAT } else { AUTO_HOLD_HEAT };
+        self.resting = matches!(self.job, Job::Kerf(_) | Job::Crazing(_)) && at.loop_heat >= limit;
         self.job = match std::mem::take(&mut self.job) {
             Job::Idle => {
                 self.readout = Readout { standoff: at.standoff(), ..Readout::default() };
@@ -1391,7 +1439,7 @@ impl Cutter {
         let material = kerf.material();
         if self.auto {
             let mid = auto_settings(&self.head, material, at.standoff(), at.delivered(&self.head, self.head.power));
-            self.controls = Controls { firing: mid.firing && !self.cooling, ..mid };
+            self.controls = Controls { firing: mid.firing && !self.resting, ..mid };
         }
         let hit = hit(&self.head, material, &self.controls, at);
 
@@ -1550,7 +1598,7 @@ impl Cutter {
         let ice = Material::Ice.spec();
         if self.auto {
             let (cell, due) = auto_craze(craze.auto_time);
-            let firing = due && !self.cooling;
+            let firing = due && !self.resting;
             // Heat goes with power and the root of the time, so a weak beam
             // has to dwell longer for the same crack, and none waits.
             let share = at.delivered(&self.head, self.head.power) / self.head.power;
@@ -1663,9 +1711,7 @@ impl Cutter {
         let standoff = at.standoff();
         if regime.efficiency() > 0.0 {
             let plume = if regime.overdriven() { 2.0 } else { 1.0 };
-            let closeness = (FOULING_REFERENCE / standoff).powi(2);
-            let gigajoules = power * CUT_RATE_BEND * dt / 1000.0;
-            let amount = FOULING_PER_GJ * gigajoules * closeness * spec.contaminant.stickiness() * plume;
+            let amount = fouling(material, power * dt, standoff) * plume;
             events.push(Event::Fouling { amount, contaminant: spec.contaminant });
         }
 
@@ -1770,6 +1816,13 @@ fn surface_rise(q: f64, dwell: f64, effusivity: f64) -> f64 {
 /// power: ΔT = 8AP/(π^1.5·e·d^1.5·√v) solved for P/v.
 fn line_energy(charge: f64, spot: f64, absorptance: f64, watts: f64, effusivity: f64) -> f64 {
     PI.powi(3) * (effusivity * charge).powi(2) * spot.powi(3) / (64.0 * absorptance * absorptance * watts)
+}
+
+/// Share of a clean window that `megajoules` of beam on `material` coats from
+/// `standoff`, on the cut-rate bend: the plume thins out with distance.
+fn fouling(material: Material, megajoules: f64, standoff: f64) -> f64 {
+    let closeness = (FOULING_REFERENCE / standoff).powi(2);
+    FOULING_PER_GJ * megajoules * CUT_RATE_BEND / 1000.0 * closeness * material.spec().contaminant.stickiness()
 }
 
 /// Widest spot that still clears a metal kerf at `power` MW, m.

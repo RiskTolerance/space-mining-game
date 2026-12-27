@@ -260,7 +260,13 @@ const SCENES: Record<string, TugLike> = {
     target: iceRock(48),
     cutting: { mode: "crazing", blocked: "cooling", progress: 0.43, standoff: 48, craze: CRAZE },
   },
-  "cutting with a hot heat sink": { cutting: { mode: "kerf", blocked: "cooling" } },
+  "cutting with a hot heat sink": {
+    cutting: { mode: "kerf", blocked: "cooling", timeLeft: 1235 },
+  },
+  "a face with a block that the beam can't finish": {
+    s: { scan: { ...SCAN, blocks: SCAN.blocks.map((block) => ({ ...block, time: null })) } },
+    target: rock(48),
+  },
   despinning: { ship: { catch: BLOCK }, cutting: { mode: "despin", spin: 0.42 } },
   catching: { ship: { catch: BLOCK } },
   "home with a full hold and dry tanks": {

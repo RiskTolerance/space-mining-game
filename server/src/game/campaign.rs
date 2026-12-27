@@ -999,8 +999,12 @@ const RESEARCH: [Research; 6] = [
 #[serde(rename_all = "camelCase")]
 pub struct Loadout {
     // Tugs.
-    /// Beam power. Waste heat is about 1.2 W per W of beam.
+    /// Beam power. The stock diodes shed about 1.2 W of waste heat per W of beam.
     pub cutter_power_kw: f64,
+    /// The cutter's `Head::diodes`. A save from before the 400 kW cutter had
+    /// diodes of its own holds none.
+    #[serde(default = "stock_diodes")]
+    pub diodes: f64,
     pub head_2um: bool,
     pub head_3um: bool,
     /// The cutter's `Head::pulsed`.
@@ -1057,11 +1061,16 @@ pub struct Loadout {
     pub rations: bool,
 }
 
+const fn stock_diodes() -> f64 {
+    1.0
+}
+
 impl Loadout {
     /// The fit the expedition leaves Earth with: core-loop §4 and §5.
     pub fn stock() -> Self {
         Self {
             cutter_power_kw: 150.0,
+            diodes: stock_diodes(),
             head_2um: false,
             head_3um: false,
             pulsed: false,
@@ -1091,6 +1100,12 @@ impl Loadout {
             fabrication_cost_scale: 1.0,
             rations: false,
         }
+    }
+
+    /// The stock fit with `upgrades` bought, for tests.
+    #[cfg(test)]
+    pub fn having(upgrades: &[UpgradeId]) -> Self {
+        Self::with(&upgrades.iter().copied().collect(), &BTreeSet::new(), &Lines::ZERO)
     }
 
     /// The owned upgrades and installed research, then what each open gap degrades.

@@ -68,6 +68,8 @@ pub(super) struct Ship {
     pub(super) job_site: Option<JobSite>,
     /// The cutter called the face being crazed done, to act on this tick.
     pub(super) call_done: bool,
+    /// Seconds left of the cut under way, as its readout shows them.
+    pub(super) cut_left: Option<f64>,
     /// Kerf segments glazed on the cut under way.
     pub(super) glazed: Vec<u32>,
     /// The beam was on its spot last tick: station-keeping is held to
@@ -128,6 +130,7 @@ impl Ship {
             scan: None,
             job_site: None,
             call_done: false,
+            cut_left: None,
             glazed: Vec::new(),
             beam_on: false,
             blocked: None,

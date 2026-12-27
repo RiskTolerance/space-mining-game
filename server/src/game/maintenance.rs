@@ -36,6 +36,7 @@ use std::ops::RangeInclusive;
 
 use glam::DVec3;
 
+use super::cutter::CutLimits;
 use super::field::Rng;
 use crate::protocol::{
     BayJob, BayJobState, BayState, Circuit, CoolantPump, Deposit, HeldJob, HullPage, HullPatch, JetsPage, OpticsPage,
@@ -47,7 +48,7 @@ use crate::protocol::{
 // Laser heat: the beam's waste heat is the tug's biggest load.
 
 /// Wall-plug efficiency of the stock 1 µm fibre laser (laser-mining-physics §6):
-/// what the laser draws from the bus. Its waste heat comes from the cutter.
+/// what the laser draws from the bus. The laser's waste heat comes from the cutter.
 const LASER_EFFICIENCY: f64 = 0.45;
 /// The stock cutter's beam, W. Electrical stress is quoted against it.
 const STOCK_BEAM: f64 = 150_000.0;
@@ -385,6 +386,8 @@ pub struct Fit {
     pub self_cleaning: f64,
     /// Rated power of the cutter head, W.
     pub rated_beam: f64,
+    /// Watts of beam for each watt the laser draws from the bus.
+    pub laser_efficiency: f64,
 }
 
 impl Fit {
@@ -395,6 +398,7 @@ impl Fit {
         cover_slides: 8,
         self_cleaning: 0.0,
         rated_beam: STOCK_BEAM,
+        laser_efficiency: LASER_EFFICIENCY,
     };
 
     /// This fit with its heat sink and radiators multiplied, the rest unchanged.
@@ -621,6 +625,11 @@ impl Deposit {
             Deposit::Film => 0.3,
             Deposit::Grit => 0.4,
         }
+    }
+
+    /// Share of the beam that a window covered in it keeps from the face.
+    pub fn loss(self) -> f64 {
+        self.scatter() + self.absorption()
     }
 }
 
@@ -1325,9 +1334,38 @@ impl ShipSystems {
         Ok(Reply::Done)
     }
 
+    /// Fills the heat sink to `share` of what it holds, for tests.
+    #[cfg(test)]
+    pub fn fill_sink(&mut self, share: f64) {
+        self.thermal.heat = share * self.sink_capacity();
+    }
+
+    /// What these systems do to a cut from now on, for its forecast. A laser
+    /// that is off, warming its window or slowed by a full sink is taken to
+    /// come back to its power.
+    pub fn cut_limits(&self) -> CutLimits {
+        let t = &self.thermal;
+        CutLimits {
+            power_cap: self.bus_share().min(self.harness(Circuit::Laser)).min(self.loop_flow()),
+            heat: self.sink_share(),
+            sink: self.sink_capacity() * 1e-6,
+            drain: (self.rejection() - BASELINE_HEAT) * 1e-6,
+            vent: VENT_POWER * 1e-6,
+            vent_left: if t.vent_open { t.feedwater * SUBLIMATION_HEAT / VENT_POWER } else { 0.0 },
+            transmission: self.transmission(),
+            clean: (1.0 - self.optics.covered()).max(0.0),
+            fouling_scale: self.fit.fouling_scale,
+        }
+    }
+
+    /// Share of its power the laser gets from the bus the tug runs on.
+    fn bus_share(&self) -> f64 {
+        if self.power.bus == PowerBus::B { BUS_B_SHARE } else { 1.0 }
+    }
+
     pub fn effects(&self) -> Effects {
         let cutter_power = if self.laser_live() {
-            let bus = if self.power.bus == PowerBus::B { BUS_B_SHARE } else { 1.0 };
+            let bus = self.bus_share();
             let warming = matches!(self.optics.work, Some((OpticsWork::Warming, _)));
             let warm = if warming { WARM_OFF_POWER / self.fit.rated_beam } else { 1.0 };
             [bus, self.harness(Circuit::Laser), self.loop_flow(), self.heat_derate(), warm]
@@ -2299,7 +2337,7 @@ impl ShipSystems {
                 return 0.0;
             }
             let load = match c {
-                Circuit::Laser => self.beam / LASER_EFFICIENCY,
+                Circuit::Laser => self.beam / self.fit.laser_efficiency,
                 Circuit::Pumps => 3_000.0,
                 Circuit::Jets => 1_500.0,
                 Circuit::Sensors => 4_000.0,
@@ -2370,8 +2408,7 @@ impl ShipSystems {
     }
 
     fn transmission(&self) -> f64 {
-        let lost: f64 =
-            Deposit::ALL.into_iter().map(|d| self.optics.coverage[d as usize] * (d.scatter() + d.absorption())).sum();
+        let lost: f64 = Deposit::ALL.into_iter().map(|d| self.optics.coverage[d as usize] * d.loss()).sum();
         (1.0 - lost).max(0.0)
     }
 

@@ -36,6 +36,8 @@
 mod berthing;
 mod contact;
 mod crew;
+#[cfg(test)]
+mod cut_pace;
 mod deck;
 mod docking;
 mod flight;
@@ -296,6 +298,7 @@ impl World {
         self.refuel(dt);
         self.work_harvest(dt);
         self.run_systems(dt);
+        self.time_cuts();
         self.advance_mission(dt);
         self.carry_docked_ships();
     }

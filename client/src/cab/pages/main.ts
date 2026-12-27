@@ -415,8 +415,7 @@ function span([lo, hi]: readonly [number, number]): string {
 
 /** The cut under the beam: the line, how far along, and what the beam does to the face. */
 function kerf(d: Drawing, data: CabData): void {
-  const { s, ship } = data;
-  const c = ship.cutting;
+  const c = data.ship.cutting;
   const line = kerfOf(data);
   if (!line) return;
   kerfStrip(d, line.stretches, line.at, MARGIN, TOP + 4, d.width - 2 * MARGIN, 18);
@@ -434,11 +433,9 @@ function kerf(d: Drawing, data: CabData): void {
       maxWidth: 190,
     },
   );
-  const plan = c.block !== null && s.scan?.rock === c.target ? s.scan.blocks[c.block] : null;
   const small = { cap: MAIN.text, maxWidth: 214 };
-  if (plan) {
-    const left = Math.max(Math.ceil(plan.estimate * (1 - c.progress)), 0);
-    d.text(`ABOUT ${left} s`, MARGIN, 210, { ...small, color: INK.dim });
+  if (c.timeLeft !== null) {
+    d.text(`ABOUT ${c.timeLeft} s`, MARGIN, 210, { ...small, color: INK.dim });
   }
   const quality = `CLEAN ${Math.round(c.quality * 100)} %`;
   d.text(quality, MARGIN, 241, { ...small, color: c.quality < 0.7 ? INK.caution : INK.dim });
@@ -620,7 +617,7 @@ function blocks(d: Drawing, data: CabData): void {
       [formatTonnes(block.tonnes), "t"],
       [`×${block.grade.toFixed(2)}`, ""],
       [span(block.band), "m"],
-      [block.estimate.toFixed(0), "s"],
+      block.time === null ? ["—", ""] : [block.time.toFixed(0), "s"],
     ] as const;
     amounts.forEach(([value, unit], k) => {
       d.number(value, unit, columns[k]!, y + 33, { cap: MAIN.number, align: "right" });

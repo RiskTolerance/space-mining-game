@@ -70,6 +70,9 @@ pub(super) struct ScanSite {
     pub(super) scan: cutter::Scan,
     /// The face's centre, in the rock's unturned frame.
     pub(super) anchor: DVec3,
+    /// Seconds each of the scan's blocks would take to cut from now, as the
+    /// TIME column shows them ([`Ship::time_blocks`]).
+    pub(super) times: Vec<Option<f64>>,
 }
 
 impl World {
@@ -100,7 +103,9 @@ impl World {
                     if self.is_cracked(rock, site.anchor) {
                         site.scan.blocks.clear();
                     }
-                    self.ships.get_mut(&ship_id).expect("looked up above").scan = Some(site);
+                    let ship = self.ships.get_mut(&ship_id).expect("looked up above");
+                    ship.scan = Some(site);
+                    ship.time_blocks();
                     self.scans_changed.insert(ship_id);
                 }
             }
@@ -325,6 +330,18 @@ impl World {
         }
     }
 
+    /// Forecasts each tug's cut under way, or the blocks its scan offers, as
+    /// its heat sink, its window and the auto-cutter's switch stand now.
+    pub(super) fn time_cuts(&mut self) {
+        for (&id, ship) in &mut self.ships {
+            let left = ship.laser.time_left(&ship.systems.cut_limits());
+            ship.cut_left = cutter::steady(ship.cut_left, left);
+            if ship.cut_left.is_none() && ship.time_blocks() {
+                self.scans_changed.insert(id);
+            }
+        }
+    }
+
     /// Forgets every tug's scan of `rock`: its faces have changed.
     pub(super) fn drop_scans_of(&mut self, rock: EntityId) {
         for (&id, ship) in &mut self.ships {
@@ -455,9 +472,22 @@ impl Ship {
         self.laser.set_controls(cutter::Controls { firing: false, ..*self.laser.controls() });
     }
 
+    /// Forecasts the scan's blocks. Returns whether any time on show changed.
+    fn time_blocks(&mut self) -> bool {
+        let Some(site) = &mut self.scan else { return false };
+        let limits = self.systems.cut_limits();
+        let shown = std::mem::take(&mut site.times);
+        let blocks = site.scan.blocks.iter().enumerate();
+        site.times = blocks
+            .map(|(i, plan)| cutter::steady(shown.get(i).copied().flatten(), self.laser.time_for(plan, &limits)))
+            .collect();
+        site.times != shown
+    }
+
     /// Drops the cut under way, keeping the scan.
     pub(super) fn stop_cutting(&mut self) {
         self.laser.take_job();
+        self.cut_left = None;
         self.job_site = None;
         self.call_done = false;
         self.glazed.clear();
@@ -496,6 +526,7 @@ impl Ship {
             standoff: r.standoff,
             band: [r.band.0, r.band.1],
             progress: r.progress,
+            time_left: self.cut_left,
             segment: [r.segment.0 as u32, r.segment.1 as u32],
             glazed: self.glazed.clone(),
             quality: r.quality,
@@ -542,7 +573,8 @@ fn scan_face(ship: &Ship, rock_id: EntityId, rock: &ParentRock) -> Option<ScanSi
             *plan = ship.laser.plan(material, left.floor().max(MIN_SCAN_TONNES), face.grade, segments);
         }
     }
-    Some(ScanSite { rock: rock_id, face, scan, anchor: rock.orientation().inverse() * (spot - rock.position) })
+    let anchor = rock.orientation().inverse() * (spot - rock.position);
+    Some(ScanSite { rock: rock_id, face, scan, anchor, times: Vec::new() })
 }
 
 pub(super) fn asteroid_state(id: EntityId, rock: &ParentRock) -> AsteroidState {
@@ -579,10 +611,11 @@ pub(super) fn scan_state(site: &ScanSite) -> ScanState {
         blocks: scan
             .blocks
             .iter()
-            .map(|b| BlockPlanState {
+            .enumerate()
+            .map(|(i, b)| BlockPlanState {
                 tonnes: b.tonnes,
                 grade: b.grade,
-                estimate: b.estimate,
+                time: site.times.get(i).copied().flatten(),
                 band: [b.band.0, b.band.1],
                 segments: b
                     .segments

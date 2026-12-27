@@ -6,9 +6,11 @@ import type { SegmentState } from "./SegmentState";
  */
 export type BlockPlanState = { tonnes: number, grade: number, 
 /**
- * Seconds to free it at full power, in the window.
+ * Seconds to cut the block free from now, waits for the heat sink
+ * included, at the pace of whoever has the beam. `None` when the beam
+ * can't finish the block.
  */
-estimate: number, 
+time: number | null, 
 /**
  * Standoff to hold, m: nearer the metal cliff if it crosses veins.
  */

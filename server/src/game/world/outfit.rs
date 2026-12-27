@@ -8,17 +8,20 @@
 
 use super::World;
 use super::flight::{EXHAUST_SPEED, MAIN_THRUST};
-use super::ship::{DRY_MASS, PROPELLANT_CAPACITY, Ship};
+use super::ship::{CARGO_CAPACITY, DRY_MASS, PROPELLANT_CAPACITY, Ship};
 use crate::game::burn_window::TONNES_PER_KILOTONNE;
 use crate::game::campaign::{Loadout, StageId};
-use crate::game::cutter::{self, Head, Laser, Material};
+use crate::game::cutter::{self, CutLimits, Head, Laser, Material, Segment};
 use crate::game::harvesters::HarvestConfig;
-use crate::game::maintenance::Fit;
+use crate::game::maintenance::{Director, Fit, ShipSystems};
 use crate::game::mid_belt;
 use crate::protocol::{EffectRow, TugFit};
 
-/// The block the cards time a cut on, t: about the middle of what a scan offers.
+/// The ice block the cards time a cut on, t: about the middle of what a scan offers.
 const EXAMPLE_BLOCK: f64 = 25.0;
+/// s between two cuts: to catch the block, line the tug up again, scan and
+/// pick. The pilots in pacing.rs take about this long.
+pub(super) const BETWEEN_BLOCKS: f64 = 45.0;
 /// Radiator panels on each tug's coolant loop.
 const RADIATOR_PANELS: f64 = 3.0;
 
@@ -65,6 +68,7 @@ fn beam_kw(loadout: &Loadout) -> f64 {
 pub(super) fn stock_head(loadout: &Loadout) -> Head {
     Head {
         power: beam_kw(loadout) / 1000.0,
+        diodes: loadout.diodes,
         pulsed: loadout.pulsed,
         focus_tracking: if loadout.adaptive_focus { cutter::ADAPTIVE_FOCUS } else { 0.0 },
         ..Head::STOCK
@@ -83,6 +87,7 @@ pub(super) fn systems_fit(loadout: &Loadout) -> Fit {
     Fit {
         fouling_scale: loadout.fouling_scale,
         rated_beam: beam_kw(loadout) * 1000.0,
+        laser_efficiency: stock_head(loadout).wall_plug(),
         ..Fit::STOCK.scaled(loadout.sink_scale, loadout.radiator_scale * panels)
     }
 }
@@ -101,11 +106,15 @@ impl World {
     /// Gives both tugs the campaign's loadout as it stands. A tug in its berth
     /// has its tanks filled at the next chance, whatever their size.
     pub(super) fn fit_out(&mut self) {
-        let loadout = self.campaign.loadout();
-        let fit = systems_fit(&loadout);
+        self.fit(&self.campaign.loadout());
+    }
+
+    /// Gives both tugs `loadout`.
+    pub(super) fn fit(&mut self, loadout: &Loadout) {
+        let fit = systems_fit(loadout);
         for ship in self.ships.values_mut() {
-            ship.outfit = Outfit::of(&loadout);
-            ship.laser.fit_out(stock_head(&loadout), rack(&loadout));
+            ship.outfit = Outfit::of(loadout);
+            ship.laser.fit_out(stock_head(loadout), rack(loadout));
             ship.systems.set_fit(fit);
             ship.propellant = ship.propellant.min(ship.outfit.propellant_capacity);
         }
@@ -131,6 +140,27 @@ struct Fact {
     lower: bool,
 }
 
+/// Seconds of cutting a skilled hand takes to fill the hold with nickel-iron
+/// with `laser` on a tug fitted out with `fit`: two typical blocks from a cold
+/// heat sink, with the sink cooling and a fresh cover slide going in while the
+/// crew catches the first.
+pub(super) fn hold_time(laser: &cutter::Cutter, fit: Fit) -> f64 {
+    let fresh = ShipSystems::new(0, fit, Director::Scripted(Vec::new())).cut_limits();
+    let material = Material::NickelIron;
+    let cracks = material.typical_cracks();
+    let line = [(cracks, true), (1.0 - cracks, false)];
+    let line = line.map(|(length, crack)| Segment { length, crack, grain: false, pocket: false, work: 0.0 });
+    let block = laser.plan(material, CARGO_CAPACITY / 2.0, material.typical_grade(), line.to_vec());
+    let mut limits = fresh;
+    let mut cut = || {
+        let time = laser.time_through(&block, &mut limits).unwrap_or(f64::INFINITY);
+        let cooled = limits.drain * BETWEEN_BLOCKS / limits.sink;
+        limits = CutLimits { heat: (limits.heat - cooled).max(0.0), ..fresh };
+        time
+    };
+    cut() + cut()
+}
+
 /// Every number a card may show, in the order it shows them. `scale` is the
 /// expedition's `QUOTA_SCALE`.
 fn facts(loadout: &Loadout, scale: f64) -> Vec<Fact> {
@@ -145,12 +175,13 @@ fn facts(loadout: &Loadout, scale: f64) -> Vec<Fact> {
     let cost = |label, value, unit, decimals| Fact { label, value, unit, decimals, lower: true };
     vec![
         fact("Beam power", watts, "kW", 0),
-        cost("25 t of nickel-iron cut in", metal.cut_time(Material::NickelIron, EXAMPLE_BLOCK), "s", 0),
-        cost("25 t of ice cut in", ice.cut_time(Material::Ice, EXAMPLE_BLOCK), "s", 0),
+        cost("60 t of nickel-iron cut by hand, heat waits included", hold_time(&laser, fit) / 60.0, "min", 1),
+        cost("25 t of ice cut by hand", ice.cut_time(Material::Ice, EXAMPLE_BLOCK), "s", 0),
         fact("Ice kept from each block", ice.ice_yield() * 100.0, "%", 0),
         fact("Nickel-iron cut from up to", metal.band(Material::NickelIron).1, "m", 0),
         cost("Waste heat, cutting ice", watts * ice.waste_per_watt(), "kW", 0),
         cost("Waste heat, cutting metal", watts * metal.waste_per_watt(), "kW", 0),
+        cost("Waste heat for each tonne of metal", metal.waste_per_tonne(Material::NickelIron), "MJ", 0),
         fact("Heat sink holds", fit.sink_capacity / Fit::STOCK.sink_capacity, "× stock", 0),
         fact("Radiators cool", fit.radiator_rejection / Fit::STOCK.radiator_rejection, "× stock", 1),
         fact("Optics stay clean", Fit::STOCK.fouling_scale / fit.fouling_scale, "× as long", 1),
@@ -225,8 +256,7 @@ mod tests {
         let shown = |from: &str, to: &str, cost| (from.to_string(), to.to_string(), cost);
         assert_eq!(row(UpgradeId::Optics, "Optics stay clean"), shown("1.0", "2.5 × as long", false));
         assert_eq!(row(UpgradeId::Optics, "Beam power"), shown("150", "135 kW", true));
-        assert_eq!(row(UpgradeId::Optics, "25 t of nickel-iron cut in"), shown("99", "110 s", true));
-        assert_eq!(row(UpgradeId::Optics, "25 t of ice cut in"), shown("28", "31 s", true));
+        assert_eq!(row(UpgradeId::Optics, "25 t of ice cut by hand"), shown("28", "31 s", true));
         assert_eq!(row(UpgradeId::Optics, "Waste heat, cutting metal"), shown("183", "165 kW", false));
     }
 

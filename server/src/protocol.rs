@@ -635,8 +635,10 @@ pub struct ScanState {
 pub struct BlockPlanState {
     pub tonnes: f64,
     pub grade: f64,
-    /// Seconds to free it at full power, in the window.
-    pub estimate: f64,
+    /// Seconds to cut the block free from now, waits for the heat sink
+    /// included, at the pace of whoever has the beam. `None` when the beam
+    /// can't finish the block.
+    pub time: Option<f64>,
     /// Standoff to hold, m: nearer the metal cliff if it crosses veins.
     pub band: [f64; 2],
     pub segments: Vec<SegmentState>,
@@ -691,6 +693,9 @@ pub struct CutterState {
     pub band: [f64; 2],
     /// Share of the job done, 0–1.
     pub progress: f64,
+    /// Kerf Line: seconds until the block is free, waits for the heat sink
+    /// included. `None` when the beam can't finish the cut.
+    pub time_left: Option<f64>,
     /// Kerf Line: the segment under the beam, of how many, and those glazed.
     pub segment: [u32; 2],
     pub glazed: Vec<u32>,
