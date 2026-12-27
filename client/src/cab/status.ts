@@ -77,7 +77,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
       return { text: "The Meridian is leaving · the tug rides along", tone: "accent" };
     }
     if (s.launchHeld) {
-      return { text: "Can't launch · the other tug is crossing your way out", tone: "caution" };
+      return { text: "Can't launch · the other tug is crossing ahead", tone: "caution" };
     }
     const call = s.mission && voteCall(s.mission, s.players, s.me?.id ?? null);
     if (call) return { text: call, tone: "accent" };

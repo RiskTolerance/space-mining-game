@@ -143,6 +143,7 @@ function under(): Partial<Situation> {
 /** One of everything a tug does, and a bad day. */
 const SCENES: Record<string, TugLike> = {
   docked: { ship: { dock: "docked" }, s: { mission: BOARD } },
+  "refused a launch": { ship: { dock: "docked" }, s: { mission: BOARD, launchHeld: true } },
   "unloading in the berth": {
     ship: { dock: "docked", cargo: { ice: 29.7, iron: 0, platinum: 4 } },
     s: { mission: BOARD, load: 33.7 },
