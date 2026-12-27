@@ -25,16 +25,13 @@
 use std::collections::BTreeSet;
 
 use super::campaign::{Departure, Line, Lines, StagePlan, Standing};
-use crate::protocol::{LeaveReason, PlayerId, Tonnes};
+use super::tally::{RETURN_GRACE, Tally};
+use crate::protocol::{CountedVote, LeaveReason, PlayerId, Tonnes};
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 pub const TONNES_PER_KILOTONNE: f64 = 1_000.0;
 /// The shortest wait, unless the window closes sooner, days.
 const SHORTEST_WAIT: f64 = 1.0;
-/// When a player drops out during a vote, nothing passes for this long, s.
-/// Their client reconnects by itself within a few seconds, as a new player
-/// whose vote is needed again, so a lost connection doesn't decide the vote.
-pub(super) const RETURN_GRACE: f64 = 10.0;
 
 impl From<Tonnes> for Lines {
     /// Today's three resources, which the world must already count in
@@ -72,7 +69,7 @@ pub struct Inputs<'a> {
     /// Connected players.
     pub crew: &'a [PlayerId],
     /// Those of the crew who have left the game alone for a while. A vote
-    /// passes without them.
+    /// passes without them, after a countdown (tally.rs).
     pub idle: &'a [PlayerId],
     /// Every crewed tug is stowed in the bay.
     pub docked: bool,
@@ -190,6 +187,9 @@ pub struct BurnWindow {
     blocked: bool,
     /// Seconds until votes count again after a player dropped out.
     grace: f64,
+    /// The countdowns of the two votes.
+    wait_tally: Tally,
+    leave_tally: Tally,
 }
 
 impl BurnWindow {
@@ -210,6 +210,8 @@ impl BurnWindow {
             crew: BTreeSet::new(),
             blocked: false,
             grace: 0.0,
+            wait_tally: Tally::default(),
+            leave_tally: Tally::default(),
         }
     }
 
@@ -274,6 +276,7 @@ impl BurnWindow {
         if self.wait != Some(days) {
             self.wait = Some(days);
             self.wait_votes.clear();
+            self.wait_tally.stop();
         }
         self.wait_votes.insert(player);
         self.leave_votes.remove(&player);
@@ -359,13 +362,15 @@ impl BurnWindow {
             return Some(self.burn(LeaveReason::WindowClosed, input));
         }
         let counting = self.docked && self.grace <= 0.0;
-        if counting && agreed(&self.leave_votes, input.crew, input.idle) && self.leave_lit() {
+        if !(counting && self.leave_lit()) {
+            self.leave_tally.stop();
+        } else if self.leave_tally.step(input.dt, &self.leave_votes, input.crew, input.idle) {
             return Some(self.burn(LeaveReason::Voted, input));
         }
-        if let Some(asked) = self.wait
-            && counting
-            && self.can_wait()
-            && agreed(&self.wait_votes, input.crew, input.idle)
+        if !(counting && self.can_wait()) {
+            self.wait_tally.stop();
+        } else if let Some(asked) = self.wait
+            && self.wait_tally.step(input.dt, &self.wait_votes, input.crew, input.idle)
         {
             let from_day = self.day;
             let days = asked.min(self.days_left());
@@ -377,6 +382,14 @@ impl BurnWindow {
             return Some(Event::Waited { from_day, days });
         }
         None
+    }
+
+    /// The vote that is counting down to pass without an idle player, and the
+    /// seconds it has left.
+    pub fn count(&self) -> Option<(CountedVote, f64)> {
+        let leave = self.leave_tally.seconds().map(|left| (CountedVote::Leave, left));
+        let wait = || self.wait_tally.seconds().zip(self.on_table());
+        leave.or_else(|| wait().map(|(left, days)| (CountedVote::Wait { days }, left)))
     }
 
     pub fn board(&self) -> Board {
@@ -433,6 +446,8 @@ impl BurnWindow {
         self.wait = None;
         self.wait_votes.clear();
         self.leave_votes.clear();
+        self.wait_tally.stop();
+        self.leave_tally.stop();
         Event::Burn(self.outcome(reason, input.held + input.in_holds))
     }
 
@@ -454,17 +469,10 @@ impl BurnWindow {
     }
 }
 
-/// Every connected player who isn't idle has voted. A solo player decides
-/// alone. With the whole crew idle nothing passes, so nobody comes back to a
-/// decision made while the cabs were empty.
-pub(super) fn agreed(votes: &BTreeSet<PlayerId>, crew: &[PlayerId], idle: &[PlayerId]) -> bool {
-    let mut present = crew.iter().filter(|p| !idle.contains(p)).peekable();
-    present.peek().is_some() && present.all(|p| votes.contains(p))
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::campaign::{Campaign, FailureChoice, Phase as CampaignPhase, StageId};
+    use super::super::tally::IDLE_COUNT;
     use super::*;
 
     const DT: f64 = 1.0 / 30.0;
@@ -598,6 +606,18 @@ mod tests {
         assert_eq!((window.board().wait_votes, window.board().leave_votes), (vec![P2], vec![P1]), "and P2 went back");
     }
 
+    /// Steps with `input` until something happens, and returns the seconds it took.
+    fn seconds_until(window: &mut BurnWindow, input: &Inputs) -> (f64, Event) {
+        let mut seconds = 0.0;
+        loop {
+            if let Some(event) = window.step(input) {
+                return (seconds, event);
+            }
+            seconds += input.dt;
+            assert!(seconds < 60.0, "nothing happened");
+        }
+    }
+
     #[test]
     fn votes_pass_without_idle_players_but_never_with_everyone_idle() {
         let p = plan(StageId::MidBelt);
@@ -609,14 +629,52 @@ mod tests {
         window.propose_wait(P1, 10.0);
         assert_eq!(window.step(&idle(&[P3])), None, "P2 is here and hasn't voted");
         assert_eq!(window.step(&idle(&[P1, P2, P3])), None, "nobody is here to see it");
-        assert_eq!(waited(window.step(&idle(&[P2, P3]))).1, 10.0, "P1 is the only one here");
+        let (seconds, event) = seconds_until(&mut window, &idle(&[P2, P3]));
+        assert_eq!(waited(Some(event)).1, 10.0, "P1 is the only one here");
+        assert!((seconds - IDLE_COUNT).abs() < 0.1, "and the count took {seconds} s");
 
         // An idle player's vote the other way doesn't hold the crew either.
         window.vote_leave(P1, true);
         window.vote_leave(P2, true);
         window.propose_wait(P3, 4.0);
         assert_eq!(window.step(&idle(&[])), None);
-        assert_eq!(burned(window.step(&idle(&[P3]))).reason, LeaveReason::Voted);
+        let (seconds, event) = seconds_until(&mut window, &idle(&[P3]));
+        assert_eq!(burned(Some(event)).reason, LeaveReason::Voted);
+        assert!((seconds - IDLE_COUNT).abs() < 0.1, "the count took {seconds} s");
+        assert_eq!(window.count(), None);
+    }
+
+    #[test]
+    fn the_board_counts_down_a_vote_that_only_an_idle_player_holds() {
+        let p = plan(StageId::MidBelt);
+        let held = plenty(&p);
+        let crew = [P1, P2];
+        let idle = |idle| Inputs { idle, ..docked(held, &crew) };
+        let mut window = BurnWindow::new(p);
+        window.step(&idle(&[]));
+        window.vote_leave(P1, true);
+        window.step(&idle(&[]));
+        assert_eq!(window.count(), None, "P2 is here and may still answer");
+        for _ in 0..150 {
+            assert_eq!(window.step(&idle(&[P2])), None);
+        }
+        let Some((CountedVote::Leave, left)) = window.count() else { panic!("{:?}", window.count()) };
+        assert!((left - 5.0).abs() < 0.1, "{left} s left after five");
+        assert_eq!(window.step(&idle(&[])), None, "P2 is back");
+        assert_eq!(window.count(), None);
+
+        // A changed proposal is a new question, with a count of its own.
+        window.propose_wait(P1, 10.0);
+        for _ in 0..150 {
+            window.step(&idle(&[P2]));
+        }
+        window.propose_wait(P1, 20.0);
+        window.step(&idle(&[P2]));
+        assert_eq!(window.count(), Some((CountedVote::Wait { days: 20.0 }, IDLE_COUNT)));
+
+        // A launch ends the count with its vote.
+        window.step(&Inputs { docked: false, ..idle(&[P2]) });
+        assert_eq!(window.count(), None);
     }
 
     #[test]

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
 use super::campaign::{Campaign, CampaignError};
+use crate::protocol::{Seat, SeatToken};
 
 /// How long a starting server waits for the one before it to let go of the save.
 const LOCK_PATIENCE: Duration = Duration::from_secs(5);
@@ -36,6 +37,21 @@ pub struct Save {
     /// campaign is on it, so the expedition keeps it.
     pub quota_scale: f64,
     pub campaign: Campaign,
+    /// Where each player sat last, the one who joined last at the end.
+    #[serde(default)]
+    pub crew: Vec<Place>,
+}
+
+/// The seat of a player, kept so that they get the seat back after a lost
+/// connection, a reload or a restart of the server.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    pub token: SeatToken,
+    /// Tug number.
+    pub tug: u32,
+    pub seat: Seat,
+    pub slot: u32,
 }
 
 impl Save {
@@ -259,7 +275,7 @@ mod tests {
     }
 
     fn sample(belt_seed: u64) -> Save {
-        Save { belt_seed, quota_scale: 1.0, campaign: Campaign::starting_at(StageId::MidBelt) }
+        Save { belt_seed, quota_scale: 1.0, campaign: Campaign::starting_at(StageId::MidBelt), crew: Vec::new() }
     }
 
     #[test]

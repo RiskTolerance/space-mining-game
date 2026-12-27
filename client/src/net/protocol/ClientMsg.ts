@@ -3,6 +3,7 @@ import type { CutterJob } from "./CutterJob";
 import type { EntityId } from "./EntityId";
 import type { ResearchId } from "./ResearchId";
 import type { Seat } from "./Seat";
+import type { SeatToken } from "./SeatToken";
 import type { Spare } from "./Spare";
 import type { SystemAction } from "./SystemAction";
 import type { TugSystem } from "./TugSystem";
@@ -12,7 +13,18 @@ import type { Vec3 } from "./Vec3";
 /**
  * Client → server.
  */
-export type ClientMsg = { "type": "ping", clientTime: number, } | { "type": "input", 
+export type ClientMsg = { "type": "hello", protocolVersion: number, 
+/**
+ * This page's own token, the same each time the page connects.
+ */
+token: SeatToken, 
+/**
+ * The token of the page that this browser tab showed before, after a
+ * reload. A player who had that token gets their seat back, unless
+ * somebody plays with the token now: then this tab is a copy of
+ * theirs, and its player is a new one.
+ */
+was: SeatToken | null, } | { "type": "ping", clientTime: number, } | { "type": "input", 
 /**
  * World-space direction with length ≤ 1.
  */

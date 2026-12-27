@@ -52,6 +52,10 @@ function game() {
       } as unknown as Situation;
       actions.keepUp(s);
     },
+    /** Puts the player in the midst of `situation`. */
+    board(situation: object) {
+      s = situation as Situation;
+    },
     press(code: string) {
       target.dispatchEvent(Object.assign(new Event("keydown"), { code, key: code }));
       target.dispatchEvent(Object.assign(new Event("keyup"), { code, key: code }));
@@ -230,5 +234,30 @@ describe("the departure board", () => {
       { type: "voteWait", yes: true, days: 5 },
       { type: "voteLeave", yes: true },
     ]);
+  });
+});
+
+describe("the key that changes tugs", () => {
+  /** P1 in tug 1 presses T while `pilot` and `cutter` sit in tug 2. */
+  function presses(pilot: number | null, cutter: number | null) {
+    const g = game();
+    g.board({
+      me: { id: 11, ship: 1, seat: "pilot" },
+      ships: [
+        { id: 1, tug: 0, pilot: 11, cutter: null },
+        { id: 2, tug: 1, pilot, cutter },
+      ],
+    });
+    g.press("KeyT");
+    return g.sent;
+  }
+
+  it("asks for the free seat of the other tug", () => {
+    expect(presses(null, null)).toEqual([{ type: "takeSeat", ship: 2, seat: "pilot" }]);
+    expect(presses(12, null)).toEqual([{ type: "takeSeat", ship: 2, seat: "cutter" }]);
+  });
+
+  it("asks with no seat free too, so that the server says why not", () => {
+    expect(presses(12, 13)).toEqual([{ type: "takeSeat", ship: 2, seat: "pilot" }]);
   });
 });

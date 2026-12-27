@@ -128,9 +128,10 @@ export class Actions {
         if (me) this.session.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
         break;
       case "changeTug": {
-        // The server refuses unless both tugs are at the Meridian.
+        // The server refuses unless both tugs are at the Meridian and the seat
+        // is free, and tells the player why.
         const other = me && s.ships.find((ship) => ship.id !== me.ship);
-        const seat = other && SEATS.find((x) => holder(other, x) === null);
+        const seat = other && (SEATS.find((x) => holder(other, x) === null) ?? "pilot");
         if (other && seat) this.session.send({ type: "takeSeat", ship: other.id, seat });
         break;
       }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatDays } from "../../game/board";
-  import { listText, researchName, upgradeName } from "../../game/shop";
+  import { listText } from "../../game/list-text";
+  import { researchName, upgradeName } from "../../game/shop";
   import AskButton from "../AskButton.svelte";
   import type { CampaignState, Catalogue } from "../state.svelte";
   import Effects from "./Effects.svelte";

@@ -61,6 +61,9 @@ pub(super) struct Ship {
     /// `cargo` is the blocks' mass.
     pub(super) haul: Tonnes,
     pub(super) delivered: Tonnes,
+    /// Standard tonnes that the Meridian has counted since the tug came
+    /// alongside, until the crew hears of them.
+    pub(super) unloaded: Tonnes,
     pub(super) laser: Cutter,
     /// The face the cutter last scanned.
     pub(super) scan: Option<ScanSite>,
@@ -126,6 +129,7 @@ impl Ship {
             propellant: outfit.propellant_capacity,
             haul: Tonnes::default(),
             delivered: Tonnes::default(),
+            unloaded: Tonnes::default(),
             laser: Cutter::new(Head::STOCK),
             scan: None,
             job_site: None,

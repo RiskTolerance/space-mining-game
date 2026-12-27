@@ -9,8 +9,8 @@ The campaign runs the voyage from one stop to the next since 2026-12-24. `server
 ### The shop between stops
 
 - **From the burn to the shop.** The Meridian burns, the summary stands for 25 s, and the shop opens over the view. A panel the player has open, such as the settings, stays in front of the shop until that panel closes. The tugs stay docked, no days pass and nothing breaks. The bay repairs both tugs first, so all the stock on the shop's screen is free to spend. Repairs the stores can't cover stay on hold: the shop lists them, says when a laser won't fire, and asks for a second press on the vote to start.
-- **Starting the next stop** takes a vote of everyone connected, by the departure board's rules: idle players are skipped, nothing passes while the whole crew is idle, and votes wait 10 s after a dropout. A solo player starts alone.
-- **Buying** needs no vote. Any player can buy once the shop is open, a second press confirms the purchase, and the shop's table names the buyer.
+- **Starting the next stop** takes a vote of everyone connected, by the departure board's rules: a vote passes without an idle player only after a 10 s count, nothing passes while the whole crew is idle, and votes wait 10 s after a dropout. A solo player starts alone.
+- **Buying** needs no vote. Any player can buy once the shop is open, a second press confirms the purchase, the shop's table names the buyer, and a line tells the rest of the crew.
 - **An upgrade** goes onto both tugs at once in the shop. No upgrade changes a tug during a stop.
 - **The next stop** is always the mid belt again, until the outer belt is built.
 - **During a stop** the shop sells no upgrades. **U** still opens the screen for the research queue, the spares and the vote for a new expedition.
@@ -90,16 +90,26 @@ At a repeated mid belt the lab gets 180 days between two shops, and one more for
 - **Writing.** The game loop hands a copy over after each change to the campaign, and a thread of its own writes a temporary file and renames it over the last save. A server that stops half way leaves the last whole save. A save that can't be written is kept and tried again every 5 s, and once more as the server stops.
 - **One server to an expedition.** The server locks `campaign.json.lock`, beside the save, until its last write is done. A second server on the same save waits 5 s for the first to stop, then refuses to start and names the file and `CAMPAIGN_SAVE`. The lock file stays in the folder and means nothing by itself.
 - **A restart in the shop** returns to the shop.
-- **A restart at a stop** starts that stop again, on the same belt and the plan the stop began with. The days waited, their research and the spares used at the stop are given back. The cargo delivered at the stop is lost. Every ice face is whole again, every drone lies in its cell, and the tanks hold the water the Meridian arrived with, so the crew cracks its faces again.
+- **A restart at a stop** starts that stop again, on the same belt and the plan the stop began with. The days waited, their research and the spares used at the stop are given back. The cargo delivered at the stop is lost. Every ice face is whole again, every drone lies in its cell, and the tanks hold the water the Meridian arrived with, so the crew cracks its faces again. Each player who was aboard is told once that the server restarted and that both tugs are docked again.
 - **A restart during the burn or the summary** goes straight to the shop.
 - **Loose ice faces and drones on their way** are never in the save. At the burn the drones finish their trips and the refinery melts what they bring, so every bag and the whole bunker count for the leg, and the surplus goes into the stock. The ice still on the faces is left behind. A restart in the shop therefore has no face or bag to lose.
 - **A file that can't be read**, or one from another save version (now 4), is renamed to `campaign.unreadable-<time>.json` with a line in the log, and a new expedition starts. If the file can't be renamed either, the server runs without saving rather than write over the file.
 - **`QUOTA_SCALE`** is saved with the expedition. A new value takes effect at the next new expedition, whether the crew voted for it or the last one ended below a floor.
+- **The crew's seats** are in the save too: where each of the last 16 players sat, beside the token of that player's page. A save without them still loads.
 - **Not saved:** the tugs' unrepaired faults and where the tugs were. After a restart the belt's seed draws new faults, so each stop brings its own.
 
 An empty server never resets the campaign. The world runs on for a minute, so a tug left out can brake and a departure can reach the shop, and then stands still until someone joins.
 
 **A new expedition** replaces the saved one after a unanimous vote, in the shop or at a stop with every crewed tug docked. The screen warns that every upgrade, all research and the whole stock go. An expedition that ends below a floor also starts over.
+
+### Coming back to a seat
+
+A player who reloads the page, loses the connection or lives through a restart of the server gets their own seat and crew number back while both are free (`world/returning.rs`).
+
+- **A token** stands for the player. Every page draws one at random and sends it in its first message (`Hello`). The browser tab keeps the token of the page that last had a seat (`client/src/net/seat-pass.ts`), so a reloaded page sends the old token beside its own. The server never sends a token to another player and never writes one to the log.
+- **A copied tab** has the first tab's token. While somebody plays with that token, the server takes the copy's player for a new one. A reload within about 15 s of a network that died without a word looks the same to the server, so that player also gets whichever seat is free.
+- **A seat that somebody has taken since** stays theirs. The returning player gets another free seat, and a line says who has the old seat and where they sit now. No seat is ever kept empty for somebody who might come back.
+- **Leaving the page** closes the connection at once, so the seat is free and no vote waits for the 15 s of `IDLE_TIMEOUT`. A page that the browser brings back from its back/forward cache connects again.
 
 ### The mission projection isn't shown
 

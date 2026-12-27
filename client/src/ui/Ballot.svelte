@@ -17,7 +17,7 @@
       <span class={["font-mono", player.voted && "text-accent"]} aria-hidden="true"
         >{player.voted ? "■" : "□"}</span
       >
-      {player.name}{#if player.idle}<span class="ml-1 text-faint">· idle, skipped</span>{/if}
+      {player.name}{#if player.idle}<span class="ml-1 text-faint">· idle</span>{/if}
       <span class="sr-only">{player.voted ? "has voted" : "has not voted"}</span>
     </li>
   {/each}

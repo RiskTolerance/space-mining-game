@@ -98,8 +98,10 @@
 <div class="flex flex-col gap-3 text-[13px] text-ink">
   <header class="flex items-baseline justify-between gap-4">
     <h2 class="text-[15px] font-semibold tracking-[0.18em] uppercase">Shop and research</h2>
-    <p class="flex-1 text-xs text-dim">
-      {#if campaign.briefing}
+    <p class={["flex-1 text-xs", ui.hud.news ? "text-accent" : "text-dim"]} role="status">
+      {#if ui.hud.news}
+        {ui.hud.news.text}
+      {:else if campaign.briefing}
         The Meridian is between stops. The tugs stay docked and no days pass.
       {:else}
         The shop is closed during a stop, and opens once the Meridian has left. The research queue

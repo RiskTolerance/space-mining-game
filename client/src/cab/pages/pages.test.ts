@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { newsLines, repairLine, seatRefusalLine } from "../../game/news";
 import type { Situation } from "../../game/session";
+import type { Catalogue } from "../../net/protocol/Catalogue";
+import type { News } from "../../net/protocol/News";
 import type { SystemPage } from "../../net/protocol/SystemPage";
 import type { CabData } from "../cab-data";
 import { type Caps, LEAST, Sketch, type TextStyle } from "../ink";
@@ -127,6 +130,44 @@ const IDLE_DRONES = {
   drones: HARVEST.drones.map((drone) => ({ ...drone, phase: "idle" as const })),
 };
 
+/** The longest lines of crew news of each kind. */
+const LONG_NEWS = [
+  ...(
+    [
+      { kind: "left", who: 1, tug: 0, seat: "cutter", empty: false },
+      { kind: "swapped", who: 1, seat: "cutter" },
+      { kind: "moved", who: 1, from: 0, left: "cutter", empty: false, tug: 1, seat: "cutter" },
+      { kind: "boughtUpgrade", who: 1, upgrade: "heatSink" },
+      { kind: "boughtSpare", who: 1, spare: "superconductor" },
+      { kind: "reseated", by: 1, tug: 0, seat: "cutter" },
+      { kind: "restarted" },
+      { kind: "delivered", tug: 0, counted: { ice: 19.7, iron: 18.6, platinum: 21.7 } },
+      {
+        kind: "repaired",
+        tug: 0,
+        job: { kind: "replaceJet", jet: 0 },
+        spent: { nickelIron: 5, laserCrystals: 0, electronics: 0 },
+      },
+      {
+        kind: "repaired",
+        tug: 0,
+        job: { kind: "replaceCircuit", circuit: "lifeSupport" },
+        spent: { nickelIron: 0, laserCrystals: 0, electronics: 1 },
+      },
+      { kind: "overhauled", spent: { nickelIron: 23, laserCrystals: 1, electronics: 2 } },
+    ] satisfies News[]
+  ).flatMap((news) =>
+    newsLines(news, {
+      tug: 0,
+      catalogue: {
+        upgrades: [{ id: "heatSink", name: "Heat sink and radiators" }],
+      } as unknown as Catalogue,
+    }),
+  ),
+  seatRefusalLine({ kind: "seatTaken", tug: 1, seat: "cutter" }),
+  repairLine(1, { kind: "reroute", circuit: "lifeSupport" }),
+];
+
 /** On the way into the berth as `inbound` says, with the pilot looking along the nose. */
 function homeward(...way: Parameters<typeof inbound>): TugLike {
   const s = { load: 40, ...inbound(...way) };
@@ -164,6 +205,22 @@ const SCENES: Record<string, TugLike> = {
     "onStation",
     { newExpedition: [14] },
     { wait: 12.6, waitVotes: [11, 12], leaveVotes: [13] },
+  ),
+  "with a vote that counts down without idle players": {
+    ship: { dock: "docked" },
+    s: {
+      players: CREW as unknown as Situation["players"],
+      mission: {
+        ...BOARD!,
+        count: { vote: { kind: "newExpedition" }, seconds: 10, idle: [12, 13, 14] },
+      },
+    },
+  },
+  ...Object.fromEntries(
+    LONG_NEWS.map((line) => [
+      `with the news "${line.text}"`,
+      { ship: { dock: "docked" as const }, s: { mission: BOARD, news: line } } satisfies TugLike,
+    ]),
   ),
   "riding along as the Meridian leaves": {
     ship: { dock: "docked" },

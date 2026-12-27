@@ -27,6 +27,7 @@ export class Connection {
   private readonly handlers: ConnectionHandlers;
   private socket: WebSocket | null = null;
   private retryMs = RETRY_MIN_MS;
+  private retryTimer: number | undefined;
   private pingTimer: number | undefined;
 
   constructor(url: string, handlers: ConnectionHandlers) {
@@ -35,11 +36,16 @@ export class Connection {
   }
 
   connect(): void {
+    this.drop();
     this.setStatus("connecting");
     const socket = new WebSocket(this.url);
     this.socket = socket;
 
+    // A socket that `drop` has let go of has nothing more to say.
+    const current = () => this.socket === socket;
+
     socket.addEventListener("open", () => {
+      if (!current()) return;
       this.retryMs = RETRY_MIN_MS;
       this.setStatus("open");
       this.ping();
@@ -47,6 +53,7 @@ export class Connection {
     });
 
     socket.addEventListener("message", (event: MessageEvent) => {
+      if (!current()) return;
       if (typeof event.data !== "string") return; // no binary frames yet
       let msg: ServerMsg;
       try {
@@ -64,13 +71,19 @@ export class Connection {
 
     // An `error` event is always followed by `close`, so reconnecting lives here.
     socket.addEventListener("close", () => {
-      window.clearInterval(this.pingTimer);
-      this.socket = null;
-      this.rttMs = null;
+      if (!current()) return;
+      this.drop();
       this.setStatus("closed");
-      window.setTimeout(() => this.connect(), this.retryMs);
+      this.retryTimer = window.setTimeout(() => this.connect(), this.retryMs);
       this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
     });
+  }
+
+  /** Closes the connection, and leaves it closed until the next `connect`. */
+  hangUp(): void {
+    this.drop();
+    this.retryMs = RETRY_MIN_MS;
+    this.setStatus("closed");
   }
 
   /** Waits at least `ms` before the next reconnect attempt (e.g. the server is full). */
@@ -91,6 +104,16 @@ export class Connection {
     return true;
   }
 
+  /** Lets go of the socket, its timers and any reconnect to come. */
+  private drop(): void {
+    window.clearTimeout(this.retryTimer);
+    window.clearInterval(this.pingTimer);
+    const socket = this.socket;
+    this.socket = null;
+    this.rttMs = null;
+    socket?.close();
+  }
+
   private ping(): void {
     this.send({ type: "ping", clientTime: performance.now() });
   }
@@ -103,4 +126,19 @@ export class Connection {
     this.status = status;
     this.handlers.onStatus?.(status);
   }
+}
+
+/**
+ * Hangs up when `page` goes away, so that the server frees the player's seat at
+ * once, and connects again if the browser brings the same page back from its
+ * back/forward cache.
+ */
+export function followPage(
+  page: EventTarget,
+  connection: Pick<Connection, "connect" | "hangUp">,
+): void {
+  page.addEventListener("pagehide", () => connection.hangUp());
+  page.addEventListener("pageshow", (event) => {
+    if ((event as PageTransitionEvent).persisted) connection.connect();
+  });
 }

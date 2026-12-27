@@ -107,7 +107,7 @@ Metal and ore don't compete with the clock. The field's finite workable tonnage 
 
 **Waiting and leaving are whole-crew votes (decided).**
 
-- Both happen at the departure board while every crewed tug is docked. Each needs the vote of every connected player who isn't idle, and a vote can be withdrawn until it's unanimous. A solo player decides alone.
+- Both happen at the departure board while every crewed tug is docked. Each needs the vote of every connected player, and a vote can be withdrawn until it's unanimous. A vote passes without an idle player after a count of 10 s, which that player can stop with any key. A solo player decides alone.
 - Holding out for more surplus is legitimate. A holdout can only delay, though: when the window closes, the Meridian leaves regardless.
 - The Meridian burns with everyone aboard, so the old recall and T-minus go away. Uncrewed tugs out in the field are reeled in before a wait or the burn.
 - The board shows who has voted, so the push-your-luck call is something the crew talks through.

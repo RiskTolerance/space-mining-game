@@ -27,8 +27,8 @@ use crate::game::campaign::Spare;
 use crate::game::cutter::{Conditions, Event};
 use crate::game::maintenance::{Crew, Director, Effects, Inputs, Reply, ShipSystems};
 use crate::protocol::{
-    BoardNote, Deposit, DockPhase, EntityId, MissionPhase, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction,
-    SystemEvent, SystemRefusal, SystemsState, TugSystem,
+    BoardNote, Deposit, DockPhase, EntityId, MissionPhase, News, PanelUse, PlayerId, RepairStock, ServerMsg,
+    SystemAction, SystemEvent, SystemRefusal, SystemsState, TugSystem,
 };
 
 const SYSTEMS_SALT: u64 = 0x7475_6773;
@@ -184,8 +184,8 @@ impl World {
 
     /// An overhaul, during a wait or a leg with the tugs docked: every job the
     /// Meridian's parts allow on both tugs at once, heavy work included, with
-    /// everything cold and wear back to fresh.
-    pub(super) fn overhaul(&mut self) {
+    /// everything cold and wear back to fresh. Returns what the jobs drew.
+    pub(super) fn overhaul(&mut self) -> RepairStock {
         let mut stock = self.stock();
         let mut spent = RepairStock::NONE;
         for ship in self.ships.values_mut() {
@@ -196,6 +196,7 @@ impl World {
             ship.overhauled = true;
         }
         self.spend(spent);
+        spent
     }
 
     /// What an overhaul would take from the stores now, with the tugs' holds
@@ -292,6 +293,7 @@ impl World {
 
         let mut stock = self.stock();
         let mut spent = RepairStock::NONE;
+        let mut repairs = Vec::new();
         for (&id, ship) in &mut self.ships {
             let strain = std::mem::take(&mut ship.strain);
             let phase = self.mothership.dock_phase(ship);
@@ -308,6 +310,8 @@ impl World {
                 for job in &report.done {
                     debug!(tug = ship.tug, ?job, "bay job done");
                 }
+                let paid = report.done.iter().filter(|job| job.cost() != RepairStock::NONE);
+                repairs.extend(paid.map(|&job| News::Repaired { tug: ship.tug, job, spent: job.cost() }));
                 spent.add(report.spent);
                 ship.debris = 0.0;
             } else if crew == Crew::Empty {
@@ -341,6 +345,9 @@ impl World {
             ship.effects = Effects { stuck_jet, ..effects };
         }
         self.spend(spent);
+        for repair in repairs {
+            self.tell_everyone(repair);
+        }
         self.tell_crews();
     }
 

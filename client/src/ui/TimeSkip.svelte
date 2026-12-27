@@ -3,7 +3,14 @@
   import { prefersReducedMotion, Tween } from "svelte/motion";
   import { onMount } from "svelte";
 
-  import { dayCount, formatAboard, formatDays, formatNeeded, LINE_INFO } from "../game/board";
+  import {
+    changedByWait,
+    dayCount,
+    formatDays,
+    LINE_INFO,
+    waitChange,
+    waitUses,
+  } from "../game/board";
   import { researchList } from "../game/shop";
   import type { Catalogue, WaitRecord } from "./state.svelte";
 
@@ -17,7 +24,8 @@
   const passed = new Tween(0, { duration: 1900, easing: cubicInOut });
   const share = $derived(wait.days > 0 ? passed.current / wait.days : 1);
   /** The lines the wait changed. */
-  const changed = $derived(wait.lines.filter((l) => l.gained > 0.05 || l.targetRise > 0.05));
+  const changed = $derived(wait.lines.filter(changedByWait));
+  const uses = $derived(waitUses(wait.lines));
   onMount(() => {
     void passed.set(wait.days, prefersReducedMotion.current ? { duration: 0 } : undefined);
   });
@@ -41,17 +49,17 @@
     </div>
     <ul class="mt-6 grid grid-cols-[auto_auto_auto] gap-x-6 gap-y-1 text-xs">
       {#each changed as line (line.line)}
+        {@const { aboard, target } = waitChange(line)}
         <li class="contents" style:--res={LINE_INFO[line.line].color}>
           <span class="text-(--res)">{LINE_INFO[line.line].name}</span>
-          <span class="text-right font-mono tabular-nums"
-            >+{formatAboard(line.gained)} t aboard</span
-          >
-          <span class="text-right font-mono text-dim tabular-nums"
-            >target +{formatNeeded(line.targetRise)} t</span
-          >
+          <span class="text-right font-mono tabular-nums">{aboard}</span>
+          <span class="text-right font-mono text-dim tabular-nums">{target}</span>
         </li>
       {/each}
     </ul>
+    {#each uses as use (use)}
+      <p class="mt-2.5 text-xs text-ink">{use}</p>
+    {/each}
     <p class="mt-4 text-xs text-dim">
       The belt spread from <span class="font-mono tabular-nums">{wait.spread[0].toFixed(1)}×</span>
       to <span class="font-mono tabular-nums">{wait.spread[1].toFixed(1)}×</span> its width on day 0

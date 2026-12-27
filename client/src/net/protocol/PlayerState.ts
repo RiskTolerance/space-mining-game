@@ -13,8 +13,8 @@ slot: number,
  */
 ship: EntityId, seat: Seat, 
 /**
- * The player hasn't touched the game for two minutes. Votes at the
- * departure board pass without them until they are back.
+ * The player hasn't touched the game for two minutes. A vote passes
+ * without them after a [`VoteCount`], unless they come back first.
  */
 idle: boolean, 
 /**

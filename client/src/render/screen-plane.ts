@@ -217,6 +217,19 @@ export function rectOnView(
   };
 }
 
+/** The line on top of a cab screen takes up this much of the screen's height. */
+const TOP_LINE = 0.17;
+
+/** Whether the line on top of the screen at `rect` is in a view of `width` × `height` CSS pixels, end to end. */
+export function topLineInView(rect: Rect, width: number, height: number): boolean {
+  return (
+    rect.x >= 0 &&
+    rect.x + rect.width <= width &&
+    rect.y >= 0 &&
+    rect.y + rect.height * TOP_LINE <= height
+  );
+}
+
 const UP = new THREE.Vector3(0, 1, 0);
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const CORNERS = [

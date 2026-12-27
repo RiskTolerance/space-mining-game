@@ -13,6 +13,7 @@ import type { TugFit } from "../net/protocol/TugFit";
 import type { UpgradeId } from "../net/protocol/UpgradeId";
 import type { UpgradeState } from "../net/protocol/UpgradeState";
 import { formatNeeded, LINE_INFO } from "./board";
+import { listText } from "./list-text";
 
 /** `rules` as the tugs' upgrades leave them. */
 export function fitted(rules: Rules, fit: TugFit): Rules {
@@ -47,12 +48,6 @@ export function priceText(amounts: readonly LineAmount[], spares?: Spares): stri
     (a) => `${formatNeeded(a.amount)} t of ${LINE_INFO[a.line].name.toLowerCase()}`,
   );
   return listText([...tonnes, ...parts]);
-}
-
-/** `items` as a sentence lists them: "a", "a and b", "a, b and c". */
-export function listText(items: readonly string[]): string {
-  if (items.length < 2) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
 export function amountOf(amounts: readonly LineAmount[], line: Line): number {

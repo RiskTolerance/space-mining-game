@@ -265,6 +265,31 @@ export function hintSystem(hint: SystemHint): TugSystem {
   }
 }
 
+/** The system that `action` is about. */
+export function actionSystem(action: SystemAction): TugSystem {
+  switch (action.kind) {
+    case "purge":
+    case "warmWindow":
+    case "indexSlide":
+      return "optics";
+    case "setPanel":
+    case "setPump":
+    case "setVent":
+      return "thermal";
+    case "setMain":
+    case "setBreaker":
+    case "setBus":
+    case "reroute":
+      return "power";
+    case "setHatch":
+    case "probe":
+    case "patch":
+      return "hull";
+    case "setJet":
+      return "jets";
+  }
+}
+
 /** What a crew member did, to follow their name: "P2 purged the laser window". */
 export function actionText(action: SystemAction): string {
   switch (action.kind) {
@@ -287,7 +312,7 @@ export function actionText(action: SystemAction): string {
     case "setBus":
       return `switched to bus ${action.bus.toUpperCase()}`;
     case "reroute":
-      return `put the ${CIRCUIT_NAMES[action.circuit].toLowerCase()} circuit on its spare harness`;
+      return `rerouted the ${CIRCUIT_NAMES[action.circuit].toLowerCase()} circuit`;
     case "setHatch":
       return `${action.open ? "opened" : "shut"} the ${HATCH_NAMES[action.hatch]?.toLowerCase()} hatch`;
     case "probe":
@@ -372,15 +397,18 @@ export function bayJobText(job: BayJob): string {
 }
 
 /** Parts, in words: "8 t nickel-iron", "1 laser crystal". */
-export function stockText(stock: RepairStock): string {
-  const parts = [
+export function stockParts(stock: RepairStock): string[] {
+  return [
     stock.nickelIron > 0 && `${stock.nickelIron} t nickel-iron`,
     stock.laserCrystals > 0 &&
       `${stock.laserCrystals} laser crystal${stock.laserCrystals === 1 ? "" : "s"}`,
     stock.electronics > 0 &&
       `${stock.electronics} set${stock.electronics === 1 ? "" : "s"} of electronics`,
   ].filter((part) => part !== false);
-  return parts.join(" · ") || "nothing";
+}
+
+export function stockText(stock: RepairStock): string {
+  return stockParts(stock).join(" · ") || "nothing";
 }
 
 /** Seconds between two samples of a trend; the server's `TREND_INTERVAL`. */

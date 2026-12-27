@@ -6,9 +6,13 @@ import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { Rules } from "../net/protocol/Rules";
 import type { Standing } from "../net/protocol/Standing";
+import type { VoteCount } from "../net/protocol/VoteCount";
+import type { WaitChange } from "../net/protocol/WaitChange";
 import type { WaitPreview } from "../net/protocol/WaitPreview";
 import { crewLabel, holder, SEATS, tugName } from "./crew";
+import { listText } from "./list-text";
 import { RESOURCE_INFO } from "./resources";
 
 /** How each line of the departure board is named and coloured. */
@@ -32,6 +36,12 @@ const SLACK = 1e-6;
 /** Tonnes aboard, rounded down: the figure never claims more than there is. */
 export function formatAboard(t: number): string {
   return tenths(Math.floor(t * 10 + SLACK) / 10, Math.floor(t + SLACK));
+}
+
+/** A change in tonnes with its sign, "+2.4" or "−0.6"; null for none worth showing. */
+function formatChange(t: number): string | null {
+  const size = Math.round(Math.abs(t) * 10) / 10;
+  return size === 0 ? null : (t < 0 ? "−" : "+") + tenths(size, Math.round(size));
 }
 
 /** Tonnes needed, rounded up: bringing the figure shown is always enough. */
@@ -99,7 +109,7 @@ export function holdText(
 
 /**
  * Each connected player, whether their vote is among `votes`, and whether
- * they are idle, so that the vote passes without them.
+ * they are idle, so that the vote can pass without them after a count.
  */
 export function ballot(
   votes: readonly PlayerId[],
@@ -116,7 +126,7 @@ export function ballot(
     }));
 }
 
-/** Everyone but `me` is in `votes` or idle, so `me` voting too settles it at once. */
+/** Everyone but `me` is in `votes` or idle, so `me` voting too settles it: `whenItPasses` says how soon. */
 export function wouldDecide(
   votes: readonly PlayerId[],
   players: readonly PlayerState[],
@@ -126,14 +136,65 @@ export function wouldDecide(
 }
 
 /**
+ * How soon a vote passes once `me` has settled it: "now", or after a count
+ * when an idle player hasn't voted.
+ */
+export function whenItPasses(
+  votes: readonly PlayerId[],
+  players: readonly PlayerState[],
+  me: PlayerId | null,
+  rules: Pick<Rules, "idleCount"> | null,
+): string {
+  const idle = players.filter((p) => p.idle && p.id !== me && !votes.includes(p.id));
+  if (idle.length === 0) return "now";
+  const names = listText(idle.map((p) => crewLabel(p.id, players, me)));
+  return `in ${(rules?.idleCount ?? 10).toFixed(0)} s, without ${names}`;
+}
+
+/** What a vote does when its count runs out. */
+function outcome(vote: VoteCount["vote"]): string {
+  switch (vote.kind) {
+    case "leave":
+      return "The Meridian leaves";
+    case "wait":
+      return `${dayCount(vote.days)} pass`;
+    case "start":
+      return "The next stop starts";
+    case "newExpedition":
+      return "This expedition ends";
+  }
+}
+
+/** The words for a vote that counts down because somebody is idle. */
+export function countWords(
+  { vote, seconds, idle }: VoteCount,
+  players: readonly PlayerState[],
+  me: PlayerId | null,
+): { what: string; who: string; stop: string } {
+  const what = `${outcome(vote)} in ${Math.ceil(seconds)} s`;
+  if (me !== null && idle.includes(me)) {
+    return { what, who: "you are idle", stop: "Press any key to stop the count and have your say" };
+  }
+  const names = idle.map((id) => crewLabel(id, players, me));
+  const who = `${listText(names)} ${names.length === 1 ? "is" : "are"} idle`;
+  const any = names.length === 1 ? names[0] : `any of ${listText(names)}`;
+  return { what, who, stop: `The count stops when ${any} touches a key or the mouse` };
+}
+
+/**
  * The line that tells docked crew a vote is on, and the key to where they
  * vote; null when nobody has voted. Main has room for one vote's words.
  */
 export function voteCall(
-  { board, votes }: Pick<MissionState, "board" | "votes">,
+  { board, votes, count }: Pick<MissionState, "board" | "votes" | "count">,
   players: readonly PlayerState[],
   me: PlayerId | null,
 ): string | null {
+  if (count) {
+    const { what, who } = countWords(count, players, me);
+    // Main has no room for three names; the count at the top of the view has them.
+    return `${what} · ${count.idle.length > 1 ? `${count.idle.length} players are idle` : who}`;
+  }
   const names = (ids: readonly PlayerId[]) =>
     ids.map((id) => (id === me ? "You" : crewLabel(id, players, me))).join(", ");
   const wait =
@@ -170,6 +231,32 @@ export function nearestWait(waits: readonly WaitPreview[], days: number = FIRST_
 /** The waits that get a button: the presets the window has room for, then the one to the close. */
 export function presetWaits(waits: readonly WaitPreview[]): WaitPreview[] {
   return waits.filter((w) => w.forcesBurn || PRESETS.includes(w.days));
+}
+
+/** What a wait did to one line: what came aboard or went, and what the target rose by. */
+export function waitChange({ gained, targetRise }: WaitChange): { aboard: string; target: string } {
+  const change = formatChange(gained);
+  return {
+    aboard: change === null ? "no change aboard" : `${change} t aboard`,
+    target: targetRise > 0.05 ? `target +${formatNeeded(targetRise)} t` : "same target",
+  };
+}
+
+/** Whether a wait did anything to the line that shows. */
+export function changedByWait({ gained, used, targetRise }: WaitChange): boolean {
+  return Math.abs(gained) > 0.05 || used > 0.05 || targetRise > 0.05;
+}
+
+/** Where the tonnes went that the tugs used during a wait: the reason a line can fall. */
+export function waitUses(lines: readonly WaitChange[]): string[] {
+  return lines
+    .filter(({ used }) => used > 0.05)
+    .map(({ line, used }) => {
+      const tonnes = `${tenths(Math.round(used * 10) / 10, Math.round(used))} t`;
+      return line === "water"
+        ? `The tugs' tanks took ${tonnes} of the water as propellant`
+        : `Repairs on the tugs took ${tonnes} of ${LINE_INFO[line].name.toLowerCase()}`;
+    });
 }
 
 export interface Consequence {

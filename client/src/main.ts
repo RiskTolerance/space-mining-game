@@ -25,6 +25,7 @@ import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
+import { followPage } from "./net/connection";
 import type { EntityId } from "./net/protocol/EntityId";
 import { loadModel } from "./render/models";
 import { View } from "./render/view";
@@ -91,6 +92,7 @@ const switchWatch = new SwitchWatch();
 const jets = new JetWorks();
 const actions = new Actions(session, ui, focus, pointer, cab, display);
 session.connect();
+followPage(window, session);
 
 // Until they load, tugs show only their plumes and beams, and the Meridian
 // its lights and delivery zone.
@@ -165,6 +167,10 @@ view.start((dt, now) => {
   const s = session.situation(now);
   ui.keysList.play(pointer.locked ? dt : 0, keysOfUse(s, rocks));
   if (ui.keys !== ui.keysList.shown) ui.keys = ui.keysList.shown;
+  // The menu covers the news and doesn't show it, so the news waits.
+  if (s.me && s.news && ui.panels.at(-1) !== "settings") {
+    session.news.play(dt, cab.showsNews(s.me.seat));
+  }
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
   const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);

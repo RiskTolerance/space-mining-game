@@ -100,6 +100,11 @@ rollTap: number,
  */
 minLoose: number, 
 /**
+ * How long a vote counts down, in plain sight, before it passes without an
+ * idle player who hasn't voted, s. See [`VoteCount`].
+ */
+idleCount: number, 
+/**
  * Where each drone lies when it has nothing to fetch, by its place in
  * [`HarvestState::drones`], in the mothership's local frame. A drone in
  * its cell points along the mothership's nose with its roof to starboard,

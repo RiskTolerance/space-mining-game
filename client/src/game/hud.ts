@@ -176,6 +176,7 @@ export function hudState(s: Situation, session: Session, view: View): HudState {
         )
       : null,
     missedVote: session.missedVote,
+    news: s.news,
     seat: s.me?.seat ?? null,
     renderSize: view.renderSize,
     nativeSize: view.nativeSize,

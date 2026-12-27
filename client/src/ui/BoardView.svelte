@@ -11,10 +11,12 @@
     nearestWait,
     presetWaits,
     standing,
+    whenItPasses,
     wouldDecide,
   } from "../game/board";
   import { controls } from "../game/crew";
   import { keyLabel, KEYS } from "../input/key-map";
+  import CrewNews from "./CrewNews.svelte";
   import FaceTable from "./FaceTable.svelte";
   import { researchList } from "../game/shop";
   import Key from "./Key.svelte";
@@ -85,11 +87,18 @@
   );
   const leaveDecides = $derived(!iLeave && wouldDecide(board.leaveVotes, hud.players, me));
 
+  const waitPasses = $derived(
+    whenItPasses(onTable ? board.waitVotes : [], hud.players, me, hud.rules),
+  );
+  const leavePasses = $derived(whenItPasses(board.leaveVotes, hud.players, me, hud.rules));
+
   /** What the first press asked for, while the board waits for the second. */
   let asked = $state<string | null>(null);
-  const waitAsk = $derived(`wait ${preview?.days.toFixed(0)}`);
+  // Somebody who turns idle changes what a second press does, so the board asks again.
+  const waitAsk = $derived(`wait ${preview?.days.toFixed(0)} ${waitPasses}`);
+  const leaveAsk = $derived(`leave ${leavePasses}`);
   const waitArmed = $derived(waitDecides && asked === waitAsk);
-  const leaveArmed = $derived(leaveDecides && asked === "leave");
+  const leaveArmed = $derived(leaveDecides && asked === leaveAsk);
   let disarm: ReturnType<typeof setTimeout> | undefined;
 
   /** Notes a first press, and forgets it if no second one follows. */
@@ -103,7 +112,7 @@
     if (!preview) return "";
     const days = dayCount(preview.days);
     if (iWait) return "Take back your vote to wait";
-    if (waitArmed) return `Press again: ${days} pass now`;
+    if (waitArmed) return `Press again: ${days} pass ${waitPasses}`;
     if (onTable) return `Vote to wait ${days}`;
     return board.wait === null ? `Propose waiting ${days}` : `Propose ${days} instead`;
   });
@@ -111,7 +120,7 @@
     iLeave
       ? "Take back your vote to leave"
       : leaveArmed
-        ? "Press again: the Meridian leaves now"
+        ? `Press again: the Meridian leaves ${leavePasses}`
         : "Vote to leave",
   );
 
@@ -134,7 +143,7 @@
   function voteLeave() {
     if (board.leaveHolds.length > 0 && !iLeave) return;
     if (leaveDecides && !leaveArmed) {
-      arm("leave");
+      arm(leaveAsk);
       return;
     }
     ui.act({ kind: "voteLeave", yes: !iLeave });
@@ -195,6 +204,7 @@
       </button>
     </div>
   </header>
+  <CrewNews news={hud.news} />
 
   <section aria-label="Burn window">
     <div class="flex flex-wrap items-baseline justify-between gap-x-4">
@@ -409,7 +419,8 @@
 
   <p class="text-xs leading-relaxed text-faint">
     Floor: the least the Meridian can leave with. Target: enough to arrive on time and owe nothing.
-    <br />Everyone connected has to vote the same way. Idle players are skipped.
+    <br />Everyone connected has to vote the same way. A vote can pass without an idle player, after
+    a count.
     <Key label="←" /><Key label="→" /> turn the days, with <Key label="Shift" /> five at a time.
   </p>
 </div>

@@ -21,7 +21,7 @@ use crate::game::campaign::{
 use crate::game::mid_belt;
 use crate::game::saves::Save;
 use crate::protocol::{
-    Briefing, BriefingLine, BuyBlock, CampaignState, Catalogue, CrewVotes, DockPhase, LineAmount, MissionPhase,
+    Briefing, BriefingLine, BuyBlock, CampaignState, Catalogue, CrewVotes, DockPhase, LineAmount, MissionPhase, News,
     PlayerId, ResearchInfo, ResearchState, ServerMsg, SpareOffer, UpgradeInfo, UpgradeState,
 };
 
@@ -79,6 +79,7 @@ impl World {
             return;
         }
         self.clear_space();
+        self.known.stop_is_over();
         self.mission = Mission {
             phase: MissionPhase::Shop,
             departure: self.mission.departure.take(),
@@ -88,7 +89,8 @@ impl World {
         self.renew_vote.clear();
         self.berth_tugs();
         // The bay's work comes first, so whatever the shop shows is free to spend.
-        self.overhaul();
+        let spent = self.overhaul();
+        self.report_overhaul(spent);
         self.campaign_changed();
     }
 
@@ -167,6 +169,7 @@ impl World {
         }
         self.campaign.buy_at(id, mid_belt::price(id, self.quota_scale), buyer)?;
         self.campaign_changed();
+        self.tell_others(player, News::BoughtUpgrade { who: buyer, upgrade: id });
         Ok(())
     }
 
@@ -174,17 +177,19 @@ impl World {
     /// the shop the bay fits it at once if a tug waits for one. At a stop the
     /// bay fits it in its turn, and the price goes on this stop's targets.
     pub fn buy_spare(&mut self, player: PlayerId, spare: Spare) -> Result<(), CampaignError> {
-        self.at_work(player)?;
+        let who = self.at_work(player)?;
         let tug = &self.ships[&self.players[&player].ship];
         if self.mothership.dock_phase(tug) != DockPhase::Docked {
             return Err(CampaignError::WrongPhase);
         }
         let price = mid_belt::spare_price(spare, self.quota_scale);
         self.campaign.salvage(spare, price)?;
+        self.tell_others(player, News::BoughtSpare { who, spare });
         if self.mission.on_station() {
             self.mission.window.owe(price);
         } else {
-            self.overhaul();
+            let spent = self.overhaul();
+            self.report_overhaul(spent);
         }
         self.campaign_changed();
         Ok(())
@@ -260,6 +265,7 @@ impl World {
             belt_seed: if self.campaign.phase() == Phase::Stage { self.seed.wrapping_sub(1) } else { self.seed },
             quota_scale: self.quota_scale,
             campaign: self.campaign.clone(),
+            crew: self.known.places(),
         })
     }
 
@@ -397,35 +403,6 @@ mod tests {
     use crate::protocol::{Circuit, Resource};
 
     const CONFIG: WorldConfig = WorldConfig { seed: 1, quota_scale: 1.0 };
-
-    /// Leaves the stop with `extra` t of nickel-iron and of ore over the
-    /// targets, and a tenth as many kt of water, and steps to the shop.
-    fn to_the_shop(world: &mut World, extra: f64) {
-        for ship in world.ships.values_mut() {
-            ship.dock = crate::game::world::docking::Dock::Docked;
-        }
-        let (plan, held) = (world.mission.window.plan().clone(), world.held());
-        let mut brought = Lines::ZERO;
-        for &line in plan.lines() {
-            brought[line] = plan.target(line, world.mission.window.day()) - held[line];
-        }
-        world.bring_in(brought + Lines { water: extra / 10.0, nickel_iron: extra, pgm_ore: extra, ..Lines::ZERO });
-        world.step(DT);
-        let crew: Vec<PlayerId> = world.players.keys().copied().collect();
-        for player in crew {
-            assert!(world.vote_leave(player, true));
-        }
-        assert!(step_until(world, 60.0, |w| w.mission.phase == MissionPhase::Shop));
-    }
-
-    /// P1 and P2 in the shop with `extra` t of metal and of ore banked.
-    fn shop(extra: f64) -> World {
-        let mut world = world();
-        world.add_player(P1);
-        world.add_player(P2);
-        to_the_shop(&mut world, extra);
-        world
-    }
 
     fn state(world: &World) -> CampaignState {
         let ServerMsg::Campaign(state) = world.campaign_msg() else { panic!("not the campaign") };

@@ -1,4 +1,5 @@
 import type { DroneView, FaceView, HarvestView } from "../game/harvest";
+import type { NewsLine } from "../game/news-feed";
 import type { Outlook } from "../game/session";
 import type { FrameStats } from "../render/frame-timer";
 import type { Rect, ScreenOver } from "../render/screen-plane";
@@ -37,6 +38,7 @@ export type { ResearchId } from "../net/protocol/ResearchId";
 export type { SpareOffer } from "../net/protocol/SpareOffer";
 export type { UpgradeId } from "../net/protocol/UpgradeId";
 export type { UpgradeState } from "../net/protocol/UpgradeState";
+export type { VoteCount } from "../net/protocol/VoteCount";
 export type { WaitPreview } from "../net/protocol/WaitPreview";
 export type { Blocked } from "../net/protocol/Blocked";
 export type { CatchState } from "../net/protocol/CatchState";
@@ -211,6 +213,8 @@ export interface HudState {
   outlook: Outlook | null;
   /** The player's vote for a wait of `days`, which came after the wait on the table had changed to `now` days. */
   missedVote: { days: number; now: number } | null;
+  /** What the rest of the crew just did, for a panel that covers the cab's Main screen. */
+  news: NewsLine | null;
   /** What the shop sells and the lab teaches; null until the server first says. */
   catalogue: Catalogue | null;
   /** What the expedition owns, holds and researches; null until the server first says. */
@@ -309,6 +313,7 @@ const EMPTY_HUD: HudState = {
   mission: null,
   outlook: null,
   missedVote: null,
+  news: null,
   catalogue: null,
   campaign: null,
   harvest: null,

@@ -33,18 +33,18 @@ The campaign's `StagePlan` holds the numbers: each line's floor and target on an
 ## Rules
 
 - **Real time.** Flight, cutting and everything else in a sortie run at real speed. The window day creeps forward at the real rate, so a 40-minute sortie moves it by 0.03 days.
-- **Waiting.** Only at the docked board, and not at stage 1 (`StagePlan::waits`). Proposing a wait counts as the proposer's vote. A different number clears the votes; the same number adds a vote. A vote can be withdrawn. The wait runs once every connected player who isn't idle has voted; a solo player decides alone. A launch (a crewed tug undocking) ends the round, clearing the proposal and every vote. A player who disconnects loses their votes, and no vote passes for 10 s after a dropout during a vote (`RETURN_GRACE`), so a lost connection never settles one.
+- **Waiting.** Only at the docked board, and not at stage 1 (`StagePlan::waits`). Proposing a wait counts as the proposer's vote. A different number clears the votes; the same number adds a vote. A vote can be withdrawn. The wait runs once every connected player has voted, or without an idle player after a count (see **Idle players**); a solo player decides alone. A launch (a crewed tug undocking) ends the round, clearing the proposal and every vote. A player who disconnects loses their votes, and no vote passes for 10 s after a dropout during a vote (`RETURN_GRACE`), so a lost connection never settles one.
 - **A wait is capped at the close.** One that reaches it sets the day to the close exactly; the next step burns with `WindowClosed`, after the world has brought the harvest in.
 - **One side at a time.** Voting to wait takes back a vote to leave, and the other way round. A proposal goes with its last vote.
-- **Leaving.** LEAVE lights when every floor is met by what the Meridian holds and no system blocks the departure. A vote counts only at the docked board while LEAVE is lit. It survives LEAVE going dark (water can dip as tugs refuel), and the burn waits until it's lit again. Once every connected player who isn't idle has voted, the Meridian burns at once: no T-minus, no minimum.
-- **Idle players** are skipped (decided 2026-12-24). A player is idle after two minutes without touching the keys or the mouse, and votes pass without them, whatever they had voted, until they touch either again. Nothing passes while the whole crew is idle. Being idle doesn't dock anyone: an idle player whose tug is out still keeps the board shut.
+- **Leaving.** LEAVE lights when every floor is met by what the Meridian holds and no system blocks the departure. A vote counts only at the docked board while LEAVE is lit. It survives LEAVE going dark (water can dip as tugs refuel), and the burn waits until it's lit again. Once every connected player has voted, the Meridian burns at once: no T-minus, no minimum. Without an idle player's vote she burns after a count.
+- **Idle players** don't hold up a vote (decided 2026-12-24). A player is idle after two minutes without touching the keys or the mouse, until they touch either again. A vote that only idle players haven't answered counts down 10 s in plain sight of everyone aboard, and then passes (2026-12-27). Anything the idle player does stops the count, because that player isn't idle any more, and the next count starts from the top. A vote that every player has answered, idle or not, passes at once. Nothing passes while the whole crew is idle. The votes in the shop follow the same rule (`tally.rs`). Being idle doesn't dock anyone: an idle player whose tug is out still keeps the board shut.
 - **An agreed wait** clears the leave votes too, since it changes the board.
 - **The window closing** burns regardless, holdouts or not, whether through a wait or in real time.
 - **At the burn**, the outcome counts what the Meridian holds plus anything still in tug holds, and classifies each line as met target, between floor and target, or below floor.
 
 ## In the game
 
-**A stop, as a crew meets it.** The crew starts docked. A tug launches with L, hauls ore and ice, and docks again in the bay. Once every crewed tug is docked, B opens the departure board on any seat. The board shows each line's floor, target and holding, and beside them where a wait of the chosen days would leave each line. Every connected player has to vote the same way, to wait or to leave, except players who are idle. An agreed wait shows the days passing for about three seconds, then the board again on its new day. An agreed departure lights the drive at once: 14 s of burn, a 25 s summary, and [the shop](campaign.md#the-shop-between-stops), where the crew votes to start the next stop.
+**A stop, as a crew meets it.** The crew starts docked. A tug launches with L, hauls ore and ice, and docks again in the bay. Once every crewed tug is docked, B opens the departure board on any seat. The board shows each line's floor, target and holding, and beside them where a wait of the chosen days would leave each line. Every connected player has to vote the same way, to wait or to leave. A vote passes without an idle player after a count of 10 s, which a strip near the top of the view and the line on Main both show. An agreed wait shows the days passing for about three seconds, then the board again on its new day. An agreed departure lights the drive at once: 14 s of burn, a 25 s summary, and [the shop](campaign.md#the-shop-between-stops), where the crew votes to start the next stop.
 
 **What a departure settles.** The campaign decides what each shortfall costs. Water short of its target is borrowed from the radiation shield if one loan covers it, and the Meridian takes the long way round if not; the crew doesn't choose between the two yet. Metal and ore short of a target are added to the next stop's target. Anything over a target is kept, for the shop or the next stop. Below a floor, the expedition ends and a new one starts. The next stop is always the mid belt again, until the outer belt is built.
 
@@ -115,7 +115,8 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 ### Protocol
 
 - The client sends `ProposeWait { days }`, `VoteWait { yes, days }` and `VoteLeave { yes }`. `days` is the wait the voter saw on the board. A vote for a wait that has since been changed doesn't count, and the server answers its voter with `WaitVoteRefused { days, now }`. The client also sends `Active` at most every five seconds while the player touches the keys or the mouse (`client/src/input/activity.ts`), and `PlayerState.idle` says who has stopped.
-- Every snapshot carries `MissionState`: the `phase` (`onStation`, `departing`, `complete`, `shop`), the `board`, the `lastWait` and, once the Meridian is leaving, the `departure`. Every amount is in tonnes, water included.
+- Every snapshot carries `MissionState`: the `phase` (`onStation`, `departing`, `complete`, `shop`), the `board`, the `lastWait` and, once the Meridian is leaving, the `departure`. `count` names the vote that is about to pass without an idle player, the seconds left and who is idle. Every amount is in tonnes, water included.
+- Each line of `lastWait` has what the Meridian `gained`, which is negative when the line fell, and what the crew's tugs `used` of it: water that filled their tanks, and nickel-iron that went into their overhaul.
 - The board's `waitHolds` and `leaveHolds` say why a vote is shut: a tug that's out, a line below its floor, a stop that doesn't allow waiting, or a system's own words. An empty list means the vote is open.
 - `Outlook { waits, leave }` goes out about once a second while every crewed tug is docked: each wait the crew could choose, by whole days and then to the close, and how the stop would end if the Meridian left now.
 
@@ -124,7 +125,7 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 - **The board** is `BoardView.svelte`, which fills whatever holds it. `BoardPanel.svelte` puts it over the view; a cab screen can hold it later through `SCREEN_PANELS`. The board opens with B, takes the keyboard, and closes with B, Esc or a launch.
 - **The board's keys:** ← and → turn the days (with Shift, five at a time), T turns them to the wait on the table, V votes to wait, G votes to leave, and L launches. A vote that would settle things at once asks for a second press within four seconds.
 - **In the cab** the Main screens give the days left and what the Meridian still needs while the tug is in its berth. In flight, the Right screens' page for the hold gives what's needed of each resource.
-- **Skipped time** is covered by `TimeSkip.svelte`, set off by a `lastWait` with a new tick. A player who joins later doesn't see the transition.
+- **Skipped time** is covered by `TimeSkip.svelte`, set off by a `lastWait` with a new tick. The screen gives each line's change with one sign, and says where the tonnes went that the tugs used, so a drop in the water has its reason beside it. A player who joins later doesn't see the transition.
 - The words and the rounding are in `client/src/game/board.ts`: what's aboard rounds down and what's needed rounds up.
 
 ## Tuning values
@@ -133,7 +134,8 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 - `CLOSE_SPREAD` 2.7 (decided).
 - The interim mid belt's amounts in `mid_belt.rs`.
 - `RETURN_GRACE` 10 s: how long a vote waits for a player who dropped out.
-- `IDLE_AFTER` 120 s (`world/crew.rs`): how long a player can leave the game alone before votes pass without them.
+- `IDLE_AFTER` 120 s (`world/crew.rs`): how long a player can leave the game alone before votes can pass without them.
+- `IDLE_COUNT` 10 s (`tally.rs`): how long a vote counts down before it passes without an idle player.
 - `MAX_LOAN_KT` (10 kt, campaign) sets the water floor: R₀ less one loan. Without the cap, a full jacket's 30 kt of headroom would leave the water floor at zero for stages 2–4.
 - `MIN_WINDOW_LEFT_DAYS` 1 (campaign): how much of the next window the long way round must leave for its floor to apply.
 
@@ -143,7 +145,7 @@ The user settled this note's open questions. The rework follows them:
 
 - **No expedition clock.** Done: `days_per_minute`, `real_minutes` and `days_per_second` are gone; the day advances at the real rate and by whole waits.
 - **The wait screen.** Done, on the departure board. The board lists the drones' harvest face by face. A wait can't run past the close, and reaching it forces the burn: done.
-- **Waiting and leaving** are unanimous votes of the connected players at the docked board, skipping idle ones since 2026-12-24; a solo player decides alone. Done. The T-minus, the 10 s minimum and refuelling during the countdown are gone. The world reels in uncrewed tugs before a wait or the burn.
+- **Waiting and leaving** are unanimous votes of the connected players at the docked board, without idle ones since 2026-12-24, after a count since 2026-12-27; a solo player decides alone. Done. The T-minus, the 10 s minimum and refuelling during the countdown are gone. The world reels in uncrewed tugs before a wait or the burn.
 - **A floor and a target on every line.** Done: LEAVE lights on the floors, water's target is R(x), its floor is the long way round's R₀ less the jacket's lendable headroom (supplied by the campaign's plan), and metal and ore floors are 0.6 of their targets.
 - **Thinning happens only during waits** (and imperceptibly in real time), with a drift per stage that makes the swarm 2.7× wider at its close. Done: `spread(day)`, replacing `SWARM_DRIFT_SPEED`. The rocks move apart on `Waited` (`Rocks::relay`).
 - **Stage 1** has no waiting, and its carried 27 kt shows the water row as met. Done.

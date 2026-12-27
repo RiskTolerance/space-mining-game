@@ -20,6 +20,7 @@ mod mid_belt;
 mod rocks;
 pub mod saves;
 mod shapes;
+mod tally;
 mod world;
 
 use std::collections::HashMap;
@@ -33,7 +34,8 @@ use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
 use crate::protocol::{
-    self, CutterJob, EntityId, PlayerId, ResearchId, Seat, ServerMsg, Spare, SystemAction, TugSystem, UpgradeId,
+    self, CutterJob, EntityId, PlayerId, ResearchId, Seat, SeatToken, ServerMsg, Spare, SystemAction, TugSystem,
+    UpgradeId,
 };
 pub use cutter::Controls as CutterControls;
 pub use maintenance::Director;
@@ -46,9 +48,12 @@ const COMMAND_BUFFER: usize = 4096;
 
 pub enum Command {
     /// `joined` answers whether the player got a seat. The connection waits
-    /// for it before reading anything, so `Welcome` is always first out.
+    /// for it before reading on, so `Welcome` is always first out. `token` and
+    /// `was` are the ones from [`protocol::ClientMsg::Hello`].
     Join {
         player_id: PlayerId,
+        token: SeatToken,
+        was: Option<SeatToken>,
         outbound: mpsc::Sender<Message>,
         joined: oneshot::Sender<bool>,
     },
@@ -258,26 +263,37 @@ async fn run(
     }
 }
 
+/// The first message to a client: this server's protocol version and rules.
+pub fn welcome(player_id: PlayerId) -> ServerMsg {
+    ServerMsg::Welcome {
+        protocol_version: protocol::PROTOCOL_VERSION,
+        player_id,
+        tick_rate: TICK_RATE,
+        rules: World::rules(),
+    }
+}
+
 fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Client>) {
     match command {
-        Command::Join { player_id, outbound, joined } => {
-            if world.add_player(player_id).is_none() {
+        Command::Join { player_id, token, was, outbound, joined } => {
+            let Some(aboard) = world.join(player_id, token, was) else {
                 // Best effort: if these don't fit, the client was already gone.
                 let _ = outbound.try_send(protocol::encode(&ServerMsg::Full { max_players: MAX_PLAYERS }));
                 let _ = outbound.try_send(protocol::close());
                 let _ = joined.send(false);
                 info!(player = player_id.0, "crew full; turned a player away");
                 return;
-            }
-            let welcome = ServerMsg::Welcome {
-                protocol_version: protocol::PROTOCOL_VERSION,
-                player_id,
-                tick_rate: TICK_RATE,
-                rules: World::rules(),
             };
+            if let Some(old) = aboard.replaces {
+                debug!(player = player_id.0, old = old.0, "the same page connected again");
+                if let Some(client) = clients.remove(&old) {
+                    let _ = client.outbound.try_send(protocol::close());
+                }
+            }
             // Nothing else is on this channel yet (the connection waits for
             // `joined` before reading), so this only fails if it already hung up.
-            let greeted = [welcome, world::catalogue()].iter().all(|m| outbound.try_send(protocol::encode(m)).is_ok());
+            let greeted =
+                [welcome(player_id), world::catalogue()].iter().all(|m| outbound.try_send(protocol::encode(m)).is_ok());
             if !greeted {
                 world.remove_player(player_id);
                 let _ = joined.send(false);
@@ -288,9 +304,11 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
             info!(player = player_id.0, players = world.player_count(), "player joined");
         }
         Command::Leave { player_id } => {
-            world.remove_player(player_id);
             clients.remove(&player_id);
-            info!(player = player_id.0, players = world.player_count(), "player left");
+            // The player of a connection that a newer one replaced is gone already.
+            if world.remove_player(player_id) {
+                info!(player = player_id.0, players = world.player_count(), "player left");
+            }
         }
         Command::Input { player_id, controls } => world.set_input(player_id, controls),
         Command::SetAssist { player_id, on } => world.set_assist(player_id, on),

@@ -31,7 +31,7 @@ import type { CameraAnchor, Model } from "./models";
 import { chosenWorld, Planet } from "./planet";
 import { type LightingQuality, PostProcess } from "./post";
 import { createRockTextures } from "./rock-textures";
-import type { ScreenOver } from "./screen-plane";
+import { type ScreenOver, topLineInView } from "./screen-plane";
 import { ShipRenderer } from "./ships";
 import { Sky } from "./sky";
 import type { Switches } from "./switches";
@@ -561,6 +561,13 @@ export class View {
   screenOver(name: string, seat: Seat): ScreenOver | null {
     const { clientWidth, clientHeight } = this.renderer.domElement;
     return this.seated ? this.cab.screenOver(name, seat, clientWidth, clientHeight) : null;
+  }
+
+  /** Whether the line on top of `seat`'s Main screen is in view from the seat. */
+  seesMainLine(seat: Seat): boolean {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    const main = this.screenOver(`Screen · ${seat === "pilot" ? "Pilot" : "Cutter"} · Main`, seat);
+    return main !== null && topLineInView(main.rect, clientWidth, clientHeight);
   }
 
   /** Lights the cab part named `name`, or none; `ready` is whether it can be used. */
