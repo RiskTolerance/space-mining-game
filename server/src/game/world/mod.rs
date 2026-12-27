@@ -10,7 +10,8 @@
 //!
 //! - `ship.rs`: a tug's state, mass and seats;
 //! - `crew.rs`: players joining, leaving and changing seats;
-//! - `flight.rs`: thrust, turning and collisions with the hull;
+//! - `flight.rs`: thrust and collisions with the hull;
+//! - `turning.rs`: how a pilot turns and rolls a tug;
 //! - `jets.rs`: what a tug's manoeuvring jets do, for the client to show;
 //! - `impacts.rs`: blows to a tug's hull, reported as events;
 //! - `deck.rs`: the blocks a tug has aboard, from catch to unloading;
@@ -46,6 +47,7 @@ mod ship;
 mod shop;
 #[cfg(test)]
 mod test_support;
+mod turning;
 mod upkeep;
 #[cfg(test)]
 mod upkeep_sim;
@@ -78,6 +80,7 @@ use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
 use mission::Mission;
 use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
 pub use shop::catalogue;
+use turning::{ROLL_EASE, ROLL_RATE};
 use upkeep::Private;
 
 /// Two seats in each tug.
@@ -257,6 +260,8 @@ impl World {
             berth_speed: BERTH_SPEED,
             turn_rate: TURN_RATE,
             min_thrust_to_turn: MIN_THRUST_TO_TURN,
+            roll_rate: ROLL_RATE,
+            roll_ease: ROLL_EASE,
             min_loose: cutter::FACE_CRACKED_SHARE,
             drone_cells: DRONE_CELLS.map(Into::into).into(),
             drone_saddles: DRONE_SADDLES.map(Into::into).into(),

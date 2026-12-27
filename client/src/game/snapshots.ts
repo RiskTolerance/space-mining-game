@@ -116,6 +116,11 @@ export class SnapshotBuffer {
     return true;
   }
 
+  /** A tug's state in the newest snapshot, about 100 ms ahead of the frame drawn. */
+  latestShip(id: EntityId): ShipState | undefined {
+    return this.snapshots.at(-1)?.ships.find((ship) => ship.id === id);
+  }
+
   push(msg: SnapshotMsg, now: number): void {
     const latest = this.latestTick;
     if (latest !== null && msg.tick <= latest) return;

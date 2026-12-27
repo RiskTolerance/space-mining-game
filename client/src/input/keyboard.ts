@@ -1,5 +1,8 @@
 import { Vector3 } from "three";
 
+/** The right mouse button, as a key code (see `Keyboard.watchRightButton`). */
+export const RIGHT_BUTTON = "MouseRight";
+
 /**
  * Tracks which physical keys (by `KeyboardEvent.code`) are held, out of
  * those `hears` lets through: while the player types or works a panel, the
@@ -8,8 +11,12 @@ import { Vector3 } from "three";
 export class Keyboard {
   private readonly held = new Set<string>();
   private pressed: string[] = [];
+  private readonly target: Window;
+  private readonly hears: (code: string) => boolean;
 
   constructor(target: Window, hears: (code: string) => boolean) {
+    this.target = target;
+    this.hears = hears;
     target.addEventListener("keydown", (e) => {
       // macOS sends no keyup for keys pressed or released while Cmd is held,
       // so a Cmd shortcut would leave its letter stuck down. Ignore those.
@@ -25,6 +32,23 @@ export class Keyboard {
     });
     // Keyup never arrives if focus leaves mid-press; avoid stuck keys.
     target.addEventListener("blur", () => this.releaseAll());
+  }
+
+  /**
+   * Holds the key `RIGHT_BUTTON` while the right mouse button, pressed over
+   * `view`, is down, and keeps the browser's context menu off the view. The
+   * button may come up anywhere, so any mouse event that says it's up counts.
+   */
+  watchRightButton(view: EventTarget): void {
+    view.addEventListener("contextmenu", (e) => e.preventDefault());
+    view.addEventListener("mousedown", (e) => {
+      if ((e as MouseEvent).button === 2 && this.hears(RIGHT_BUTTON)) this.held.add(RIGHT_BUTTON);
+    });
+    for (const type of ["mouseup", "mousemove"] as const) {
+      this.target.addEventListener(type, (e) => {
+        if ((e.buttons & 2) === 0) this.held.delete(RIGHT_BUTTON);
+      });
+    }
   }
 
   /** Lets go of every key, as if all were released. */
@@ -58,8 +82,18 @@ const GAME_KEYS = new Set(["Space", "Tab", "Backspace"]);
  */
 export function movementAxes(keys: Keyboard, out = new Vector3()): Vector3 {
   return out
-    .set(keys.axis("KeyA", "KeyD"), keys.axis("KeyQ", "KeyE"), keys.axis("KeyW", "KeyS"))
+    .set(keys.axis("KeyA", "KeyD"), keys.axis("KeyF", "KeyR"), keys.axis("KeyW", "KeyS"))
     .clampLength(0, 1);
+}
+
+/** How the pilot rolls the tug: -1 to the left, 1 to the right, 0 not at all. */
+export function rollAxis(keys: Keyboard): number {
+  return keys.axis("KeyQ", "KeyE");
+}
+
+/** The pilot turns the tug's nose to where they look, whatever the thrust. */
+export function turnHeld(keys: Keyboard): boolean {
+  return keys.isHeld(RIGHT_BUTTON, "KeyZ");
 }
 
 export function boostHeld(keys: Keyboard): boolean {

@@ -144,7 +144,8 @@ impl Miner {
             None if distance > 30.0 => heading,
             None => DVec3::ZERO,
         };
-        let controls = Controls { thrust: Vec3(wanted.to_array()), aim: Vec3(aim.to_array()), boost };
+        let (thrust, aim) = (Vec3(wanted.to_array()), Vec3(aim.to_array()));
+        let controls = Controls { thrust, aim, turn: false, roll: 0.0, boost };
         world.set_input(self.player, controls);
         left
     }

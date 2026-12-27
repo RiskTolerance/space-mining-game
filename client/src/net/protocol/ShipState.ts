@@ -40,6 +40,16 @@ propellantHome: number,
  */
 assist: boolean, 
 /**
+ * The pilot has rolled the tug since its launch. A tug that hasn't been
+ * rolled levels its roof toward world up as it turns; this one doesn't.
+ */
+rolled: boolean, 
+/**
+ * The hull met something that stopped the tug turning or rolling this
+ * tick, whatever the pilot asks.
+ */
+turnBlocked: boolean, 
+/**
  * The flight computer's speed limit right now, m/s: what full thrust can
  * stop in a couple of seconds, so a heavier tug is slower. `None` with
  * the assist off.

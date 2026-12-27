@@ -602,7 +602,6 @@ mod tests {
 
     use super::*;
     use crate::game::world::Controls;
-    use crate::game::world::flight::look_rotation;
     use crate::game::world::test_support::*;
     use crate::protocol::{Tonnes, Vec3};
 

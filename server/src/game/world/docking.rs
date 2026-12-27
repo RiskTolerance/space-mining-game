@@ -15,6 +15,7 @@ use glam::{DMat3, DQuat, DVec3};
 
 use super::flight::HULL_PROBES;
 use super::ship::Ship;
+use super::turning::{ROLL_RATE, Steering};
 use super::{Mothership, World};
 use crate::game::burn_window::TONNES_PER_KILOTONNE;
 use crate::game::meridian::{self, LAYOUT, Pose};
@@ -46,7 +47,7 @@ const HULL_SLACK: f64 = 0.8;
 const BERTH_TIME: f64 = 3.0; // s
 const TURN_TIME: f64 = 3.0; // s
 const DETOUR_SPEED: f64 = 5.0; // m/s
-/// A berth stops the drift a tug came in with over this long, s.
+/// A berth stops the drift and the roll a tug came in with over this long, s.
 const SETTLE_TIME: f64 = 1.5;
 /// Ways out of the bay's walls while a tug turns, tried in order: metres off
 /// the berth's floor and metres out towards the bay's mouth, at the furthest.
@@ -83,6 +84,9 @@ pub(super) struct Berthing {
     spin: f64,
     /// The velocity the tug came in with, m/s, eased off over `SETTLE_TIME`.
     velocity: DVec3,
+    /// The turn the tug came in with, rad/s about its own axes, eased off
+    /// with the velocity: a roll that stopped dead would jolt the crew.
+    turning: DVec3,
     /// How far the tug swings off the straight way in, halfway along, m.
     detour: DVec3,
     duration: f64,
@@ -99,7 +103,9 @@ fn ease(t: f64) -> (f64, f64) {
 impl Berthing {
     /// Plans a tug's way from `from` into `to`: the most direct one that keeps
     /// it out of the bay's walls or, if none does, the one that cuts them least.
-    fn plan(from: Pose, velocity: DVec3, to: Pose) -> Self {
+    /// The tug comes in at `velocity`, turning at `turning` about its own axes.
+    fn plan(from: Pose, velocity: DVec3, turning: DVec3, to: Pose) -> Self {
+        let turning = turning.clamp_length_max(ROLL_RATE);
         let floor = to.orientation * DVec3::Y;
         let (nose, out) = (from.orientation * DVec3::NEG_Z, to.orientation * DVec3::NEG_Z);
         let ahead = nose.reject_from(floor).try_normalize().unwrap_or(out);
@@ -109,7 +115,7 @@ impl Berthing {
         let along = |[lift, out]: [f64; 2]| {
             let detour = to.orientation * DVec3::new(0.0, lift, -out);
             let duration = BERTH_TIME + TURN_TIME * turn / PI + detour.length() / DETOUR_SPEED;
-            Self { from, to, flat, spin, velocity, detour, duration, elapsed: 0.0 }
+            Self { from, to, flat, spin, velocity, turning, detour, duration, elapsed: 0.0 }
         };
         let mut best = along(DETOURS[0]);
         let mut least = best.deepest(f64::INFINITY);
@@ -141,7 +147,8 @@ impl Berthing {
         let pose = Pose {
             position: self.from.position + way * share + self.detour * swing + self.velocity * drift,
             orientation: (DQuat::from_axis_angle(self.to.orientation * DVec3::Y, self.spin * share)
-                * self.from.orientation.slerp(self.flat, share))
+                * self.from.orientation.slerp(self.flat, share)
+                * DQuat::from_scaled_axis(self.turning * drift))
             .normalize(),
         };
         let velocity = (way * slope + self.detour * swing_slope) / self.duration + self.velocity * drift_slope;
@@ -174,6 +181,7 @@ impl Ship {
     /// Drops what the pilot was asking of the tug and what a launch left it with.
     fn let_go_of_the_stick(&mut self) {
         self.thrust = DVec3::ZERO;
+        self.steering.stop();
         self.boost = false;
         self.throttle = 0.0;
         self.drift = None;
@@ -220,6 +228,7 @@ impl World {
         ship.let_go_of_the_stick();
         ship.drift = Some(ship.velocity);
         ship.hull_slack = HULL_SLACK;
+        ship.steering = Steering::default();
         ship.dock = Dock::Leaving;
         true
     }
@@ -244,7 +253,8 @@ impl World {
                         position: to_local * (ship.position - ms.position),
                         orientation: to_local * ship.orientation,
                     };
-                    let way = Berthing::plan(from, to_local * velocity, LAYOUT.berth(ship.tug));
+                    let turning = ship.jets.turn_rate();
+                    let way = Berthing::plan(from, to_local * velocity, turning, LAYOUT.berth(ship.tug));
                     ship.dock = Dock::Berthing(Box::new(way));
                 }
                 _ => {}

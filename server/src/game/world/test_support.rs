@@ -4,9 +4,9 @@
 use glam::{DQuat, DVec3};
 
 use super::docking::Dock;
-use super::flight::look_rotation;
 use super::mining::CUTTING_HEAD;
 use super::ship::Ship;
+use super::turning::{LEVELLING, turn_onto};
 use super::{Controls, World, WorldConfig};
 use crate::game::cutter::Job;
 use crate::protocol::{CutterJob, DockPhase, EntityId, MissionPhase, PlayerId, Resource, Seat, Tonnes, Vec3};
@@ -73,15 +73,27 @@ pub fn two_solo_tugs(world: &mut World) {
     fly_out(world, P2);
 }
 
+/// The attitude a tug at `current` that nobody has rolled turns to for its
+/// nose to point along `forward`.
+pub fn look_rotation(forward: DVec3, current: DQuat) -> Option<DQuat> {
+    turn_onto(forward, current, LEVELLING)
+}
+
 /// Input from a pilot looking where they thrust.
 pub fn input(thrust: Vec3, boost: bool) -> Controls {
     let aim = Vec3(DVec3::from(thrust).normalize_or_zero().to_array());
-    Controls { thrust, aim, boost }
+    Controls { thrust, aim, turn: false, roll: 0.0, boost }
 }
 
 /// Thrust `thrust` while looking along `aim`.
 pub fn aimed(thrust: DVec3, aim: DVec3) -> Controls {
-    Controls { thrust: Vec3(thrust.to_array()), aim: Vec3(aim.to_array()), boost: false }
+    let (thrust, aim) = (Vec3(thrust.to_array()), Vec3(aim.to_array()));
+    Controls { thrust, aim, turn: false, roll: 0.0, boost: false }
+}
+
+/// Turn in place to look along `aim`, rolling at the share `roll` of the full rate.
+pub fn turning(aim: DVec3, roll: f64) -> Controls {
+    Controls { turn: true, roll, ..aimed(DVec3::ZERO, aim) }
 }
 
 pub fn steps(world: &mut World, seconds: f64) {

@@ -1,0 +1,176 @@
+import { Quaternion, Vector3 } from "three";
+import { describe, expect, it } from "vite-plus/test";
+
+import { type FocusState, gameHears } from "../input/focus";
+import { Keyboard } from "../input/keyboard";
+import type { ClientMsg } from "../net/protocol/ClientMsg";
+import type { Vec3 } from "../net/protocol/Vec3";
+import { Controls } from "./controls";
+import { Look } from "./look";
+import type { Session, Situation } from "./session";
+
+type Input = Extract<ClientMsg, { type: "input" }>;
+
+const PILOT = { me: null, flying: true, flies: true, canPilot: true, canCut: false };
+const at = (part: Partial<Situation> = {}) => ({ ...PILOT, ...part }) as Situation;
+
+/** The pilot's keys and mouse, with a server that only listens. */
+function cab() {
+  const sent: ClientMsg[] = [];
+  const session = {
+    send: (msg: ClientMsg) => sent.push(msg) > 0,
+    inputIntervalMs: 0,
+  } as unknown as Session;
+  const page = new EventTarget();
+  const view = new EventTarget();
+  const state: { focus: FocusState } = { focus: "flying" };
+  const keys = new Keyboard(page as Window, (code) => gameHears(state.focus, code));
+  keys.watchRightButton(view);
+  const look = new Look();
+  const controls = new Controls(keys, look, session);
+  const key = (type: string, code: string) =>
+    page.dispatchEvent(Object.assign(new Event(type), { code, key: code }));
+  const mouse = (on: EventTarget, type: string, button: number, buttons: number) =>
+    on.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { button, buttons }));
+  let now = 0;
+  return {
+    controls,
+    look,
+    page,
+    view,
+    state,
+    mouse,
+    sent,
+    hold: (...codes: string[]) => codes.forEach((code) => key("keydown", code)),
+    lift: (...codes: string[]) => codes.forEach((code) => key("keyup", code)),
+    rightButton: (down: boolean) =>
+      down ? mouse(view, "mousedown", 2, 2) : mouse(page, "mouseup", 2, 0),
+    /** The input that a frame sends, or null if it's what the server already has. */
+    frame: (s = at()): Input | null => {
+      sent.length = 0;
+      controls.fly((now += 100), s);
+      return (sent.at(-1) as Input | undefined) ?? null;
+    },
+  };
+}
+
+const close = (a: Vec3, b: Vec3) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 6));
+
+describe("the pilot's keys", () => {
+  it("thrust along the line of sight, R up and F down", () => {
+    const thrusts: [string, Vec3][] = [
+      ["KeyW", [0, 0, -1]],
+      ["KeyS", [0, 0, 1]],
+      ["KeyA", [-1, 0, 0]],
+      ["KeyD", [1, 0, 0]],
+      ["KeyR", [0, 1, 0]],
+      ["KeyF", [0, -1, 0]],
+    ];
+    for (const [code, thrust] of thrusts) {
+      const { hold, frame } = cab();
+      hold(code);
+      const input = frame()!;
+      close(input.thrust, thrust);
+      expect(input).toMatchObject({ turn: false, roll: 0 });
+    }
+  });
+
+  it("roll the tug, Q to the left and E to the right, with nothing else held", () => {
+    for (const [code, roll] of [
+      ["KeyQ", -1],
+      ["KeyE", 1],
+    ] as const) {
+      const { hold, lift, frame, controls } = cab();
+      hold(code);
+      expect(frame()).toMatchObject({ thrust: [0, 0, 0], aim: [0, 0, 0], turn: false, roll });
+      expect(controls.intent.roll).toBe(roll);
+      lift(code);
+      expect(frame()).toMatchObject({ roll: 0 });
+    }
+  });
+
+  it("turn the tug in place to where the pilot looks, with the right button or Z", () => {
+    for (const press of [
+      (c: ReturnType<typeof cab>) => c.rightButton(true),
+      (c: ReturnType<typeof cab>) => c.hold("KeyZ"),
+    ]) {
+      const c = cab();
+      c.look.update(-0.5, 0, new Quaternion());
+      expect(c.frame()).toBeNull(); // Looking round asks for nothing.
+      press(c);
+      const input = c.frame()!;
+      expect(input).toMatchObject({ thrust: [0, 0, 0], turn: true, roll: 0 });
+      close(input.aim, c.look.forward().toArray());
+      expect(input.aim[0]).toBeLessThan(-0.4);
+    }
+  });
+
+  it("turn, roll and strafe at once", () => {
+    const { hold, rightButton, frame } = cab();
+    rightButton(true);
+    hold("KeyA", "KeyR", "KeyE");
+    const input = frame()!;
+    close(input.thrust, [-Math.SQRT1_2, Math.SQRT1_2, 0]);
+    close(input.aim, [0, 0, -1]);
+    expect(input).toMatchObject({ turn: true, roll: 1 });
+  });
+
+  it("ask for nothing from the cutter's seat, or while the Meridian holds the tug", () => {
+    for (const s of [at({ flies: false }), at({ flying: false })]) {
+      const { hold, rightButton, frame, controls } = cab();
+      rightButton(true);
+      hold("KeyR", "KeyE", "KeyW");
+      expect(frame(s)).toBeNull();
+      expect(controls.intent).toMatchObject({ turn: false, roll: 0 });
+    }
+  });
+
+  it("let go of the turn and the roll at once when a panel opens or the page loses focus", () => {
+    const { hold, rightButton, frame, controls, sent, state } = cab();
+    rightButton(true);
+    hold("KeyE");
+    expect(frame()).toMatchObject({ turn: true, roll: 1 });
+    state.focus = "panel";
+    sent.length = 0;
+    controls.release();
+    expect(sent).toMatchObject([{ type: "input", turn: false, roll: 0, thrust: [0, 0, 0] }]);
+    expect(frame()).toBeNull();
+    // Nor does the view hear the button while the panel is open.
+    rightButton(true);
+    expect(frame()).toBeNull();
+  });
+});
+
+describe("the right mouse button", () => {
+  it("lets go wherever it comes up, even unseen", () => {
+    const { rightButton, frame, mouse, page } = cab();
+    rightButton(true);
+    expect(frame()).toMatchObject({ turn: true });
+    mouse(page, "mousemove", 0, 2);
+    expect(frame()).toBeNull();
+    mouse(page, "mousemove", 0, 0);
+    expect(frame()).toMatchObject({ turn: false });
+  });
+
+  it("keeps the browser's menu off the view, and the other buttons don't turn the tug", () => {
+    const { view, mouse, frame } = cab();
+    const menu = new Event("contextmenu", { cancelable: true });
+    view.dispatchEvent(menu);
+    expect(menu.defaultPrevented).toBe(true);
+    mouse(view, "mousedown", 0, 1);
+    expect(frame()).toBeNull();
+  });
+});
+
+describe("the line of sight", () => {
+  it("stays put while the tug rolls under it, and the view rolls with the tug", () => {
+    const look = new Look();
+    look.update(0.2, -0.1, new Quaternion());
+    const sight = look.forward();
+    const rolled = new Quaternion().setFromAxisAngle(new Vector3(0, 0, -1), 0.6);
+    look.update(0, 0, rolled);
+    expect(look.forward().angleTo(sight)).toBeLessThan(1e-6);
+    const up = new Vector3(0, 1, 0).applyQuaternion(look.gaze);
+    expect(up.x).toBeGreaterThan(0.4);
+  });
+});

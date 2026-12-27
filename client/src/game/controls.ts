@@ -1,6 +1,13 @@
 import { Vector3 } from "three";
 
-import { boostHeld, firingHeld, type Keyboard, movementAxes } from "../input/keyboard";
+import {
+  boostHeld,
+  firingHeld,
+  type Keyboard,
+  movementAxes,
+  rollAxis,
+  turnHeld,
+} from "../input/keyboard";
 import type { Vec3 } from "../net/protocol/Vec3";
 import type { UiAction } from "../ui/actions";
 import { CutterInput, type CutterSettings, settingsChanged } from "./cutter";
@@ -10,9 +17,17 @@ import type { Session, Situation } from "./session";
 interface SentInput {
   thrust: Vec3;
   aim: Vec3;
+  turn: boolean;
+  roll: number;
   boost: boolean;
 }
-const NO_INPUT: SentInput = { thrust: [0, 0, 0], aim: [0, 0, 0], boost: false };
+const NO_INPUT: SentInput = {
+  thrust: [0, 0, 0],
+  aim: [0, 0, 0],
+  turn: false,
+  roll: 0,
+  boost: false,
+};
 
 /**
  * What this client is asking the tug to do this frame, sent or not (input
@@ -21,12 +36,17 @@ const NO_INPUT: SentInput = { thrust: [0, 0, 0], aim: [0, 0, 0], boost: false };
  */
 export interface Intent {
   readonly thrust: Vector3;
+  /** Along the line of sight while the nose may have to follow it, else zero. */
   readonly aim: Vector3;
+  /** The nose follows `aim` whatever the thrust. */
+  turn: boolean;
+  /** Share of the full roll rate, -1 to 1, positive to the right. */
+  roll: number;
 }
 
 /**
- * Keys that ask for something once per press. Held keys (thrust, burn, the
- * beam's trigger and knobs) are read in `fly` and `cut`.
+ * Keys that ask for something once per press. Held keys (thrust, turning,
+ * rolling, burn, the beam's trigger and knobs) are read in `fly` and `cut`.
  */
 const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   Escape: { kind: "back" },
@@ -53,7 +73,7 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
  * cutter's settings for the server, and presses into actions.
  */
 export class Controls {
-  readonly intent: Intent = { thrust: new Vector3(), aim: new Vector3() };
+  readonly intent: Intent = { thrust: new Vector3(), aim: new Vector3(), turn: false, roll: 0 };
 
   private readonly keys: Keyboard;
   private readonly look: Look;
@@ -121,13 +141,16 @@ export class Controls {
   fly(now: number, { me, flying, flies, canPilot, canCut }: Situation): void {
     const { thrust, aim } = this.intent;
     const fly = flying && flies;
+    this.intent.turn = fly && turnHeld(this.keys);
+    this.intent.roll = fly ? rollAxis(this.keys) : 0;
+    const { turn, roll } = this.intent;
     // Thrust is relative to where you look, not to the tug: W burns toward
     // your line of sight, and the nose swings round onto it.
     if (fly) movementAxes(this.keys, thrust).applyQuaternion(this.look.gaze);
     else thrust.set(0, 0, 0);
-    // The nose follows the aim only while thrusting, so leave it out otherwise:
-    // looking around shouldn't send anything.
-    if (thrust.lengthSq() > 0) this.look.forward(aim);
+    // The nose follows the aim only while thrusting or turning, so leave it out
+    // otherwise: looking around shouldn't send anything.
+    if (turn || thrust.lengthSq() > 0) this.look.forward(aim);
     else aim.set(0, 0, 0);
 
     const seatKey = me ? `${me.ship}:${me.seat}:${canPilot}:${canCut}` : "";
@@ -137,11 +160,15 @@ export class Controls {
     const input: SentInput = {
       thrust: thrust.toArray(),
       aim: aim.toArray(),
+      turn,
+      roll,
       boost: fly && boostHeld(this.keys),
     };
     const same =
       !reseated &&
       input.boost === last.boost &&
+      input.turn === last.turn &&
+      input.roll === last.roll &&
       near(input.thrust, last.thrust) &&
       near(input.aim, last.aim);
     if (same) return;

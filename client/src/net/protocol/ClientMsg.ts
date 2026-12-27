@@ -19,11 +19,21 @@ export type ClientMsg = { "type": "ping", clientTime: number, } | { "type": "inp
 thrust: Vec3, 
 /**
  * World-space unit vector along the pilot's line of sight, or zero.
- * While `thrust` leads forward along it, the tug turns its nose onto
- * it. Thrust any other way (strafing, reversing, braking) comes from
- * jets and doesn't turn the tug.
+ * While `thrust` leads forward along it, or `turn` is set, the tug
+ * turns its nose onto it. Thrust any other way (strafing, reversing,
+ * braking) comes from jets and doesn't turn the tug.
  */
 aim: Vec3, 
+/**
+ * Turn the nose onto `aim` whatever the thrust, so a tug can turn in place.
+ */
+turn: boolean, 
+/**
+ * How fast to roll the tug about its nose, as a share of
+ * `Rules.roll_rate`: 1 rolls to starboard (clockwise, seen from the
+ * seats), -1 to port. Other values are clamped to that range.
+ */
+roll: number, 
 /**
  * Burn harder: multiplies thrust. It also pauses the cutter's beam,
  * which can't hold its spot through a hard burn.

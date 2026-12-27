@@ -16,13 +16,14 @@
 //! braking thrusters included, push a tug any way without turning it, and
 //! the beam director under the cab's chin swings anywhere within `LASER_ARC`
 //! of the nose (no further, or it would fire through the hull). The nose only
-//! follows the pilot's line of sight while they thrust forward along it. A
-//! flip-and-burn, or a swing onto a rock the cutter picked, would throw a
-//! first-person crew about.
+//! follows the pilot's line of sight while they thrust forward along it or
+//! hold the tug to it (turning.rs, which also rolls the tug). A flip-and-burn,
+//! or a swing onto a rock the cutter picked, would throw a first-person crew
+//! about.
 
 use std::sync::LazyLock;
 
-use glam::{DMat3, DQuat, DVec3};
+use glam::{DQuat, DVec3};
 
 use super::impacts::Strike;
 use super::ship::{DRY_MASS, PROPELLANT_CAPACITY, Ship};
@@ -75,13 +76,17 @@ pub struct Controls {
     pub thrust: Vec3,
     /// World-space unit vector along the pilot's line of sight, or zero.
     pub aim: Vec3,
+    /// Turn the nose onto `aim` whatever the thrust.
+    pub turn: bool,
+    /// Share of the full roll rate, -1 to 1, positive to starboard.
+    pub roll: f64,
     pub boost: bool,
 }
 
 impl World {
-    /// Ignores non-finite thrust and aim, clamps thrust to length 1 and
-    /// normalises the aim. Each part of
-    /// the input only counts from a player who works that seat's controls.
+    /// Ignores non-finite thrust, aim and roll, clamps thrust to length 1 and
+    /// roll to -1..1, and normalises the aim. Each part of the input only
+    /// counts from a player who works that seat's controls.
     pub fn set_input(&mut self, player: PlayerId, controls: Controls) {
         let thrust = DVec3::from(controls.thrust);
         let aim = DVec3::from(controls.aim);
@@ -94,6 +99,7 @@ impl World {
             if aim.is_finite() {
                 ship.aim = aim.normalize_or_zero();
             }
+            ship.steering.ask(controls.turn, controls.roll);
             ship.boost = controls.boost;
         }
     }
@@ -108,8 +114,6 @@ impl World {
     }
 
     pub(super) fn fly_ships(&mut self, dt: f64) {
-        let turn = 1.0 - (-TURN_RATE * dt).exp();
-
         for ship in self.ships.values_mut() {
             if ship.held() {
                 ship.jets.shut();
@@ -155,14 +159,7 @@ impl World {
             ship.feel_jets(force, nose, MAIN_THRUST);
             let from = ship.orientation;
 
-            // Turn onto the pilot's line of sight while they thrust forward
-            // along it, and at no other time: not to brake, reverse or strafe,
-            // and not to cut, since the laser turret aims itself.
-            let turned = if ship.thrust.dot(ship.aim) > MIN_THRUST_TO_TURN {
-                look_rotation(ship.aim, ship.orientation).map(|to| ship.orientation.slerp(to, turn).normalize())
-            } else {
-                None
-            };
+            let turned = ship.steer(dt);
             let near = ship.position.distance(self.mothership.position)
                 < LAYOUT.reach + HULL_REACH + ship.velocity.length() * dt + SWEEP_STEP;
             if near {
@@ -172,6 +169,7 @@ impl World {
                 ship.orientation = turned.unwrap_or(ship.orientation);
                 ship.hull_slack = 0.0;
             }
+            ship.steering.meet(turned, ship.orientation);
 
             for (id, rock) in self.rocks.parents() {
                 push_out_of_rock(ship, id, rock);
@@ -266,18 +264,6 @@ impl Mothership {
         let local = self.orientation.inverse() * (point - self.position);
         (meridian::clearance(local), self.orientation * meridian::normal(local))
     }
-}
-
-/// Rotation whose -Z points along `forward`, keeping roll close to `current`
-/// with a gentle pull toward world up. `None` if `forward` is zero.
-pub(super) fn look_rotation(forward: DVec3, current: DQuat) -> Option<DQuat> {
-    let f = forward.try_normalize()?;
-    let current_up = current * DVec3::Y;
-    let right = [current_up + DVec3::Y * 0.5, current_up, current * DVec3::X]
-        .into_iter()
-        .find_map(|up| f.cross(up).try_normalize())?;
-    let up = right.cross(f);
-    Some(DQuat::from_mat3(&DMat3::from_cols(right, up, -f)))
 }
 
 /// Pushes `ship`'s hull out of a sphere and removes most of its speed into it.
@@ -929,16 +915,5 @@ mod tests {
         world.set_input(P1, raw([0.0, 1.0, 0.0]));
         steps(&mut world, 2.0);
         assert!(ship(&world, P1).velocity.length() > 60.0, "no speed limit without the computer");
-    }
-
-    #[test]
-    fn look_rotation_points_the_nose() {
-        for dir in [DVec3::X, DVec3::NEG_Z, DVec3::Y, DVec3::NEG_Y, DVec3::new(1.0, 2.0, -3.0)] {
-            let q = look_rotation(dir, DQuat::IDENTITY).unwrap();
-            let nose = q * DVec3::NEG_Z;
-            assert!(nose.dot(dir.normalize()) > 1.0 - 1e-9, "{dir} → {nose}");
-            assert!((q.length() - 1.0).abs() < 1e-9);
-        }
-        assert!(look_rotation(DVec3::ZERO, DQuat::IDENTITY).is_none());
     }
 }

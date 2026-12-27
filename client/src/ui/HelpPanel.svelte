@@ -26,7 +26,10 @@
 
   const LOOK: Control[] = [{ keys: [], action: "mouse look · click to take the mouse" }];
   const FLY: Control[] = [
-    { keys: ["W A S D", "Q E"], action: "thrust · toward where you look" },
+    { keys: ["W A S D"], action: "thrust · toward where you look" },
+    { keys: ["R F"], action: "thrust up · down" },
+    { keys: ["Q E"], action: "roll left · right" },
+    { keys: ["right mouse", "Z"], action: "hold to turn the nose to where you look" },
     { keys: ["Shift"], action: "burn" },
     { keys: ["X"], action: "flight assist" },
   ];

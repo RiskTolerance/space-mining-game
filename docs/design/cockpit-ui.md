@@ -35,7 +35,7 @@ All of those paths are under `client/src/`.
 
 A component sends the action with `ui.act({ kind: "despin" })`. The queue on `Ui` keeps actions in order, and the game loop takes them once a frame.
 
-Held keys (thrust, burn, the beam's trigger and knobs) are not actions: `Controls.fly` and `Controls.cut` read them every frame.
+Held keys (thrust, turning, rolling, burn, the beam's trigger and knobs) are not actions: `Controls.fly` and `Controls.cut` read them every frame.
 
 ## Adding a cab control
 

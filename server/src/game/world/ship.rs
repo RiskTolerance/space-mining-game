@@ -15,6 +15,7 @@ use super::impacts::Strikes;
 use super::jets::Jets;
 use super::mining::{JobSite, ScanSite};
 use super::outfit::{Outfit, systems_fit};
+use super::turning::Steering;
 use super::upkeep::Strain;
 use crate::game::campaign::Loadout;
 use crate::game::cutter::{self, Cutter, Head};
@@ -41,6 +42,8 @@ pub(super) struct Ship {
     pub(super) thrust: DVec3,
     /// Unit vector along the pilot's line of sight, or zero.
     pub(super) aim: DVec3,
+    /// How the pilot turns and rolls the tug.
+    pub(super) steering: Steering,
     pub(super) boost: bool,
     /// Flight computer on.
     pub(super) assist: bool,
@@ -109,6 +112,7 @@ impl Ship {
             orientation: DQuat::IDENTITY,
             thrust: DVec3::ZERO,
             aim: DVec3::ZERO,
+            steering: Steering::default(),
             boost: false,
             assist: true,
             throttle: 0.0,
@@ -181,6 +185,7 @@ impl Ship {
             Seat::Pilot => {
                 self.thrust = DVec3::ZERO;
                 self.aim = DVec3::ZERO;
+                self.steering.ask(false, 0.0);
                 self.boost = false;
                 self.assist = true;
             }
@@ -201,6 +206,8 @@ impl Ship {
             delta_v: self.delta_v(),
             propellant_home: self.propellant_home(ms.dock_centre()),
             assist: self.assist,
+            rolled: self.steering.rolled(),
+            turn_blocked: self.steering.blocked(),
             speed_limit: self.speed_limit(),
             haul: self.haul,
             delivered: self.delivered,
