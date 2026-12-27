@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { SCALE, SCALE_TEXT, visorScale } from "../cab/visor-layout";
+import { KERF_TEXT, NUMBERS, SCALE, SCALE_TEXT, visorScale, WARNINGS } from "../cab/visor-layout";
 import type { View } from "../render/view";
 import { buildMarkers, type MarkerInput, onGlass } from "./markers";
 
@@ -57,5 +57,69 @@ describe("the words of the way home", () => {
         expect(top - bottom).toBeLessThan(6);
       }
     }
+  });
+});
+
+describe("the tag on the other tug", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The tag on a tug drawn `right` and `down` of the crosshair, px, in a 1600 × 900 window. */
+  const tag = (
+    right: number,
+    down: number,
+    tug: Partial<MarkerInput["tugs"][number]> = {},
+    cut: MarkerInput["cut"] = null,
+  ) => {
+    vi.stubGlobal("window", { innerWidth: 1600, innerHeight: 900 });
+    const view = {
+      project: () => ({ x: 800 + right, y: 450 + down, behind: false }),
+      renderSize: { width: 1600, height: 900 },
+      camera: { fov: 70 },
+      // The seat isn't in the middle of the tug.
+      cameraWorld: () => new Vector3(0, 0, 5),
+    } as unknown as View;
+    const other = { tug: 1, position: new Vector3(0, 0, 22), pilot: "P2", distance: 22, ...tug };
+    const input = {
+      target: null,
+      scanned: null,
+      cut,
+      block: null,
+      capture: null,
+      spot: null,
+      despinAim: null,
+      dock: null,
+      dockUrgent: false,
+      faces: [],
+      tugs: [other],
+    } satisfies MarkerInput;
+    return buildMarkers(view, input, () => false).tags[0]!;
+  };
+
+  it("names who flies the tug, and gives the distance from tug to tug", () => {
+    expect(tag(300, 0).label).toBe("Tug 2 · P2 · 22 m");
+    expect(tag(300, 0, { pilot: null }).label).toBe("Tug 2 · 22 m");
+  });
+
+  it("keeps clear of the readouts wherever the tug is, and near the tug", () => {
+    const scale = visorScale(900, 70);
+    const half = (tag(300, 0).label.length * 6.6) / 2 / scale;
+    for (const cut of [null, { rock: 5, progress: 0.5, crazing: false }]) {
+      const under = cut ? [KERF_TEXT] : [SCALE, SCALE_TEXT];
+      const boxes = [NUMBERS.left, NUMBERS.right, ...WARNINGS, ...under];
+      for (let right = -260; right <= 260; right += 20) {
+        for (let down = -200; down <= 200; down += 10) {
+          const { x, y } = tag(right, down, {}, cut);
+          expect(x).toBe(800 + right);
+          const [middle, top] = [right / scale, (y - 450) / scale];
+          for (const box of boxes) {
+            const across = middle + half > box.x && middle - half < box.x + box.width;
+            const over = top + 16 / scale > box.y && top < box.y + box.height;
+            expect(across && over, `${right}, ${down} px`).toBe(false);
+          }
+          expect(Math.abs(y - (450 + down - 26))).toBeLessThan(110);
+        }
+      }
+    }
+    expect(tag(300, 40).y).toBe(450 + 40 - 26);
   });
 });

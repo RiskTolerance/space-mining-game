@@ -1,6 +1,6 @@
 import type { Vector3 } from "three";
 
-import { clearOfReadouts, visorScaleOver } from "../cab/visor-layout";
+import { besideReadouts, clearOfReadouts, visorScaleOver } from "../cab/visor-layout";
 import { tugName } from "../game/crew";
 import { dockReadout } from "../game/dock";
 import { droneName, type FaceView, formatIce } from "../game/harvest";
@@ -52,7 +52,14 @@ export interface MarkerInput {
   dockUrgent: boolean;
   faces: readonly FaceMark[];
   /** Other tugs out in the belt, to tag. */
-  tugs: { tug: number; position: Vector3 }[];
+  tugs: {
+    tug: number;
+    position: Vector3;
+    /** Who flies the tug, as the crew list names them; null with nobody aboard. */
+    pilot: string | null;
+    /** From the middle of our tug to the middle of this one, so both crews read the same, m; null without a tug. */
+    distance: number | null;
+  }[];
 }
 
 /** A face this near the middle of the view tells how it is doing, CSS pixels. */
@@ -68,6 +75,8 @@ const WORDS = 34;
 /** The size of a mark's words, px: a letter's width on average, and a line's height. */
 const LETTER = 6.6;
 const LINE = 16;
+/** The top of the other tug's tag is this far over the tug's middle, px. */
+const TAG_RISE = 26;
 /** The bracket goes once it's this share of the view's height. */
 const BRACKET_MOST = 0.45;
 
@@ -127,17 +136,29 @@ function wordsUnder(
   lines: readonly string[],
   kerf: boolean,
 ): number {
+  return placeWords(view, at.x, at.y + gap, lines, kerf, clearOfReadouts) - at.y;
+}
+
+/** Where the top of `lines` goes, px, when `place` moves them from `top` out of the readouts' way. */
+function placeWords(
+  view: View,
+  x: number,
+  top: number,
+  lines: readonly string[],
+  kerf: boolean,
+  place: typeof clearOfReadouts,
+): number {
   const scale = visorScaleOver(window.innerHeight, view.renderSize.height, view.camera.fov);
   const middle = window.innerHeight / 2;
   const width = Math.max(...lines.map((line) => line.length)) * LETTER;
-  const top = clearOfReadouts(
-    (at.x - window.innerWidth / 2) / scale,
-    (at.y + gap - middle) / scale,
+  const placed = place(
+    (x - window.innerWidth / 2) / scale,
+    (top - middle) / scale,
     width / scale,
     (lines.length * LINE) / scale,
     kerf,
   );
-  return top * scale + middle - at.y;
+  return placed * scale + middle;
 }
 
 /**
@@ -265,14 +286,14 @@ function onScreen(view: View, world: Vector3 | null): { x: number; y: number } |
   return p.behind ? null : { x: p.x, y: p.y };
 }
 
-/** The other tugs' tags, but for the ones across the cab. */
-function tags(view: View, { tugs }: MarkerInput, onCab: OnCab): MarkerView["tags"] {
-  const camera = view.cameraWorld();
-  return tugs.flatMap((t) => {
+/** The other tugs' tags, clear of the readouts by the crosshair, but for the ones across the cab. */
+function tags(view: View, input: MarkerInput, onCab: OnCab): MarkerView["tags"] {
+  return input.tugs.flatMap((t) => {
     const p = view.project(t.position);
     if (p.behind) return [];
-    const label = `${tugName(t.tug)} · ${formatDistance(camera.distanceTo(t.position))}`;
-    const y = p.y - 26;
+    const distance = t.distance === null ? null : formatDistance(t.distance);
+    const label = [tugName(t.tug), t.pilot, distance].filter((part) => part !== null).join(" · ");
+    const y = placeWords(view, p.x, p.y - TAG_RISE, [label], kerfOn(input), besideReadouts);
     if (onGlass(onCab, p.x, y, [label]).length === 0) return [];
     return [{ tug: t.tug, x: p.x, y, label }];
   });

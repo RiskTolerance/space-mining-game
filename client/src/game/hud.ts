@@ -6,6 +6,7 @@ import type { View } from "../render/view";
 import { CATCH_NEAR } from "../ui/cutting";
 import type { FaceMark, MarkerInput } from "../ui/markers";
 import type { HudState } from "../ui/state.svelte";
+import { crewLabel } from "./crew";
 import { held } from "./dock";
 import { facePoint, harvestView } from "./harvest";
 import type { Session, Situation } from "./session";
@@ -74,7 +75,7 @@ export function markerInput(
   dock: DockPoint | null,
   faces: readonly FaceMark[],
 ): MarkerInput {
-  const { frame, flying, myShip, ownShip, ownShipId, rules, ships } = s;
+  const { frame, flying, myShip, ownShip, ownShipId, players, rules, ships } = s;
   // The cutter's marks: the free block nearest the deck (or the one being
   // despun), the deck's catch point while it's near, the spot and the despin aim.
   const cutting = flying ? (myShip?.cutting ?? null) : null;
@@ -135,7 +136,16 @@ export function markerInput(
       .filter((ship) => ship.id !== ownShipId && !held(ship.dock))
       .flatMap((ship) => {
         const entity = frame?.entities.find((e) => e.id === ship.id);
-        return entity ? [{ tug: ship.tug, position: entity.position }] : [];
+        if (!entity) return [];
+        const pilot = ship.pilot ?? ship.cutter;
+        return [
+          {
+            tug: ship.tug,
+            position: entity.position,
+            pilot: pilot === null ? null : crewLabel(pilot, players, null),
+            distance: ownShip ? ownShip.position.distanceTo(entity.position) : null,
+          },
+        ];
       }),
   };
 }
