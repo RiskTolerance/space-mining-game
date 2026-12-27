@@ -19,15 +19,19 @@ use crate::protocol::{EntityId, MiningEvent, Obstacle};
 
 /// Slower than this is a touch, not a blow, m/s.
 const MIN_SPEED: f64 = 0.4;
-/// A new blow has to be this many times as fast as the tug has lately been
-/// meeting things.
+/// A tug that meets something slower than this may only be leaning on it, m/s:
+/// boosting with its tanks dry, a tug meets a wall at 5 m/s every tick.
+/// Anything faster is a blow.
+pub(super) const LEANING: f64 = 5.5;
+/// A blow slower than `LEANING` has to be this many times as fast as the tug
+/// has lately been meeting things.
 const FRESH: f64 = 2.0;
 /// How quickly what the tug lately met is forgotten, 1/s.
 const FORGET: f64 = 8.0;
 /// A tug that met something less than this long ago is still up against it, s.
 const IN_TOUCH: f64 = 0.3;
 /// While a tug slides, meeting the surface at less than this share of its
-/// sliding speed is a scrape over an uneven hull, not a blow.
+/// sliding speed, and slower than `LEANING`, is a scrape over an uneven hull.
 const SCRAPE: f64 = 0.2;
 
 /// One contact that stopped a tug's hull.
@@ -50,7 +54,8 @@ pub(super) struct Strike {
 #[derive(Debug, Default)]
 pub(super) struct Strikes {
     hardest: Option<Strike>,
-    /// Closing speed of what the tug lately met, m/s; it falls away with time.
+    /// Closing speed of what the tug lately met, m/s, up to `LEANING`; it
+    /// falls away with time.
     lately: f64,
     /// How long ago the hull last met anything, s.
     clear: f64,
@@ -65,7 +70,7 @@ impl Strikes {
     /// Whether a tug that meets a surface at `speed` while it moves along the
     /// surface at `along` (m/s) is only scraping along it.
     pub(super) fn scrapes(&mut self, speed: f64, along: f64) -> bool {
-        let scrapes = self.in_touch() && speed < SCRAPE * along;
+        let scrapes = self.in_touch() && speed < LEANING && speed < SCRAPE * along;
         if scrapes {
             self.clear = 0.0;
         }
@@ -87,8 +92,8 @@ impl Strikes {
         self.clear += dt;
         let strike = self.hardest.take()?;
         self.clear = 0.0;
-        let fresh = strike.speed > MIN_SPEED && strike.speed > self.lately * FRESH;
-        self.lately = self.lately.max(strike.speed);
+        let fresh = strike.speed >= LEANING || strike.speed > MIN_SPEED && strike.speed > self.lately * FRESH;
+        self.lately = self.lately.max(strike.speed.min(LEANING));
         fresh.then_some(strike)
     }
 }

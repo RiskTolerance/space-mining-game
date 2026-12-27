@@ -45,8 +45,8 @@ assist: boolean,
  */
 rolled: boolean, 
 /**
- * The hull met something that stopped the tug turning or rolling this
- * tick, whatever the pilot asks.
+ * The hull met something that stopped or slowed the tug's turn or roll
+ * this tick, whatever the pilot asks.
  */
 turnBlocked: boolean, 
 /**

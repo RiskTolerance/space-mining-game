@@ -10,13 +10,14 @@ use std::f64::consts::PI;
 
 use glam::{DMat3, DQuat, DVec3};
 
-use super::contact::{depth_over, hulls_within};
+use super::contact::{depth_over, hull_gap};
 use super::turning::{ROLL_EASE, ROLL_RATE};
 use crate::game::meridian::Pose;
 
-/// How far into the margin round the Meridian's hull a berth may take a tug on
-/// its way in, m. The margin is 1.1 m, so the hulls don't meet.
-const DEEPEST: f64 = 1.0;
+/// A way in is clear if it goes no deeper than this into the margin round the
+/// Meridian's hull, m. The distance field is 2 m coarse, so inside thin parts
+/// such as a guide boom or the umbilical arm it may read no deeper than this.
+const DEEPEST: f64 = 0.1;
 
 /// A leg takes `LEG_TIME`, `TURN_TIME` more for turning a tug end for end
 /// (less for less of a turn), and a second more for each `HAUL_SPEED` metres
@@ -25,20 +26,49 @@ const LEG_TIME: f64 = 3.0; // s
 const TURN_TIME: f64 = 3.0; // s
 const HAUL_SPEED: f64 = 5.0; // m/s
 const SHORT_HAUL: f64 = 13.0; // m
+/// A leg starts before the last one ends, by this share of the shorter of the
+/// two, so that the tug never comes to a stop on the way.
+const BLEND: f64 = 0.4;
 /// A berth stops the drift a tug came in with over this long, s.
 const SETTLE_TIME: f64 = 1.5;
 /// A berth stops the roll a tug came in with over this long, s: no harder than
 /// the roll stops when its pilot lets go of the key.
 const ROLL_SETTLE_TIME: f64 = 2.0 * ROLL_EASE;
-/// Ways out of the bay's walls while a tug turns on its way straight in, tried
-/// in order: metres off the berth's floor and metres out towards the bay's
-/// mouth, at the furthest.
-const DETOURS: [[f64; 2]; 9] =
-    [[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [4.0, 6.0], [4.0, 12.0], [4.0, 18.0], [4.0, 24.0], [4.0, 30.0], [2.0, 36.0]];
-/// Places outside the mouth for a tug to turn that can't on its way in: metres
-/// off the berth's floor, out from the berth, and away from the other berth.
-const TURNING_PLACES: [[f64; 3]; 5] =
-    [[5.0, 30.0, 0.0], [7.0, 34.0, 0.0], [10.0, 40.0, 0.0], [6.0, 36.0, 8.0], [10.0, 42.0, 14.0]];
+/// How far a tug that goes in along one curve may swing off the straight line,
+/// halfway along: metres off the berth's floor, out towards the bay's mouth,
+/// and away from the other berth.
+const DETOURS: [[f64; 3]; 14] = [
+    [0.0, 0.0, 0.0],
+    [2.0, 0.0, 0.0],
+    [4.0, 0.0, 0.0],
+    [4.0, 6.0, 0.0],
+    [4.0, 12.0, 0.0],
+    [4.0, 18.0, 0.0],
+    [4.0, 24.0, 0.0],
+    [4.0, 30.0, 0.0],
+    [2.0, 36.0, 0.0],
+    [0.0, 6.0, 4.0],
+    [0.0, 12.0, 4.0],
+    [0.0, 18.0, 4.0],
+    [0.0, 24.0, 4.0],
+    [0.0, 30.0, 4.0],
+];
+/// Places outside the mouth for a tug to turn that can't on its way in, from
+/// where it goes straight in: metres off the berth's floor, out from the
+/// berth, and away from the other berth.
+const TURNING_PLACES: [[f64; 3]; 11] = [
+    [1.0, 22.0, 0.0],
+    [1.0, 26.0, 0.0],
+    [2.0, 30.0, 0.0],
+    [4.0, 26.0, 0.0],
+    [3.0, 26.0, 3.0],
+    [3.0, 30.0, 3.0],
+    [5.0, 30.0, 0.0],
+    [7.0, 34.0, 0.0],
+    [10.0, 40.0, 0.0],
+    [6.0, 36.0, 8.0],
+    [10.0, 42.0, 14.0],
+];
 /// Room a berth keeps between two tugs' hulls, m.
 const APART: f64 = 0.6;
 /// How often on the way in a tug's hull is checked against the other tug's, s.
@@ -101,6 +131,11 @@ impl Leg {
         Self { from, to, settled, flat, spin, motion, detour, duration }
     }
 
+    /// How long after this leg starts the `next` one does, s.
+    fn time_to(&self, next: &Self) -> f64 {
+        self.duration - BLEND * self.duration.min(next.duration)
+    }
+
     /// The tug's pose and velocity `time` seconds into the leg.
     fn at(&self, time: f64) -> (Pose, DVec3) {
         let t = (time / self.duration).clamp(0.0, 1.0);
@@ -129,35 +164,72 @@ impl Leg {
 
 impl Berthing {
     /// Plans a tug's way from `from`, where it has `motion`, into its berth at
-    /// `to`: the most direct way that's clear of the Meridian's hull and of the
-    /// other tug's. `aside` points away from the other berth, and `other` says
-    /// where the other tug will be some seconds from now, if there is one.
-    /// `None`: every way is blocked.
+    /// `to`: the quickest way that's clear of the Meridian's hull and of the
+    /// other tug's, or the one that comes nearest to it. `aside` points away
+    /// from the other berth. Each of `other` is where the other tug may be some
+    /// seconds from now, and `it_stays` is whether that's its own berth.
+    /// `None`: the other tug is in every way, and will move on.
     pub(super) fn plan(
         from: Pose,
         motion: Motion,
         to: Pose,
         aside: DVec3,
-        other: Option<impl Fn(f64) -> Pose>,
+        other: &[&dyn Fn(f64) -> Pose],
+        it_stays: bool,
     ) -> Option<Self> {
-        // No tug flies this deep into the margin, but one put there still gets home.
-        let inside = depth_over(DEEPEST, from) > DEEPEST;
-        ways(from, motion, to, aside).map(|legs| Self { legs, elapsed: 0.0 }).find(|way| {
-            let blocked = other.as_ref().is_some_and(|other| way.meets(other));
-            !blocked && (inside || way.is_clear())
-        })
+        // No way is any clearer than the place it starts from.
+        let clear = depth_over(DEEPEST, from) + 0.01;
+        let crowding = |way: &Self, enough| other.iter().map(|other| way.crowding(other, enough)).fold(0.0, f64::max);
+        let mut ways: Vec<_> = ways(from, motion, to, aside).map(Self::new).collect();
+        ways.sort_by(|a, b| a.duration().total_cmp(&b.duration()));
+        // How bad each way is at least, m, and which it is.
+        let mut faults = Vec::new();
+        for (i, way) in ways.iter().enumerate() {
+            let crowding = crowding(way, 0.0);
+            if crowding > 0.0 {
+                if it_stays {
+                    faults.push((crowding, i));
+                }
+                continue;
+            }
+            let depth = way.deepest(clear);
+            if depth <= clear {
+                return Some(ways.swap_remove(i));
+            }
+            faults.push((depth, i));
+        }
+        faults.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut least, mut best) = (f64::INFINITY, None);
+        for (at_least, i) in faults {
+            if at_least >= least {
+                break;
+            }
+            let crowding = crowding(&ways[i], least);
+            let fault = crowding + ways[i].deepest(least - crowding);
+            if fault < least {
+                (least, best) = (fault, Some(i));
+            }
+        }
+        best.map(|i| ways.swap_remove(i))
     }
 
-    /// The tug's pose and velocity `time` seconds after the catch.
+    fn new(legs: Vec<Leg>) -> Self {
+        Self { legs, elapsed: 0.0 }
+    }
+
+    /// The tug's pose and velocity `time` seconds after the catch. Each leg
+    /// adds its move and its turn to those before, which are all but over.
     fn at(&self, mut time: f64) -> (Pose, DVec3) {
-        let (last, legs) = self.legs.split_last().expect("a way has a leg");
-        for leg in legs {
-            if time < leg.duration {
-                return leg.at(time);
-            }
-            time -= leg.duration;
+        let (first, legs) = self.legs.split_first().expect("a way has a leg");
+        let (mut pose, mut velocity) = first.at(time);
+        for (last, leg) in self.legs.iter().zip(legs) {
+            time -= last.time_to(leg);
+            let (there, more) = leg.at(time.max(0.0));
+            pose.position += there.position - leg.from.position;
+            pose.orientation = (pose.orientation * leg.from.orientation.inverse() * there.orientation).normalize();
+            velocity += more;
         }
-        last.at(time)
+        (pose, velocity)
     }
 
     /// Draws the tug on for `dt` seconds. Returns its pose and velocity, and
@@ -174,51 +246,68 @@ impl Berthing {
     }
 
     fn duration(&self) -> f64 {
-        self.legs.iter().map(|leg| leg.duration).sum()
+        let before_last: f64 = self.legs.windows(2).map(|legs| legs[0].time_to(&legs[1])).sum();
+        before_last + self.legs.last().expect("a way has a leg").duration
     }
 
-    /// Whether the tug's hull comes near the other tug's on the way.
-    fn meets(&self, other: impl Fn(f64) -> Pose) -> bool {
-        let looks = (self.duration() / LOOK_EVERY).ceil() as u32;
-        (0..=looks).map(|i| f64::from(i) * LOOK_EVERY).any(|time| {
-            // Two tugs that start out closer than `APART` only have to part.
-            let room = APART * (time / SETTLE_TIME).min(1.0);
-            hulls_within(room, self.at(time).0, other(time))
-        })
+    /// How far the tug's hull comes into the room it should leave the other
+    /// tug's on the rest of the way, m, or something over `enough` if that's
+    /// less. Tugs that start out closer than `APART`, or one in the other,
+    /// have to part and never close in again.
+    pub(super) fn crowding(&self, other: impl Fn(f64) -> Pose, enough: f64) -> f64 {
+        let looks = ((self.duration() - self.elapsed) / LOOK_EVERY).ceil() as u32;
+        let mut widest = f64::NEG_INFINITY;
+        let mut crowding: f64 = 0.0;
+        for time in (0..=looks).map(|i| f64::from(i) * LOOK_EVERY) {
+            let gap = hull_gap(self.ahead(time), other(time));
+            widest = widest.max(gap);
+            crowding = crowding.max(widest.min(APART * (time / SETTLE_TIME).min(1.0)) - gap);
+            if crowding > enough {
+                break;
+            }
+        }
+        crowding
     }
 
-    /// Whether the tug's hull keeps clear of the Meridian's on the way.
-    fn is_clear(&self) -> bool {
-        self.legs.iter().all(|leg| {
-            (0..=PATH_SAMPLES).all(|i| {
-                let (pose, _) = leg.at(leg.duration * f64::from(i) / f64::from(PATH_SAMPLES));
-                depth_over(DEEPEST, pose) <= DEEPEST
-            })
-        })
+    /// How deep the way takes the tug's hull into the margin round the
+    /// Meridian's, m, or something over `enough` if that's less.
+    fn deepest(&self, enough: f64) -> f64 {
+        let samples = PATH_SAMPLES * self.legs.len() as u32;
+        // A few poses all along the way first: they rule most bad ways out.
+        let order = [0, 4, 2, 6, 1, 3, 5, 7].into_iter().flat_map(|first| (first..=samples).step_by(8));
+        let mut deepest = 0.0;
+        for i in order {
+            deepest = depth_over(deepest, self.at(self.duration() * f64::from(i) / f64::from(samples)).0);
+            if deepest > enough {
+                break;
+            }
+        }
+        deepest
     }
 }
 
-/// The ways from `from` into the berth at `to`, in the order to try them (see
-/// `Berthing::plan`).
+/// The ways to try from `from` into the berth at `to` (see `Berthing::plan`).
 fn ways(from: Pose, motion: Motion, to: Pose, aside: DVec3) -> impl Iterator<Item = Vec<Leg>> {
-    let off = move |lift: f64, out: f64| to.orientation * DVec3::new(0.0, lift, -out);
-    let direct = DETOURS.into_iter().map(move |[lift, out]| vec![Leg::new(from, motion, to, off(lift, out))]);
+    let off = move |[lift, out, away]: [f64; 3]| to.orientation * DVec3::new(0.0, lift, -out) + aside * away;
+    let direct = DETOURS.into_iter().map(move |detour| vec![Leg::new(from, motion, to, off(detour))]);
 
     let out = to.orientation * DVec3::NEG_Z;
     let nose = from.orientation * DVec3::NEG_Z;
     // The tug backs out along its own length, the way it came in, or straight out.
     let along = if nose.dot(out) < 0.0 { -nose } else { nose };
-    let by_turning = TURNING_PLACES.into_iter().flat_map(move |[lift, far, away]| {
-        let place = Pose { position: to.position + off(lift, far) + aside * away, ..to };
-        [along, out].map(|back| {
+    let by_turning = TURNING_PLACES.into_iter().flat_map(move |place| {
+        let place = Pose { position: to.position + off(place), ..to };
+        let there = |from: Pose, motion: Motion| {
+            [Leg::new(from, motion, place, DVec3::ZERO), Leg::new(place, Motion::default(), to, DVec3::ZERO)]
+        };
+        let backing_out = [along, out].map(|back| {
             let distance = (place.position - from.position).dot(out).max(0.0) / back.dot(out).max(0.5);
             let clear = Pose { position: from.position + back * distance, ..from };
-            vec![
-                Leg::new(from, motion, clear, DVec3::ZERO),
-                Leg::new(clear, Motion::default(), place, DVec3::ZERO),
-                Leg::new(place, Motion::default(), to, DVec3::ZERO),
-            ]
-        })
+            let mut legs = vec![Leg::new(from, motion, clear, DVec3::ZERO)];
+            legs.extend(there(clear, Motion::default()));
+            legs
+        });
+        [Vec::from(there(from, motion))].into_iter().chain(backing_out)
     });
     direct.chain(by_turning)
 }

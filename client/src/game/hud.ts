@@ -171,6 +171,7 @@ export function hudState(
         )
       : null,
     missedVote: session.missedVote,
+    launchHeld: session.launchHeldBy !== null,
     speed: s.ownShip?.velocity.length() ?? 0,
     target,
     seat: s.me?.seat ?? null,

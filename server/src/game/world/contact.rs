@@ -19,7 +19,7 @@ use glam::{DMat3, DQuat, DVec3, UVec3};
 
 use super::Mothership;
 use super::flight::{BOUNCE, HULL_BOX_CENTRE, HULL_BOX_HALF, HULL_REACH};
-use super::impacts::Strike;
+use super::impacts::{LEANING, Strike};
 use super::ship::Ship;
 use crate::game::meridian::{self, Pose};
 use crate::protocol::Obstacle;
@@ -40,13 +40,15 @@ const TOUCHING: f64 = 0.0005;
 /// How deep a turn, and a move, may leave a hull that was clear before, m.
 const TURN_SLOP: f64 = 0.002;
 const MOVE_SLOP: f64 = 0.01;
+/// The fastest a tug that turns against a wall pushes itself off, m/s: a turn
+/// that would take a harder shove goes slower. And how often a turn is tried
+/// again, smaller, to keep to that.
+const SHOVE: f64 = 3.0;
+const MAX_TURNS: usize = 6;
 /// A move that's too deep by less than this only rubs, m: the tug's slack grows
 /// to let it by, so that no unevenness holds a tug in a gap it flew into.
 const RUB: f64 = 0.005;
 
-/// A tug that meets the hull slower than this is leaning on it and doesn't
-/// bounce, m/s. A boosting tug leans at about 3 m/s.
-const LEANING: f64 = 3.5;
 /// How much of the speed that a leaning tug loses goes into slipping off
 /// sideways: at the middle of its hull, and more by the edges.
 const SLIP: [f64; 2] = [0.15, 0.35];
@@ -156,6 +158,8 @@ struct Contact {
 struct Near {
     points: Vec<HullPoint>,
     pose: Option<Pose>,
+    /// Where the hull last met the Meridian's, in the Meridian's frame.
+    met: Option<DVec3>,
 }
 
 impl Near {
@@ -197,6 +201,7 @@ impl Near {
                 (contact.edge, most) = (point, weight);
             }
         }
+        self.met = contact.as_ref().map(|contact| contact.at).or(self.met);
         contact
     }
 }
@@ -251,38 +256,26 @@ impl Contact {
 
 /// Moves `ship` for a tick near the Meridian, turning it to `turned` on the way.
 ///
-/// The move and the turn go together, in steps short enough not to miss a thin
-/// part. If a step can't turn without jamming the hull, say with the tail
-/// against the bay's wall, the tug flies on without turning. If a step can't
-/// move either, the tug stays where it was, at rest. A tug may sit up to its
-/// `hull_slack` into the margin round the Meridian's hull, until it's clear.
+/// The tug moves and turns by turns, in steps short enough not to miss a thin
+/// part. A tug that turns against a wall pushes itself off, and turns no
+/// faster than `SHOVE` allows. If a step can't turn without jamming the hull,
+/// say with the tail between the bay's walls, the tug flies on without
+/// turning. If a step can't move, the tug stays where it was, at rest. A tug
+/// may sit up to its `hull_slack` into the margin round the Meridian's hull,
+/// until it's clear.
 pub(super) fn move_past_meridian(ship: &mut Ship, mut turned: Option<DQuat>, ms: &Mothership, dt: f64) {
     let from = ship.orientation;
     let travel = ship.velocity.length() * dt + turned.map_or(0.0, |to| from.angle_between(to)) * HULL_REACH;
     let steps = (travel / SWEEP_STEP).ceil().max(1.0);
     let h = dt / steps;
     let mut near = Near::default();
-    // How much deeper than its slack the hull is.
+    // How much deeper than its slack the hull is, and how far the turn may still push the tug.
     let mut depth = near.contact(ms.local(ship)).map_or(0.0, |contact| (contact.depth - ship.hull_slack).max(0.0));
+    let mut shove = SHOVE * dt;
 
     for step in 1..=steps as usize {
-        let (position, orientation, velocity) = (ship.position, ship.orientation, ship.velocity);
-        if let Some(to) = turned {
-            let struck = ship.strikes.hardest();
-            ship.position += ship.velocity * h;
-            ship.orientation = from.slerp(to, step as f64 / steps).normalize();
-            let left = push_out(ship, ms, &mut near);
-            if left <= depth.max(TURN_SLOP) {
-                depth = left;
-                continue;
-            }
-            // The turn never happened, nor what it struck.
-            (ship.position, ship.orientation, ship.velocity) = (position, orientation, velocity);
-            ship.strikes.set_hardest(struck);
-            turned = None;
-        }
-
         // Each try starts over from the same place, on the course the last one was left with.
+        let position = ship.position;
         let limit = depth.max(MOVE_SLOP);
         let mut least = f64::INFINITY;
         for _ in 0..MAX_SLIDES {
@@ -292,29 +285,76 @@ pub(super) fn move_past_meridian(ship: &mut Ship, mut turned: Option<DQuat>, ms:
                 break;
             }
         }
-        if least <= limit {
-            depth = least;
-            continue;
+        if least > limit {
+            ship.position = position;
+            jam(ship, ms, near.met);
+            if least < limit + RUB && ship.hull_slack < HULL_SLACK {
+                ship.hull_slack += least;
+            }
+            break;
         }
-        ship.position = position;
-        jam(ship, ms, &mut near);
-        if least < limit + RUB && ship.hull_slack < HULL_SLACK {
-            ship.hull_slack += least;
+        depth = least;
+
+        if let Some(to) = turned {
+            let next = from.slerp(to, step as f64 / steps).normalize();
+            match turn_against(ship, next, ms, &mut near, depth.max(TURN_SLOP), shove) {
+                Some((left, pushed)) => (depth, shove) = (left, shove - pushed),
+                None => turned = None,
+            }
+            if ship.orientation != next {
+                turned = None;
+            }
         }
-        break;
     }
     if ship.hull_slack > 0.0 && near.contact(ms.local(ship)).is_none() {
         ship.hull_slack = 0.0;
     }
 }
 
-/// Stops `ship` dead against the hull, and notes the strike.
-fn jam(ship: &mut Ship, ms: &Mothership, near: &mut Near) {
+/// Turns `ship` towards `next` where it is, as far as it gets while its hull
+/// is pushed out of the Meridian's by no more than `shove` metres. Returns how
+/// deep that leaves the hull and how far it was pushed, m. `None`: the hull
+/// would jam deeper than `limit`, so the turn never happened.
+fn turn_against(
+    ship: &mut Ship,
+    next: DQuat,
+    ms: &Mothership,
+    near: &mut Near,
+    limit: f64,
+    shove: f64,
+) -> Option<(f64, f64)> {
+    let (position, orientation, velocity, struck) =
+        (ship.position, ship.orientation, ship.velocity, ship.strikes.hardest());
+    let mut share = 1.0;
+    for _ in 0..MAX_TURNS {
+        ship.orientation = if share < 1.0 { orientation.slerp(next, share).normalize() } else { next };
+        let left = push_out(ship, ms, near);
+        let pushed = ship.position.distance(position);
+        if left <= limit && pushed <= shove {
+            return Some((left, pushed));
+        }
+        (ship.position, ship.orientation, ship.velocity) = (position, orientation, velocity);
+        ship.strikes.set_hardest(struck);
+        share *= (0.9 * shove / pushed.max(1e-9)).clamp(0.1, 0.5);
+    }
+    None
+}
+
+/// Stops `ship` dead against the Meridian's hull, which it met at `met`
+/// (Meridian's frame), and notes the strike.
+fn jam(ship: &mut Ship, ms: &Mothership, met: Option<DVec3>) {
     let lost = ms.velocity - ship.velocity;
-    if let (Some(push), Some(contact)) = (lost.try_normalize(), near.contact(ms.local(ship))) {
-        let (at, speed) = (ms.to_world(contact.at), lost.length());
-        let impulse = speed * ship.mass();
-        ship.strike(Strike { with: Obstacle::Meridian, other: None, at, push, speed, impulse });
+    if let (Some(push), Some(met)) = (lost.try_normalize(), met) {
+        let speed = lost.length();
+        let strike = Strike {
+            with: Obstacle::Meridian,
+            other: None,
+            at: ms.to_world(met),
+            push,
+            speed,
+            impulse: speed * ship.mass(),
+        };
+        ship.strike(strike);
     }
     ship.velocity = ms.velocity;
 }
@@ -367,24 +407,24 @@ pub(super) fn depth_over(least: f64, pose: Pose) -> f64 {
     deepest
 }
 
-/// Whether the hulls of two tugs at `a` and `b` are within about `gap` metres
-/// of each other (they overlap, for a `gap` of 0). Two boxes are apart if they
-/// are along one of their faces' normals or square to an edge of each.
-pub(super) fn hulls_within(gap: f64, a: Pose, b: Pose) -> bool {
+/// The gap between the hulls of two tugs at `a` and `b`, m, or less where they
+/// face each other corner to corner. Below 0, the hulls overlap by that much.
+/// Two boxes are as far apart as they are along the best of their faces'
+/// normals and the lines square to an edge of each.
+pub(super) fn hull_gap(a: Pose, b: Pose) -> f64 {
     let centre = |pose: Pose| pose.position + pose.orientation * HULL_BOX_CENTRE;
     let between = centre(b) - centre(a);
-    if between.length() >= 2.0 * (HULL_REACH + gap) {
-        return false;
+    if between.length() > 3.0 * HULL_REACH {
+        return between.length() - 2.0 * HULL_REACH;
     }
-    let half = HULL_BOX_HALF + gap / 2.0;
     let boxes = [DMat3::from_quat(a.orientation), DMat3::from_quat(b.orientation)];
-    let apart = |axis: DVec3| {
-        let reach: f64 = boxes.iter().map(|turn| (turn.transpose() * axis).abs().dot(half)).sum();
-        axis.length_squared() > 1e-9 && between.dot(axis).abs() > reach
+    let along = |axis: DVec3| {
+        let reach: f64 = boxes.iter().map(|turn| (turn.transpose() * axis).abs().dot(HULL_BOX_HALF)).sum();
+        between.dot(axis).abs() - reach
     };
     let [a, b] = boxes.map(|turn| [turn.x_axis, turn.y_axis, turn.z_axis]);
-    let edges = a.iter().flat_map(|x| b.iter().map(move |y| x.cross(*y)));
-    !a.iter().chain(&b).copied().chain(edges).any(apart)
+    let edges = a.iter().flat_map(|x| b.iter().filter_map(move |y| x.cross(*y).try_normalize()));
+    a.iter().chain(&b).copied().chain(edges).map(along).fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// The points a tug's hull is tested at, ship-local.
@@ -435,24 +475,21 @@ mod tests {
         s.propellant = 18.0;
     }
 
-    /// A tick of the berths' work and of flight, and nothing else.
+    /// A tick of flight and nothing else. The berths don't work, so no catch
+    /// can hide a tug that's stuck.
     fn tick(world: &mut World) {
         world.tick += 1;
-        world.work_berths(DT);
         world.fly_ships(DT);
     }
 
-    /// Flies P1's tug on `stick` for `seconds`, or until its berth catches it.
-    /// Returns the furthest it got from where it was, m: no end of a way if caught.
+    /// Flies P1's tug on `stick` for `seconds`. Returns the furthest it got
+    /// from where it was, m.
     fn furthest(world: &mut World, stick: DVec3, aim: DVec3, seconds: f64) -> f64 {
         let start = ship(world, P1).position;
         world.set_input(P1, aimed(stick, aim));
         let mut furthest: f64 = 0.0;
         for _ in 0..(seconds / DT) as usize {
             tick(world);
-            if ship(world, P1).held() {
-                return f64::INFINITY;
-            }
             furthest = furthest.max(ship(world, P1).position.distance(start));
         }
         furthest
@@ -501,8 +538,8 @@ mod tests {
             let shared = |a: Pose, b: Pose| HULL.points.iter().any(|p| inside(b, a.position + a.orientation * p.at));
             let share = shared(a, b) || shared(b, a);
             // The points are half a metre apart, so boxes that only just cross may share none.
-            assert!(!share || hulls_within(0.0, a, b), "{a:?} and {b:?} share a point");
-            assert!(share || !hulls_within(-1.0, a, b), "{a:?} and {b:?} share no point");
+            assert!(!share || hull_gap(a, b) <= 0.0, "{a:?} and {b:?} share a point");
+            assert!(share || hull_gap(a, b) > -1.0, "{a:?} and {b:?} share no point");
             overlaps += usize::from(share);
         }
         assert!((50..290).contains(&overlaps), "{overlaps}");
@@ -510,8 +547,8 @@ mod tests {
 
     /// Tugs thrown at the bay, or turned about in it after a launch, whose
     /// pilots then hold one stick: `check` sees each tug every tick, with the
-    /// velocity it had the tick before, and `rest` each tug 15 s on, if it
-    /// hasn't docked, with its stick and where its pilot looks.
+    /// velocity it had the tick before, and `rest` each tug 15 s on, with its
+    /// stick and where its pilot looks.
     fn hold_a_stick_about_the_bay(
         seed: u64,
         runs: u32,
@@ -549,9 +586,7 @@ mod tests {
                 tick(&mut world);
                 check(&world, velocity);
             }
-            if !ship(&world, P1).held() {
-                rest(&mut world, stick, aim);
-            }
+            rest(&mut world, stick, aim);
         }
     }
 
@@ -563,9 +598,6 @@ mod tests {
             45,
             |world, before| {
                 let s = ship(world, P1);
-                if s.held() {
-                    return;
-                }
                 let cut = margin_cut(world, P1);
                 met += u32::from(cut > 0.0);
                 assert!(cut <= s.hull_slack + MOVE_SLOP + 1e-9, "{cut} m into the hull at {}", s.position);

@@ -86,6 +86,7 @@
         seat={seat ?? me.seat}
         speed={hud.speed}
         dockDistance={hud.dockDistance}
+        launchHeld={hud.launchHeld}
         call={docked && hud.mission ? voteCall(hud.mission, hud.players, hud.playerId) : null}
       />
       {#if pilot && flying}

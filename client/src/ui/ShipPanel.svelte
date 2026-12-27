@@ -26,11 +26,14 @@
     speed: number;
     /** Metres to the edge of the delivery zone (0 inside), or null if unknown. */
     dockDistance: number | null;
+    /** The other tug is coming in across the way out that our pilot tried to launch along. */
+    launchHeld: boolean;
     /** The vote the docked crew has started, if any. */
     call: string | null;
   }
 
-  let { me, ship, rules, target, scan, seat, speed, dockDistance, call }: Props = $props();
+  let { me, ship, rules, target, scan, seat, speed, dockDistance, launchHeld, call }: Props =
+    $props();
 
   const capacity = $derived(rules.cargoCapacity);
   const load = $derived(totalTonnes(ship.cargo));
@@ -53,6 +56,12 @@
     const c = ship.cutting;
     const flies = pilot && seat === "pilot";
     if (ship.dock === "docked") {
+      if (launchHeld) {
+        return {
+          text: "Can't launch yet · the other tug is coming in across your way out",
+          tone: "warn",
+        };
+      }
       return pilot
         ? { text: "Docked · L to launch · B for the departure board", tone: "ready" }
         : { text: "Docked · your pilot launches · B for the departure board", tone: "idle" };
