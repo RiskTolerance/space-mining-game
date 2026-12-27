@@ -97,7 +97,7 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 
 ## Protocol
 
-- **`ClientMsg::Interact { action: SystemAction }`** works one switch, valve or tool of the player's own tug. An action carries the position a switch goes to, never "toggle", so two people who press the same breaker at once don't undo each other.
+- **`ClientMsg::Interact { action: SystemAction }`** works one switch, valve or tool of the player's own tug. An action carries the position a switch goes to, never "toggle", so two people who press the same breaker at once don't undo each other. The server takes at most ten actions from one player in a tick and drops the rest.
 - **`ClientMsg::OpenSystem { system }`** opens or shuts one panel. A system's gauges (`SystemPage`) are sent only to a player with that panel open.
 - **`ClientMsg::PatchIn { ship }`** reads the other tug's systems, or drops the patch. A patched-in player can work nothing.
 - **`ServerMsg::Systems(SystemsState)`** goes about ten times a second to each player on their own, with the lights, alerts, switches, limits, the open panel's page, who has which panel open, the hint and the bay's job board.
@@ -123,7 +123,7 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 - **An idle crewmate** (two minutes without keys or mouse) is no help and no hindrance. The systems count only the players at work: with one at work, faults come at the solo pace and the computer gives hints; with none, no new fault comes. The one job that depends on the other seat is changing the window's slide while the crewmate's auto-cutter fires. Anyone can open the laser's breaker to stop the beam, and the refusal says so. **Tab** also swaps seats with an idle crewmate, which gives the player at work the beam, or the flying.
 - **A crewmate who leaves** mid-repair leaves every switch where they put it, and the player left gets a hint once the fault is a minute old.
 - **Changing seats** keeps the open panel; changing tugs shuts it.
-- **Docking mid-repair** hands the work to the bay: the umbilical holds everything steady, and the job board names each job.
+- **Docking mid-repair** hands the work to the bay: the umbilical holds everything steady, and the job board names each job. The bay refuses to reroute a healthy circuit, because the new harness would cost the Meridian nickel-iron. Tape stays on a hole that the bay or an overhaul can't plate yet.
 - **A tug with nobody aboard** rests: patches cure and heat drains, and nothing leaks or wears.
 
 **Fairness.** No random fault comes until the tug has been out for four minutes and everyone at work aboard has flown for four. A solo crew has one fault open at a time, and a pair at most one major and one minor. The director plants only faults the crew can answer with what is left aboard, and never two that lock each other out. No fault destroys a tug.
