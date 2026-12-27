@@ -13,7 +13,7 @@ import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
 import { Shake } from "./shake";
-import { distanceToFill, type Rect, rectOnView } from "./screen-plane";
+import { distanceToFill, type Rect, rectOnView, type ScreenOver } from "./screen-plane";
 import { softShadowPars } from "./shadow-filter";
 import { Switches } from "./switches";
 
@@ -348,6 +348,17 @@ export class Cockpit implements CabPass {
       settled: this.focus.settled,
       distance: distanceToFill(panel.whole, fov, aspect),
     };
+  }
+
+  /**
+   * Where the screen named `name` is over a view of `width` × `height` CSS
+   * pixels, and whether it hangs over the seat's eye. Null for any other part,
+   * and while the camera can't see the whole screen in front of it.
+   */
+  screenOver(name: string, seat: Seat, width: number, height: number): ScreenOver | null {
+    const panel = this.panels.get(name);
+    const rect = panel ? rectOnView(panel.face, this.camera, width, height) : null;
+    return rect && { rect, overhead: panel!.face.center.y > this.eye(seat).y };
   }
 
   /**

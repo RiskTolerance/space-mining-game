@@ -1,25 +1,17 @@
 <script lang="ts">
   import { keyLabel, keyLabels } from "../input/key-map";
   import Key from "./Key.svelte";
+  import type { KeyGroup } from "./keys-list";
   import type { Seat } from "./state.svelte";
 
   interface Props {
-    /**
-     * The seat the player sits in, if aboard. It decides what's listed: the
-     * flight keys in the pilot's seat, the cutter's in the cutter's. (Solo,
-     * the cutter's job keys work from the pilot's seat too, unlisted.)
-     */
+    /** The groups of keys to list. */
+    groups: readonly KeyGroup[];
+    /** The seat the player sits in, if aboard. */
     seat: Seat | null;
-    /** Which of the tug's controls are theirs (both when solo). */
-    pilot: boolean;
-    cutter: boolean;
-    /** The tug is in its berth. */
-    docked: boolean;
-    /** The shop's panel can be opened. */
-    shop: boolean;
   }
 
-  let { seat, pilot, cutter, docked, shop }: Props = $props();
+  let { groups, seat }: Props = $props();
 
   interface Control {
     keys: string[];
@@ -64,24 +56,27 @@
     { keys: [keyLabel("systems")], action: "tug systems · repairs" },
     { keys: [keyLabel("changeTug")], action: "change tug · at the Meridian" },
     { keys: [keyLabel("back")], action: "free the mouse · settings" },
-    { keys: [keyLabel("help")], action: "show or hide this list" },
   ];
+  const HELP: Control = { keys: [keyLabel("help")], action: "show or hide the list of keys" };
 
-  const list = $derived(
-    seat === null
-      ? [...LOOK, ...FLY, ...CUT, ...CREW]
-      : [
-          ...LOOK,
-          ...(pilot && docked ? [LAUNCH] : []),
-          ...(docked ? [BOARD] : []),
-          ...(shop ? [SHOP] : []),
-          ...(pilot && seat === "pilot" ? FLY : []),
-          ...(cutter && seat === "cutter" ? CUT : []),
-          ...CAB,
-          SWITCH[seat],
-          ...CREW,
-        ],
-  );
+  const LISTS: Record<KeyGroup, Control[]> = {
+    look: LOOK,
+    launch: [LAUNCH],
+    board: [BOARD],
+    shop: [SHOP],
+    fly: FLY,
+    cut: CUT,
+    cab: CAB,
+    crew: CREW,
+  };
+
+  const list = $derived([
+    ...groups.flatMap((group) => [
+      ...(group === "crew" && seat ? [SWITCH[seat]] : []),
+      ...LISTS[group],
+    ]),
+    HELP,
+  ]);
 </script>
 
 <!--

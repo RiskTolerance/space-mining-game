@@ -36,7 +36,7 @@ export function figure(
   { align = "left", cap = 36, width = 190 }: { align?: Align; cap?: number; width?: number } = {},
 ): void {
   d.text(label, x, y + 20, { cap: MAIN.text, color: INK.dim, align, maxWidth: width });
-  d.number(value, unit, x, y + 32 + cap, { cap, align });
+  d.number(value, unit, x, y + 32 + cap, { cap, align, maxWidth: width });
   if (!foot) return;
   const mark = tone === "caution" ? 22 : 0;
   const at = y + 32 + cap + 31;

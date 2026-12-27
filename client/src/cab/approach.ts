@@ -25,19 +25,23 @@ export interface Approach {
   /** The tug's drift across the way in, in the same axes. */
   driftRight: number;
   driftUp: number;
-  /** How squarely the nose points into the bay: 1 is straight in, -1 straight out. */
-  noseIn: number;
+  /**
+   * What still has to turn up the bay, the nose or else the view. Until both
+   * point in, `right` and `up` leave out most of what there is to fly, because
+   * the thrust keys push the way the pilot looks.
+   */
+  across: "nose" | "view" | null;
   /**
    * How far the tug would roll to the right for its roof to lie the way its
    * berth holds it, rad; below 0 to the left. The berth's roof is this far
-   * round from the tug's own, clockwise from the seats. Null while the tug
-   * lies too far across the way in for a roll to bring the roofs together.
+   * round from the tug's own, clockwise from the seats. Null until the nose
+   * points in, because turning it there changes the roll.
    */
   roll: number | null;
 }
 
-/** An end of the tug that points within 60° of the way in points into the bay: the cosine. */
-export const POINTS_IN = 0.5;
+/** A nose or a view within 60° of the way in points up the bay: the cosine. */
+const POINTS_IN = 0.5;
 
 /** Below this closing speed there's no useful time to go, m/s. */
 const CLOSING = 0.2;
@@ -61,6 +65,8 @@ export function approachOf(
   const up = _axis.set(0, 1, 0).applyQuaternion(view);
   const [asideUp, driftUp] = [aside.dot(up), drift.dot(up)];
   const noseIn = -_axis.set(0, 0, -1).applyQuaternion(ownShip.orientation).dot(out);
+  const viewIn = -_axis.set(0, 0, -1).applyQuaternion(view).dot(out);
+  const across = noseIn < POINTS_IN ? "nose" : viewIn < POINTS_IN ? "view" : null;
   return {
     distance,
     closing,
@@ -69,11 +75,8 @@ export function approachOf(
     up: asideUp,
     driftRight,
     driftUp,
-    noseIn,
-    roll:
-      Math.abs(noseIn) < POINTS_IN
-        ? null
-        : rollToBerth(ownShip.orientation, mothership.orientation),
+    across,
+    roll: across === "nose" ? null : rollToBerth(ownShip.orientation, mothership.orientation),
   };
 }
 

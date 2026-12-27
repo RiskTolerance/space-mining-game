@@ -1,3 +1,5 @@
+import { KEYS } from "./key-map";
+
 /**
  * Who has the keyboard and mouse:
  * - `flying`: the tug. The keys work its controls and a click takes the mouse.
@@ -89,10 +91,33 @@ export class InputFocus<P extends string = string> {
 /** Keys the game still hears while a panel is open: backing out, and the debug overlay. */
 const PANEL_KEYS: ReadonlySet<string> = new Set(["Escape", "Backquote"]);
 
-/** Whether the game hears the key `code` while the keyboard belongs to `state`. */
-export function gameHears(state: FocusState, code: string): boolean {
+/** The keys that the softkeys and the line on top of Main name, out of those that ask for something once per press. */
+const SCREEN_KEYS: ReadonlySet<string> = new Set([
+  KEYS.launch,
+  KEYS.board,
+  KEYS.shop,
+  KEYS.assist,
+  KEYS.camera,
+  KEYS.lights,
+  KEYS.systems,
+  KEYS.scan,
+  KEYS.block1,
+  KEYS.block2,
+  KEYS.block3,
+  KEYS.craze,
+  KEYS.autoCutter,
+  KEYS.despin,
+  KEYS.stopCut,
+]);
+
+/**
+ * Whether the game hears the key `code` while the keyboard belongs to `state`.
+ * `onScreen` is whether the panel in front is the view up close on a cab screen
+ * without keys of its own: the keys that Main names work there.
+ */
+export function gameHears(state: FocusState, code: string, onScreen = false): boolean {
   if (state === "flying") return true;
-  if (state === "panel") return PANEL_KEYS.has(code);
+  if (state === "panel") return PANEL_KEYS.has(code) || (onScreen && SCREEN_KEYS.has(code));
   return code === "Escape";
 }
 

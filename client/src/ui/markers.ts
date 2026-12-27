@@ -1,6 +1,6 @@
-import type { Vector3 } from "three";
+import { Vector3 } from "three";
 
-import { clearOfReadouts, visorScale } from "../cab/visor-layout";
+import { besideReadouts, clearOfReadouts, visorScaleOver } from "../cab/visor-layout";
 import { tugName } from "../game/crew";
 import { dockReadout } from "../game/dock";
 import { droneName, type FaceView, formatIce } from "../game/harvest";
@@ -10,7 +10,7 @@ import type { DockPhase } from "../net/protocol/DockPhase";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
 import type { ScreenPoint, View } from "../render/view";
-import { FACE, URGENT, WAYPOINT } from "./marks";
+import { FACE, PROSPECT, URGENT, WAYPOINT } from "./marks";
 import type { CatchCheck, MarkerView } from "./state.svelte";
 
 /** A cracked ice face to mark: its middle, and the middle of its rock (world). */
@@ -48,11 +48,20 @@ export interface MarkerInput {
    * berth once it's in front of the bay. `distance` is to the berth, m.
    */
   dock: { phase: DockPhase; position: Vector3; distance: number } | null;
-  /** Make the dock marker loud: hold full, or the crew is recalled. */
+  /** Make the dock marker loud: the hold is full, or home is the nearest place worth flying to. */
   dockUrgent: boolean;
+  /** The nearest rock worth cutting, while the crew has nothing at hand. */
+  prospect: Target | null;
   faces: readonly FaceMark[];
   /** Other tugs out in the belt, to tag. */
-  tugs: { tug: number; position: Vector3 }[];
+  tugs: {
+    tug: number;
+    position: Vector3;
+    /** Who flies the tug, as the crew list names them; null with nobody aboard. */
+    pilot: string | null;
+    /** From the middle of our tug to the middle of this one, so both crews read the same, m; null without a tug. */
+    distance: number | null;
+  }[];
 }
 
 /** A face this near the middle of the view tells how it is doing, CSS pixels. */
@@ -68,6 +77,8 @@ const WORDS = 34;
 /** The size of a mark's words, px: a letter's width on average, and a line's height. */
 const LETTER = 6.6;
 const LINE = 16;
+/** The top of the other tug's tag is this far over the tug's middle, px. */
+const TAG_RISE = 26;
 /** The bracket goes once it's this share of the view's height. */
 const BRACKET_MOST = 0.45;
 
@@ -80,15 +91,17 @@ const BRACKET_MOST = 0.45;
 export function buildMarkers(view: View, input: MarkerInput, onCab: OnCab): MarkerView {
   const pin = (at: Vector3) =>
     ontoGlass(clampToEdge(view.project(at), window.innerWidth, window.innerHeight), onCab);
+  const home = input.dock
+    ? waypoint(view, input.dock, input.dockUrgent, pin, onCab, kerfOn(input))
+    : null;
   return {
     bracket: bracket(view, input, onCab),
     block: block(view, input),
     capture: input.capture ? { ...pin(input.capture.position), ready: input.capture.ready } : null,
     spot: spot(view, input),
     despinAim: onScreen(view, input.despinAim),
-    waypoint: input.dock
-      ? waypoint(view, input.dock, input.dockUrgent, pin, onCab, kerfOn(input))
-      : null,
+    waypoint: home,
+    prospect: input.prospect && prospect(view, input.prospect, home, pin, onCab),
     faces: faces(view, input, onCab),
     tags: tags(view, input, onCab),
   };
@@ -111,6 +124,32 @@ function waypoint(
   return { ...at, urgent, label: onGlass(onCab, at.x, at.y + words, [label])[0] ?? "", words };
 }
 
+/**
+ * The way to the nearest rock worth cutting. Its words go over the mark where
+ * they would run into the words of the way `home`.
+ */
+function prospect(
+  view: View,
+  { asteroid, distance }: Target,
+  home: MarkerView["waypoint"],
+  pin: (at: Vector3) => { x: number; y: number },
+  onCab: OnCab,
+): MarkerView["prospect"] {
+  const at = pin(new Vector3().fromArray(asteroid.position));
+  const label = `Nearest rock · ${formatDistance(distance)}`;
+  const under = wordsUnder(view, at, PROSPECT + 6, [label], false);
+  const apart =
+    home && Math.abs(home.x - at.x) >= ((home.label.length + label.length) * LETTER) / 2;
+  const meets = home && !apart && Math.abs(home.y + home.words - at.y - under) < LINE;
+  const words = meets ? -PROSPECT - 6 - LINE : under;
+  return {
+    ...at,
+    color: RESOURCE_INFO[asteroid.resource].color,
+    label: onGlass(onCab, at.x, at.y + words, [label])[0] ?? "",
+    words,
+  };
+}
+
 /** Whether a kerf is under way, so its outline is round the crosshair. */
 function kerfOn({ cut }: MarkerInput): boolean {
   return cut !== null && !cut.crazing;
@@ -127,17 +166,29 @@ function wordsUnder(
   lines: readonly string[],
   kerf: boolean,
 ): number {
-  const scale = visorScale(window.innerHeight, view.camera.fov);
+  return placeWords(view, at.x, at.y + gap, lines, kerf, clearOfReadouts) - at.y;
+}
+
+/** Where the top of `lines` goes, px, when `place` moves them from `top` out of the readouts' way. */
+function placeWords(
+  view: View,
+  x: number,
+  top: number,
+  lines: readonly string[],
+  kerf: boolean,
+  place: typeof clearOfReadouts,
+): number {
+  const scale = visorScaleOver(window.innerHeight, view.renderSize.height, view.camera.fov);
   const middle = window.innerHeight / 2;
   const width = Math.max(...lines.map((line) => line.length)) * LETTER;
-  const top = clearOfReadouts(
-    (at.x - window.innerWidth / 2) / scale,
-    (at.y + gap - middle) / scale,
+  const placed = place(
+    (x - window.innerWidth / 2) / scale,
+    (top - middle) / scale,
     width / scale,
     (lines.length * LINE) / scale,
     kerf,
   );
-  return top * scale + middle - at.y;
+  return placed * scale + middle;
 }
 
 /**
@@ -229,18 +280,23 @@ function bracket(view: View, input: MarkerInput, onCab: OnCab): MarkerView["brac
   };
 }
 
-function block(view: View, { block: b }: MarkerInput): MarkerView["block"] {
+function block(view: View, input: MarkerInput): MarkerView["block"] {
+  const { block: b } = input;
   if (!b) return null;
   const p = view.project(b.position);
   if (p.behind) return null;
   const info = RESOURCE_INFO[b.resource];
+  const size = Math.max(view.projectedRadius(b.position, b.radius) * 2.2, 26);
+  const label = `${info.name} block · ${formatTonnes(b.mass)} t`;
+  const over = p.y - size / 2 - 6 - LINE;
   return {
     x: p.x,
     y: p.y,
-    size: Math.max(view.projectedRadius(b.position, b.radius) * 2.2, 26),
+    size,
     color: info.color,
     state: b.despinning ? "despin" : b.check === "ready" ? "ready" : "free",
-    label: `${info.name} block · ${formatTonnes(b.mass)} t`,
+    label,
+    top: placeWords(view, p.x, over, [label], kerfOn(input), besideReadouts),
   };
 }
 
@@ -265,14 +321,14 @@ function onScreen(view: View, world: Vector3 | null): { x: number; y: number } |
   return p.behind ? null : { x: p.x, y: p.y };
 }
 
-/** The other tugs' tags, but for the ones across the cab. */
-function tags(view: View, { tugs }: MarkerInput, onCab: OnCab): MarkerView["tags"] {
-  const camera = view.cameraWorld();
-  return tugs.flatMap((t) => {
+/** The other tugs' tags, clear of the readouts by the crosshair, but for the ones across the cab. */
+function tags(view: View, input: MarkerInput, onCab: OnCab): MarkerView["tags"] {
+  return input.tugs.flatMap((t) => {
     const p = view.project(t.position);
     if (p.behind) return [];
-    const label = `${tugName(t.tug)} · ${formatDistance(camera.distanceTo(t.position))}`;
-    const y = p.y - 26;
+    const distance = t.distance === null ? null : formatDistance(t.distance);
+    const label = [tugName(t.tug), t.pilot, distance].filter((part) => part !== null).join(" · ");
+    const y = placeWords(view, p.x, p.y - TAG_RISE, [label], kerfOn(input), besideReadouts);
     if (onGlass(onCab, p.x, y, [label]).length === 0) return [];
     return [{ tug: t.tug, x: p.x, y, label }];
   });

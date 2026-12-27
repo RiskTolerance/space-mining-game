@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { SOFTKEYS } from "../cab/softkeys";
+import { cab } from "../cab/testing";
 import { type FocusState, gameHears, InputFocus, isTextField } from "./focus";
+import { KEYS } from "./key-map";
 
 type Panel = "settings" | "screen";
 
@@ -91,6 +94,24 @@ describe("gameHears", () => {
     }
     expect(gameHears("panel", "Backquote")).toBe(true);
     expect(gameHears("typing", "Backquote")).toBe(false);
+  });
+
+  it("hears the keys that Main names while the view is up close on a cab screen", () => {
+    for (const seat of ["pilot", "cutter"] as const) {
+      const data = [cab({ seat }), cab({ seat, cutting: { mode: "crazing" } })];
+      for (const key of SOFTKEYS[seat].flatMap(({ key }) => data.map(key))) {
+        expect(gameHears("panel", KEYS[key], true), key).toBe(true);
+        expect(gameHears("panel", KEYS[key]), key).toBe(false);
+        expect(gameHears("typing", KEYS[key], true), key).toBe(false);
+      }
+    }
+    for (const key of ["launch", "board", "shop", "systems"] as const) {
+      expect(gameHears("panel", KEYS[key], true)).toBe(true);
+    }
+    // Held keys fly the tug, and Tab moves about the page.
+    for (const key of ["ahead", "rollLeft", "turn", "fire", "switchSeat"] as const) {
+      expect(gameHears("panel", KEYS[key], true)).toBe(false);
+    }
   });
 });
 
