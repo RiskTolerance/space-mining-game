@@ -102,8 +102,7 @@ export function registerFlightPanel(controls: ControlRegistry): void {
 - **`label`** is text, or a function of the `Situation` when the words follow the control's state.
 - **`seats`** lists where the player must sit. From another seat, the control turns amber and says "Pilot seat only".
 - **`blocked`** returns the reason the control can't be used now, for the reticle, or null. The registry itself blocks every control once the stop is over, so `blocked` doesn't have to ask.
-- **`press`** returns an action that names a position (`closed: true`), never "the other one". The server drops more than ten presses a tick from one player, and a lever or breaker in the cab stands where the server last said, so a dropped press can't leave a switch showing the wrong position.
-- **`press`** returns the action a click asks for.
+- **`press`** returns the action a click asks for. For a switch, that action names a position (`closed: true`), never "the other one". The server drops more than ten presses a tick from one player, and a lever or breaker in the cab stands where the server last said, so a dropped press can't leave a switch showing the wrong position.
 
 A part that nobody registered does nothing. In development, its name shows as "Not registered", so a new model's parts are easy to find.
 
