@@ -9,7 +9,7 @@ import type { View } from "../render/view";
 import type { PanelName, UiAction } from "../ui/actions";
 import type { AimedControl, FocusView, Ui } from "../ui/state.svelte";
 import type { ControlRegistry } from "./cab-controls";
-import type { Situation } from "./session";
+import { atWork, type Situation } from "./session";
 import { screenSystem, thrownSwitches } from "./system-controls";
 
 /**
@@ -123,8 +123,8 @@ export class Cab {
   private updateScreen(s: Situation): void {
     if (!this.focus.panels.includes("screen")) return;
     const screen = this.view.focusedScreen();
-    // The tug was swapped, the crew moved us, or the connection went.
-    if (!screen || seatOf(s) !== this.focusedFrom) {
+    // The tug was swapped, the crew moved us, the stop ended, or the connection went.
+    if (!screen || seatOf(s) !== this.focusedFrom || !atWork(s)) {
       this.leaveScreen();
       return;
     }

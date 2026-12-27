@@ -2,7 +2,7 @@
   import { screenSystem } from "../game/system-controls";
   import { screenPanel } from "./screen-panels";
   import type { FocusView, Ui } from "./state.svelte";
-  import { panelKey } from "./systems/keys";
+  import { clickWithoutFocus, panelKey } from "./systems/keys";
   import { refusalText, SYSTEM_NAMES } from "./systems/words";
 
   /**
@@ -26,7 +26,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onmousedown={clickWithoutFocus} />
 
 {#if Contents}
   <section

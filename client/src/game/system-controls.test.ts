@@ -14,7 +14,12 @@ function sitting(seat: "pilot" | "cutter"): Situation {
     pump: "a",
     hatches: [true, false],
   };
-  return { me: { id: 1, slot: 0, ship: 1, seat }, systems: { switches } } as unknown as Situation;
+  return {
+    me: { id: 1, slot: 0, ship: 1, seat },
+    myShip: { id: 1 },
+    mission: { phase: "onStation" },
+    systems: { switches },
+  } as unknown as Situation;
 }
 
 const controls = new ControlRegistry();
@@ -46,6 +51,15 @@ describe("the cab's system controls", () => {
     expect(controls.describe("Control · Bus · Breaker B1", sitting("cutter"))?.blocked).toBe(
       "Bus B is off line",
     );
+  });
+
+  it("ask for the same position however fast they are pressed, until the server answers", () => {
+    // So a press that the server drops for coming too fast loses nothing.
+    const s = sitting("pilot");
+    const presses = Array.from({ length: 30 }, () =>
+      controls.press("Control · Bus · Breaker A1", s),
+    );
+    expect(new Set(presses.map((asked) => JSON.stringify(asked))).size).toBe(1);
   });
 
   it("start the pump that is pressed", () => {
