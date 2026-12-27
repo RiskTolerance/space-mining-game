@@ -88,7 +88,7 @@ export function buildMarkers(view: View, input: MarkerInput, onCab: OnCab): Mark
     despinAim: onScreen(view, input.despinAim),
     waypoint: input.dock ? waypoint(view, input.dock, input.dockUrgent, pin, onCab) : null,
     faces: faces(view, input, onCab),
-    tags: tags(view, input),
+    tags: tags(view, input, onCab),
   };
 }
 
@@ -249,19 +249,16 @@ function onScreen(view: View, world: Vector3 | null): { x: number; y: number } |
   return p.behind ? null : { x: p.x, y: p.y };
 }
 
-function tags(view: View, { tugs }: MarkerInput): MarkerView["tags"] {
+/** The other tugs' tags, but for the ones across the cab. */
+function tags(view: View, { tugs }: MarkerInput, onCab: OnCab): MarkerView["tags"] {
   const camera = view.cameraWorld();
   return tugs.flatMap((t) => {
     const p = view.project(t.position);
     if (p.behind) return [];
-    return [
-      {
-        tug: t.tug,
-        x: p.x,
-        y: p.y - 26,
-        label: `${tugName(t.tug)} · ${formatDistance(camera.distanceTo(t.position))}`,
-      },
-    ];
+    const label = `${tugName(t.tug)} · ${formatDistance(camera.distanceTo(t.position))}`;
+    const y = p.y - 26;
+    if (onGlass(onCab, p.x, y, [label]).length === 0) return [];
+    return [{ tug: t.tug, x: p.x, y, label }];
   });
 }
 
