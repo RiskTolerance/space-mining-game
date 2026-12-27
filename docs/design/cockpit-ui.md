@@ -144,7 +144,7 @@ Focus mode eases the camera square onto a screen until the screen fills 76% of t
 1. Write a component in `client/src/ui/` that takes `ScreenPanelProps`: the `Ui` object, and `focus` with the screen's name and rectangle.
 2. Add the component to `SCREEN_PANELS` in `ui/screen-panels.ts` under the screen's name.
 
-`ScreenPanel.svelte` places the component over the screen and shows it once the view has settled. The component's root should fill its box (`h-full`). The box is a size container, so `cqw` and `cqh` units scale with the screen. A screen with no panel can still be focused, for a closer look. From a repair screen, **R** opens everything on that system.
+`ScreenPanel.svelte` places the component over the screen and shows it once the view has settled. The component's root should fill its box (`h-full`). The box is a size container, so `cqw` and `cqh` units scale with the screen. A screen with no panel can still be focused, for a closer look. From a repair screen, **M** opens everything on that system.
 
 Any code can move the view: `ui.act({ kind: "focusScreen", name })` goes to a screen, or from one screen to another, and `ui.act({ kind: "leaveScreen" })` goes back to the seat. Esc, a change of seat and a lost connection also go back. `ui.focus` holds the screen's rectangle in CSS pixels, refreshed every frame, and is null in the seat.
 
@@ -160,6 +160,7 @@ Any code can move the view: `ui.act({ kind: "focusScreen", name })` goes to a sc
 | `panel`  | a menu is open or the view is focused | the page's (Tab, Space, arrows), but Esc and `` ` `` | free                                   |
 | `typing` | a text field has the DOM focus        | the field's, but Esc                                 | free                                   |
 
+- **A cab screen up close** without keys of its own, such as Main, also leaves the game the keys that Main names, from L to the block keys (`SCREEN_KEYS`). Main says "L to launch", so L launches there, and a launch puts the pilot back in the seat. A repair screen has keys of its own, so the game hears none of these keys there.
 - **Leaving `flying`** lets go of every held key, tells the server (`Controls.release`, which also releases the beam's trigger) and frees the mouse. Coming back captures the mouse again if the view had it.
 - **Text fields** need nothing special: any input, textarea, select or editable element that takes the DOM focus counts as typing.
 - **A panel that shouldn't stop the flying**, such as a HUD panel with a button, needs no state either. A panel that takes over opens with `{ kind: "openPanel", panel }`.

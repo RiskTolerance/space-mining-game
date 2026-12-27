@@ -96,6 +96,12 @@ export class Cab {
     return this.view.focusedScreen()?.name === screen;
   }
 
+  /** The view is on a cab screen, with no panel in front of it, whose keys are the game's: a repair screen has its own. */
+  get readsScreen(): boolean {
+    const screen = this.focus.panels.at(-1) === "screen" ? this.view.focusedScreen() : null;
+    return screen !== null && !screenSystem(screen.name);
+  }
+
   /** Puts the view on the screen named `name`, which takes the keyboard and frees the mouse. */
   focusScreen(name: string, s: Situation): void {
     if (!this.view.focusScreen(name)) return;

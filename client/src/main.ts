@@ -62,7 +62,7 @@ const focus = new InputFocus<PanelName>((was) => {
   }
 });
 document.addEventListener("focusin", () => syncTyping(focus));
-const keys = new Keyboard(window, (code) => gameHears(focus.state, code));
+const keys = new Keyboard(window, (code) => gameHears(focus.state, code, cab.readsScreen));
 keys.watchRightButton(view.canvas);
 const cabControls = new ControlRegistry();
 registerCabControls(cabControls);
