@@ -5,12 +5,14 @@ import type { Line } from "../net/protocol/Line";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { VoteCount } from "../net/protocol/VoteCount";
 import type { WaitChange } from "../net/protocol/WaitChange";
 import type { WaitPreview } from "../net/protocol/WaitPreview";
 import {
   ballot,
   changedByWait,
   consequences,
+  countWords,
   dayCount,
   formatAboard,
   formatNeeded,
@@ -21,6 +23,7 @@ import {
   voteCall,
   waitChange,
   waitUses,
+  whenItPasses,
   wouldDecide,
 } from "./board";
 
@@ -128,6 +131,49 @@ describe("the votes", () => {
       "P3 chose a new expedition · U to vote",
     );
     expect(voteCall(votes([], [], []), PLAYERS, 11)).toBe(null);
+  });
+});
+
+describe("a vote with an idle player", () => {
+  const players = PLAYERS.map((p) => ({ ...p, idle: p.id !== 11 }));
+  const count = (idle: number[], vote: VoteCount["vote"] = { kind: "leave" }): VoteCount => ({
+    vote,
+    seconds: 6.2,
+    idle,
+  });
+
+  it("says before the last vote that a count comes first, and without whom", () => {
+    const rules = { idleCount: 10 };
+    expect(whenItPasses([], players, 11, rules)).toBe("in 10 s, without P2 and P3");
+    expect(whenItPasses([12], players, 11, rules)).toBe("in 10 s, without P3");
+    expect(whenItPasses([12, 13], players, 11, rules)).toBe("now");
+  });
+
+  it("names what happens when the count runs out, and who can stop the count", () => {
+    expect(countWords(count([12]), players, 11)).toEqual({
+      what: "The Meridian leaves in 7 s",
+      who: "P2 is idle",
+      stop: "The count stops when P2 touches a key or the mouse",
+    });
+    const wait = countWords(count([12, 13], { kind: "wait", days: 5 }), players, 11);
+    expect(wait.what).toBe("5 days pass in 7 s");
+    expect(wait.who).toBe("P2 and P3 are idle");
+    expect(wait.stop).toBe("The count stops when any of P2 and P3 touches a key or the mouse");
+  });
+
+  it("tells the idle player what a key does", () => {
+    const { who, stop } = countWords(count([12, 13]), players, 12);
+    expect(who).toBe("you are idle");
+    expect(stop).toMatch(/^Press any key/);
+  });
+
+  it("shows the count on Main in place of who voted", () => {
+    const mission = {
+      board: { wait: null, waitVotes: [], leaveVotes: [11] },
+      votes: { start: [], newExpedition: [], countHeld: null },
+      count: count([12]),
+    } as unknown as MissionState;
+    expect(voteCall(mission, players, 11)).toBe("The Meridian leaves in 7 s · P2 is idle");
   });
 });
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ballot, wouldDecide } from "../../game/board";
+  import { ballot, whenItPasses, wouldDecide } from "../../game/board";
   import AskButton from "../AskButton.svelte";
   import Ballot from "../Ballot.svelte";
   import type { CampaignState, MissionState, Ui } from "../state.svelte";
@@ -22,10 +22,12 @@
   const mine = $derived(me !== null && votes.start.includes(me));
   const decides = $derived(!mine && wouldDecide(votes.start, players, me));
 
+  const passes = $derived(whenItPasses(votes.start, players, me, ui.hud.rules));
+
   const confirm = $derived.by(() => {
     if (mine) return undefined;
     if (held) return `Press again: start stop ${campaign.stop} with repairs on hold`;
-    return decides ? `Press again: stop ${campaign.stop} starts now` : undefined;
+    return decides ? `Press again: stop ${campaign.stop} starts ${passes}` : undefined;
   });
   const called = $derived(votes.newExpedition.length);
   let start = $state<AskButton>();
@@ -46,7 +48,8 @@
   <section class="border border-line p-3" aria-label="Start the next stop">
     <h3 class="label text-dim">Start stop {campaign.stop}</h3>
     <p class="mt-1 text-xs leading-snug text-dim">
-      The stop starts once everyone connected has voted for it. Idle players are skipped.
+      The stop starts once everyone connected has voted for it, or without an idle player after a
+      count.
     </p>
     <div class="mt-2">
       <Ballot label="Votes to start the stop" players={ballot(votes.start, players, me)} />

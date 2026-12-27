@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ballot, wouldDecide } from "../../game/board";
+  import { ballot, whenItPasses, wouldDecide } from "../../game/board";
   import AskButton from "../AskButton.svelte";
   import Ballot from "../Ballot.svelte";
   import type { MissionState, Ui } from "../state.svelte";
@@ -16,6 +16,7 @@
   const players = $derived(ui.hud.players);
   const mine = $derived(me !== null && votes.newExpedition.includes(me));
   const decides = $derived(!mine && wouldDecide(votes.newExpedition, players, me));
+  const passes = $derived(whenItPasses(votes.newExpedition, players, me, ui.hud.rules));
 </script>
 
 <section class="flex flex-col gap-2 border border-warning p-3" aria-label="New expedition">
@@ -27,12 +28,13 @@
     first stop. Nobody can bring this expedition back.
   </p>
   <p class="text-xs leading-snug text-dim">
-    The new expedition starts once everyone connected has voted for it. Idle players are skipped.
+    The new expedition starts once everyone connected has voted for it, or without an idle player
+    after a count.
   </p>
   <Ballot label="Votes for a new expedition" players={ballot(votes.newExpedition, players, me)} />
   <AskButton
     label={mine ? "Take back your vote for a new expedition" : "Vote for a new expedition"}
-    confirm={decides ? "Press again: this expedition ends now" : undefined}
+    confirm={decides ? `Press again: this expedition ends ${passes}` : undefined}
     onpress={() => ui.act({ kind: "voteNewExpedition", yes: !mine })}
   />
 </section>

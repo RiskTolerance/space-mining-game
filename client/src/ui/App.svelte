@@ -13,6 +13,7 @@
   import Summary from "./Summary.svelte";
   import SystemsPanel from "./systems/SystemsPanel.svelte";
   import TimeSkip from "./TimeSkip.svelte";
+  import VoteCountdown from "./VoteCountdown.svelte";
 
   let { ui }: { ui: Ui } = $props();
 
@@ -96,6 +97,15 @@
       nativeSize={hud.nativeSize}
       onchange={(change) => ui.act({ kind: "settings", change })}
       onclose={() => ui.act({ kind: "closePanel", panel: "settings" })}
+    />
+  {/if}
+  <!-- In front of every panel: a vote is about to pass without somebody. -->
+  {#if hud.mission?.count}
+    <VoteCountdown
+      count={hud.mission.count}
+      players={hud.players}
+      me={hud.playerId}
+      panel={ui.panels.length > 0}
     />
   {/if}
 </div>

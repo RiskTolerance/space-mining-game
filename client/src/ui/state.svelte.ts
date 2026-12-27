@@ -37,6 +37,7 @@ export type { ResearchId } from "../net/protocol/ResearchId";
 export type { SpareOffer } from "../net/protocol/SpareOffer";
 export type { UpgradeId } from "../net/protocol/UpgradeId";
 export type { UpgradeState } from "../net/protocol/UpgradeState";
+export type { VoteCount } from "../net/protocol/VoteCount";
 export type { WaitPreview } from "../net/protocol/WaitPreview";
 export type { Blocked } from "../net/protocol/Blocked";
 export type { CatchState } from "../net/protocol/CatchState";
