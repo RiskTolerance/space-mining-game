@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { BayJob } from "../net/protocol/BayJob";
+import type { BayState } from "../net/protocol/BayState";
 import type { SystemsState } from "../net/protocol/SystemsState";
 import { stepsFor, systemWarnings } from "../ui/systems/words";
 import { Upkeep } from "./upkeep";
@@ -67,6 +69,25 @@ describe("Upkeep", () => {
       0,
     );
     expect(upkeep.at(0).probes).toEqual([]);
+  });
+
+  it("drops the readings when the bay takes the tug, and again when the bay plates a hole", () => {
+    const upkeep = new Upkeep();
+    const stock = { nickelIron: 5, laserCrystals: 0, electronics: 0 };
+    const plate = { kind: "plateHole", zone: 0, panel: 2 } as const;
+    const bay = (queue: BayJob[]) => ({ job: null, queue, held: [], stock });
+    const probe = () =>
+      upkeep.receive({ type: "probe", ship: 1, zone: 0, panel: 2, signal: 0.4 }, 0);
+    const hears = (state: BayState | null) => {
+      upkeep.receive({ type: "systems", ...tug({ bay: state }) }, 0);
+      return upkeep.at(0).probes.length;
+    };
+    probe();
+    expect(hears(null)).toBe(1);
+    expect(hears(bay([plate, { kind: "lineup" }]))).toBe(0);
+    probe();
+    expect(hears(bay([plate]))).toBe(1);
+    expect(hears(bay([]))).toBe(0);
   });
 
   it("drops a refusal after a few seconds", () => {

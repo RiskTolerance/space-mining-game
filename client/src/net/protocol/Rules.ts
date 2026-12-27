@@ -3,7 +3,8 @@ import type { CutterLimits } from "./CutterLimits";
 import type { Vec3 } from "./Vec3";
 
 /**
- * Fixed numbers the client needs to draw the game. They don't change while connected.
+ * Fixed numbers the client needs to draw the game. They don't change while
+ * connected, except the four [`TugFit`] replaces.
  */
 export type Rules = { maxPlayers: number, 
 /**
@@ -18,6 +19,12 @@ propellantCapacity: number,
  * Furthest the beam reaches, from the cutting head to the spot.
  */
 beamRange: number, 
+/**
+ * Furthest the cutter reads a rock's face, with the sensors on full.
+ * Upgrades raise this rule, `propellant_capacity`, `cutter.power` and
+ * `catch_speed`: [`CampaignState::fit`] has them as they stand.
+ */
+scanRange: number, 
 /**
  * How far off the nose the laser turret swings (radians), measured from
  * the cutting head to the rock's nearest edge. Behind that, the tug has

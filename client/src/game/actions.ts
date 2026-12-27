@@ -5,7 +5,7 @@ import type { PanelName, UiAction } from "../ui/actions";
 import type { Ui } from "../ui/state.svelte";
 import type { Cab } from "./cab";
 import { holder, otherSeat, SEATS } from "./crew";
-import { atBoard, type Session, type Situation } from "./session";
+import { atBoard, atShop, atWork, type Session, type Situation } from "./session";
 import type { Target } from "./targeting";
 
 /**
@@ -19,6 +19,8 @@ export class Actions {
   private readonly focus: InputFocus<PanelName>;
   private readonly pointer: Pointer;
   private readonly cab: Cab;
+  /** Whether we were between stops, and aboard, when `keepUp` last ran. */
+  private betweenStops = false;
 
   constructor(session: Session, ui: Ui, focus: InputFocus<PanelName>, pointer: Pointer, cab: Cab) {
     this.session = session;
@@ -36,7 +38,9 @@ export class Actions {
         this.back();
         break;
       case "openPanel":
-        if (action.panel !== "board" || atBoard(s)) this.focus.openPanel(action.panel);
+        if (action.panel === "board" && !atBoard(s)) break;
+        if (action.panel === "shop" && !atShop(s)) break;
+        this.focus.openPanel(action.panel);
         break;
       case "closePanel":
         this.closePanel(action.panel);
@@ -67,6 +71,7 @@ export class Actions {
       case "launch":
         if (s.canPilot && myShip?.dock === "docked" && this.session.send({ type: "launch" })) {
           this.closePanel("board"); // the keys fly from here on
+          this.closePanel("shop");
         }
         break;
       case "proposeWait":
@@ -77,6 +82,29 @@ export class Actions {
         break;
       case "voteLeave":
         if (atBoard(s)) this.session.send({ type: "voteLeave", yes: action.yes });
+        break;
+      case "buyUpgrade":
+        if (atShop(s)) this.session.send({ type: "buyUpgrade", upgrade: action.upgrade });
+        break;
+      case "buySpare":
+        if (atShop(s)) this.session.send({ type: "buySpare", spare: action.spare });
+        break;
+      case "queueResearch":
+        if (atShop(s)) this.session.send({ type: "queueResearch", research: action.research });
+        break;
+      case "moveResearch":
+        if (atShop(s)) {
+          this.session.send({ type: "moveResearch", research: action.research, to: action.to });
+        }
+        break;
+      case "unqueueResearch":
+        if (atShop(s)) this.session.send({ type: "unqueueResearch", research: action.research });
+        break;
+      case "voteStart":
+        if (atShop(s)) this.session.send({ type: "voteStart", yes: action.yes });
+        break;
+      case "voteNewExpedition":
+        if (atShop(s)) this.session.send({ type: "voteNewExpedition", yes: action.yes });
         break;
       case "switchSeat":
         if (me) this.session.send({ type: "takeSeat", ship: me.ship, seat: otherSeat(me.seat) });
@@ -116,7 +144,7 @@ export class Actions {
         if (myShip?.catch) this.cutterJob(s, { kind: "despin", block: myShip.catch.block });
         break;
       case "openSystem":
-        if (!me) break;
+        if (!atWork(s)) break;
         this.focus.openPanel("systems");
         this.session.openSystem(action.system);
         break;
@@ -131,9 +159,19 @@ export class Actions {
     }
   }
 
-  /** Closes the departure board once our tug has left its berth or the Meridian is leaving. */
+  /**
+   * Closes the departure board and the shop once there is nothing to do at
+   * them, and the systems panel once we're no longer at work aboard. Opens the
+   * shop as the Meridian leaves a stop behind, and closes the shop as the next
+   * stop starts. A panel the player has open stays in front of the shop.
+   */
   keepUp(s: Situation): void {
     if (!atBoard(s)) this.closePanel("board");
+    if (!atWork(s) && this.focus.panels.includes("systems")) this.closePanel("systems");
+    const betweenStops = s.mission?.phase === "shop" && atShop(s);
+    if (betweenStops && !this.betweenStops) this.focus.openBehind("shop");
+    else if (!atShop(s) || (this.betweenStops && !betweenStops)) this.closePanel("shop");
+    this.betweenStops = betweenStops;
   }
 
   /** Backs out one level: the text field, the panel in front, the captured mouse, then the menu. */

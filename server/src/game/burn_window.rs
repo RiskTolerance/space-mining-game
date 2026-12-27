@@ -34,7 +34,7 @@ const SHORTEST_WAIT: f64 = 1.0;
 /// When a player drops out during a vote, nothing passes for this long, s.
 /// Their client reconnects by itself within a few seconds, as a new player
 /// whose vote is needed again, so a lost connection doesn't decide the vote.
-const RETURN_GRACE: f64 = 10.0;
+pub(super) const RETURN_GRACE: f64 = 10.0;
 
 impl From<Tonnes> for Lines {
     /// Today's three resources, which the world must already count in
@@ -217,6 +217,11 @@ impl BurnWindow {
         &self.plan
     }
 
+    /// Adds `lines` to what this stop owes: its targets rise, its floors don't.
+    pub fn owe(&mut self, lines: Lines) {
+        self.plan.owed += lines;
+    }
+
     pub fn day(&self) -> f64 {
         self.day
     }
@@ -347,13 +352,13 @@ impl BurnWindow {
             return Some(self.burn(LeaveReason::WindowClosed, input));
         }
         let counting = self.docked && self.grace <= 0.0;
-        if counting && agreed(&self.leave_votes, input) && self.leave_lit() {
+        if counting && agreed(&self.leave_votes, input.crew, input.idle) && self.leave_lit() {
             return Some(self.burn(LeaveReason::Voted, input));
         }
         if let Some(asked) = self.wait
             && counting
             && self.can_wait()
-            && agreed(&self.wait_votes, input)
+            && agreed(&self.wait_votes, input.crew, input.idle)
         {
             let from_day = self.day;
             let days = asked.min(self.days_left());
@@ -445,8 +450,8 @@ impl BurnWindow {
 /// Every connected player who isn't idle has voted. A solo player decides
 /// alone. With the whole crew idle nothing passes, so nobody comes back to a
 /// decision made while the cabs were empty.
-fn agreed(votes: &BTreeSet<PlayerId>, input: &Inputs) -> bool {
-    let mut present = input.crew.iter().filter(|p| !input.idle.contains(p)).peekable();
+pub(super) fn agreed(votes: &BTreeSet<PlayerId>, crew: &[PlayerId], idle: &[PlayerId]) -> bool {
+    let mut present = crew.iter().filter(|p| !idle.contains(p)).peekable();
     present.peek().is_some() && present.all(|p| votes.contains(p))
 }
 

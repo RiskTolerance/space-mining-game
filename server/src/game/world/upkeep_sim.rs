@@ -155,8 +155,12 @@ impl Shift {
             Stage::Cutting { rock, since } => {
                 let block = self.world.rocks.blocks().map(|(id, _)| id).next();
                 if let Some(block) = block {
-                    // Despun by now or not, the catch takes its time.
-                    self.world.rocks.take(block);
+                    // Despun by now or not, the catch takes its time. Only a block
+                    // under tow can be stowed, and one left loose would pass for
+                    // the next cut's.
+                    let tug = tug_of(&self.world, P1);
+                    self.world.rocks.block_mut(block).expect("it was just there").towed_by = Some(tug);
+                    self.world.rocks.take(block).expect("a block under tow can be stowed");
                     self.stage = Stage::Catching(CATCH);
                 } else if self.clock - since > 260.0 {
                     let _ = rock;
@@ -312,6 +316,19 @@ fn same_fault(a: &FaultKind, b: &FaultKind) -> bool {
     }
 }
 
+/// Every kind of fault, as [`name`] gives them.
+const KINDS: [&str; 9] = [
+    "current spike",
+    "splash",
+    "short",
+    "bus fault",
+    "radiator leak",
+    "pump wear",
+    "hull leak",
+    "jet failed off",
+    "jet stuck on",
+];
+
 fn name(kind: &FaultKind) -> &'static str {
     match kind {
         FaultKind::Spike { .. } => "current spike",
@@ -326,43 +343,56 @@ fn name(kind: &FaultKind) -> &'static str {
     }
 }
 
+/// Works the shifts of seeds 0 to `seeds`, six at a time.
+fn shifts(seeds: u64, solo: bool, faults: bool) -> Vec<Tally> {
+    let next = std::sync::atomic::AtomicU64::new(0);
+    let done = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if seed >= seeds {
+                        return;
+                    }
+                    let tally = Shift::new(seed, solo, faults).work();
+                    done.lock().unwrap().push((seed, tally));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|(seed, _)| *seed);
+    done.into_iter().map(|(_, tally)| tally).collect()
+}
+
+/// How often each kind came over `tallies`. A kind that never came counts 0.
+fn mix(tallies: &[Tally]) -> BTreeMap<&'static str, u32> {
+    let mut mix: BTreeMap<&'static str, u32> = KINDS.map(|kind| (kind, 0)).into();
+    for (kind, n) in tallies.iter().flat_map(|t| &t.faults) {
+        *mix.entry(kind).or_default() += n;
+    }
+    mix
+}
+
+/// A pair's shifts bring the rarest kind about once every two hours, so a
+/// dozen miss one only when a kind has all but gone.
+#[test]
+fn every_kind_of_fault_comes_over_a_dozen_shifts() {
+    let mix = mix(&shifts(12, false, true));
+    assert!(mix.values().all(|&n| n > 0), "a kind of fault never came: {mix:?}");
+}
+
 #[test]
 #[ignore = "a measurement, about a minute in release"]
 fn faults_per_half_hour() {
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(24);
     for solo in [true, false] {
-        let run = |faults: bool| -> Vec<Tally> {
-            let next = std::sync::atomic::AtomicU64::new(0);
-            let done = std::sync::Mutex::new(Vec::new());
-            std::thread::scope(|scope| {
-                for _ in 0..6 {
-                    scope.spawn(|| {
-                        loop {
-                            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if seed >= seeds {
-                                return;
-                            }
-                            let tally = Shift::new(seed, solo, faults).work();
-                            done.lock().unwrap().push((seed, tally));
-                        }
-                    });
-                }
-            });
-            let mut done = done.into_inner().unwrap();
-            done.sort_by_key(|(seed, _)| *seed);
-            done.into_iter().map(|(_, tally)| tally).collect()
-        };
-        let (with, without) = (run(true), run(false));
+        let (with, without) = (shifts(seeds, solo, true), shifts(seeds, solo, false));
         let mean = |tallies: &[Tally], what: &dyn Fn(&Tally) -> f64| {
             tallies.iter().map(what).sum::<f64>() / tallies.len() as f64
         };
         let faults = |t: &Tally| f64::from(t.faults.values().sum::<u32>());
-        let mut mix: BTreeMap<&str, u32> = BTreeMap::new();
-        for tally in &with {
-            for (kind, n) in &tally.faults {
-                *mix.entry(kind).or_default() += n;
-            }
-        }
         let mut each: Vec<u32> = with.iter().map(|t| t.faults.values().sum()).collect();
         each.sort_unstable();
         let halves = [0, 1].map(|half| mean(&with, &|t| f64::from(t.by_half[half])));
@@ -370,7 +400,7 @@ fn faults_per_half_hour() {
         println!("  faults in the first half hour {:.2}, in the second {:.2}", halves[0], halves[1]);
         println!("  minutes out per fault {:.1}", mean(&with, &|t| t.out) / 60.0 / mean(&with, &faults));
         println!("  each shift         {each:?}");
-        println!("  mix                {mix:?}");
+        println!("  mix                {:?}", mix(&with));
         for (label, tallies) in [("with faults", &with), ("no director", &without)] {
             println!(
                 "  {label}: {:.1} blocks, {:.1} repairs, {:.0} s at panels ({:.0}%), {:.0} s with a fault open, {:.0} s laser out, {} ended failed",

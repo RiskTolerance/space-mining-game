@@ -14,7 +14,7 @@ use glam::{DQuat, DVec3};
 
 use super::berthing::Berthing;
 use super::contact::{HULL_ENDS, HULL_SLACK};
-use super::ship::{PROPELLANT_CAPACITY, Ship};
+use super::ship::Ship;
 use super::{Mothership, World};
 use crate::game::burn_window::TONNES_PER_KILOTONNE;
 use crate::game::meridian::{LAYOUT, Pose};
@@ -255,7 +255,7 @@ impl World {
             if self.mothership.dock_phase(ship) == DockPhase::Out {
                 continue;
             }
-            let pumped = (REFUEL_RATE * dt).min(PROPELLANT_CAPACITY - ship.propellant).max(0.0);
+            let pumped = (REFUEL_RATE * dt).min(ship.outfit.propellant_capacity - ship.propellant).max(0.0);
             ship.propellant += pumped;
             issued += pumped;
         }
@@ -284,6 +284,7 @@ mod tests {
     use crate::game::field::Rng;
     use crate::game::world::contact::hulls_within;
     use crate::game::world::flight::look_rotation;
+    use crate::game::world::ship::PROPELLANT_CAPACITY;
     use crate::game::world::test_support::*;
     use crate::protocol::{MissionPhase, Tonnes, Vec3};
 

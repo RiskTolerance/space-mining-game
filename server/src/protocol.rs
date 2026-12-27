@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -109,6 +109,28 @@ pub enum ClientMsg {
     /// Vote for the Meridian to leave now, or withdraw the vote. Refused
     /// while [`BoardState::leave_holds`] lists anything.
     VoteLeave { yes: bool },
+    /// Buy an upgrade for the expedition from its banked stock. Anyone may.
+    /// Refused while [`UpgradeState::blocked`] lists anything.
+    BuyUpgrade { upgrade: UpgradeId },
+    /// Have the Meridian's workshop strip a spare out of her own equipment, in
+    /// the shop or with the player's tug docked at a stop. Refused while
+    /// [`SpareOffer::left`] is 0.
+    BuySpare { spare: Spare },
+    /// Put a project at the end of the research queue. Anyone may, in the shop
+    /// or during a stop. Refused while [`ResearchState::needs`] names a project.
+    QueueResearch { research: ResearchId },
+    /// Move a queued project to place `to` (0 is worked first). Refused if a
+    /// project would then come before one it needs.
+    MoveResearch { research: ResearchId, to: u32 },
+    /// Take a project off the queue, and every queued one that needs it. The
+    /// days already put in are kept.
+    UnqueueResearch { research: ResearchId },
+    /// Vote to start the next stop from the shop, or withdraw the vote.
+    VoteStart { yes: bool },
+    /// Vote to give this expedition up and start a new one, or withdraw the
+    /// vote. Taken in the shop, and at a stop with every crewed tug docked.
+    /// The new expedition replaces the saved one.
+    VoteNewExpedition { yes: bool },
     /// The player touched the keys or the mouse. Clients send this every few
     /// seconds while the player does anything at all, and
     /// [`PlayerState::idle`] goes by it. Votes count as activity too. Controls
@@ -140,6 +162,11 @@ pub enum ServerMsg {
         tick_rate: u32,
         rules: Rules,
     },
+    /// What the shop and the lab offer. Sent once, straight after `Welcome`.
+    Catalogue(Catalogue),
+    /// What the expedition owns, holds and researches. Sent after
+    /// `Catalogue`, and again whenever any of it changes.
+    Campaign(Box<CampaignState>),
     /// Every crew slot is taken. The server closes the connection after this.
     Full {
         max_players: u32,
@@ -245,7 +272,8 @@ pub enum CutterJob {
     Auto { on: bool },
 }
 
-/// Fixed numbers the client needs to draw the game. They don't change while connected.
+/// Fixed numbers the client needs to draw the game. They don't change while
+/// connected, except the four [`TugFit`] replaces.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -257,6 +285,10 @@ pub struct Rules {
     pub propellant_capacity: f64,
     /// Furthest the beam reaches, from the cutting head to the spot.
     pub beam_range: f64,
+    /// Furthest the cutter reads a rock's face, with the sensors on full.
+    /// Upgrades raise this rule, `propellant_capacity`, `cutter.power` and
+    /// `catch_speed`: [`CampaignState::fit`] has them as they stand.
+    pub scan_range: f64,
     /// How far off the nose the laser turret swings (radians), measured from
     /// the cutting head to the rock's nearest edge. Behind that, the tug has
     /// to turn first.
@@ -963,6 +995,7 @@ pub struct MissionState {
     /// Tonnes of propellant the mothership has pumped into tugs at this stop.
     pub propellant_issued: f64,
     pub board: BoardState,
+    pub votes: CrewVotes,
     /// The last wait at this stop, if the crew has waited.
     pub last_wait: Option<WaitRecord>,
     /// How the Meridian left, once it is leaving.
@@ -977,8 +1010,25 @@ pub enum MissionPhase {
     OnStation,
     /// Everyone's aboard and the mothership is burning out of the belt.
     Departing,
-    /// The stop is over. The next one starts when the timer runs out.
+    /// The stop is over. The shop opens when the timer runs out, or a new
+    /// expedition starts if this one has ended.
     Complete,
+    /// Between two stops, on the way to the next: the tugs stay docked, and
+    /// the crew buys, researches and votes to start the next stop.
+    Shop,
+}
+
+/// The crew's votes that aren't on the departure board.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CrewVotes {
+    /// Who has voted to start the next stop, from the shop.
+    pub start: Vec<PlayerId>,
+    /// Who has voted to give the expedition up for a new one.
+    pub new_expedition: Vec<PlayerId>,
+    /// Seconds the count still waits for a player who dropped out during a vote.
+    pub count_held: Option<f64>,
 }
 
 /// The lines of the departure board.
@@ -1100,6 +1150,8 @@ pub struct WaitPreview {
     pub lines: Vec<WaitLine>,
     /// The wait reaches the close, so the Meridian leaves straight after.
     pub forces_burn: bool,
+    /// Research the wait would finish, in order.
+    pub researched: Vec<ResearchId>,
     /// What the drones hand over from each cracked face during the wait, t,
     /// in the order of [`HarvestState::sites`].
     pub faces: Vec<f64>,
@@ -1129,6 +1181,8 @@ pub struct WaitRecord {
     /// How wide the swarm was before and after.
     pub spread: [f64; 2],
     pub lines: Vec<WaitChange>,
+    /// Research the wait finished, in order.
+    pub researched: Vec<ResearchId>,
 }
 
 /// What a wait did to a line, t.
@@ -1172,6 +1226,8 @@ pub struct DepartureState {
     pub late_days: f64,
     /// A line was below its floor: the expedition is over.
     pub ended: bool,
+    /// Research the days of the leg ahead finish, in order.
+    pub researched: Vec<ResearchId>,
 }
 
 /// How one line stood at the burn, t.
@@ -1188,6 +1244,297 @@ pub struct DepartureLine {
     pub surplus: f64,
     /// Added to the next stop's target.
     pub owed: f64,
+}
+
+/// The shop's upgrades, in shop order: the tugs, then the Meridian. The
+/// [`Catalogue`] lists those the shop sells today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum UpgradeId {
+    Cutter400,
+    Cutter1000,
+    Head2um,
+    Head3um,
+    Optics,
+    HeatSink,
+    CatchNet,
+    SealedHold,
+    Floodlights,
+    CabShielding,
+    TugTankage,
+    VolatilesStill,
+    Refinery1,
+    Refinery2,
+    DroneFlight,
+    DriveThrust,
+    ShieldJacket,
+}
+
+/// The research projects: know-how rather than hardware. They cost in-world
+/// days, not stock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ResearchId {
+    Machining,
+    Carbonyl,
+    GlassFibre,
+    PulsedMode,
+    AdaptiveFocus,
+    DriveTuning,
+}
+
+/// Parts the belt can't supply: rare-earth gain media, semiconductors and
+/// superconductors come only from the stock brought from Earth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Spare {
+    LaserCrystal,
+    Electronics,
+    Superconductor,
+}
+
+/// A count of each spare.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Spares {
+    pub laser_crystals: u32,
+    pub electronics: u32,
+    pub superconductors: u32,
+}
+
+/// A crew member by their slot, 0 to 3: what the screens number and colour
+/// players by. A [`PlayerId`] belongs to one connection, so a saved campaign
+/// can't name anyone by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CrewSlot(pub u32);
+
+/// What the shop and the lab offer, as far as it never changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Catalogue {
+    /// In shop order.
+    pub upgrades: Vec<UpgradeInfo>,
+    pub research: Vec<ResearchInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpgradeInfo {
+    pub id: UpgradeId,
+    pub name: String,
+    pub summary: String,
+    /// The honest cost beyond the price.
+    pub trade_off: String,
+    /// Upgrades the expedition must own first.
+    pub requires: Vec<UpgradeId>,
+    /// Research the expedition must know first.
+    pub research: Vec<ResearchId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ResearchInfo {
+    pub id: ResearchId,
+    pub name: String,
+    pub summary: String,
+    /// The honest cost beyond the days.
+    pub trade_off: String,
+    /// In-world days of work.
+    pub days: f64,
+    /// Projects that must be known, or queued ahead of this one.
+    pub requires: Vec<ResearchId>,
+    /// Upgrades in the shop that need this project.
+    pub unlocks: Vec<UpgradeId>,
+}
+
+/// What the expedition owns, holds and researches.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CampaignState {
+    /// Which stop of the voyage this is, from 1: the one under way, or in the
+    /// shop the next.
+    pub stop: u32,
+    /// The banked stock, which pays for upgrades, t. In the shop only: at a
+    /// stop the stock counts on the board's lines.
+    pub stock: Vec<LineAmount>,
+    pub spares: Spares,
+    /// Every upgrade in the catalogue, in its order.
+    pub upgrades: Vec<UpgradeState>,
+    pub spare_offers: Vec<SpareOffer>,
+    /// Every project in the catalogue, in its order.
+    pub research: Vec<ResearchState>,
+    /// The projects waiting, the one being worked first.
+    pub queue: Vec<ResearchId>,
+    /// What the tugs' fit makes of the rules, now.
+    pub fit: TugFit,
+    /// The next stop, in the shop only.
+    pub briefing: Option<Briefing>,
+}
+
+/// An amount on one line, t.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LineAmount {
+    pub line: Line,
+    pub amount: f64,
+}
+
+/// One upgrade as it stands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpgradeState {
+    pub id: UpgradeId,
+    /// What it costs from the stock, t, and in spares.
+    pub price: Vec<LineAmount>,
+    pub spares: Spares,
+    /// What it changes: the numbers without it and with it.
+    pub effects: Vec<EffectRow>,
+    /// Who bought it; `None` while the expedition doesn't own it.
+    pub bought_by: Option<CrewSlot>,
+    /// Everything that stops the crew from buying it now. Empty also once owned.
+    pub blocked: Vec<BuyBlock>,
+}
+
+/// One number an upgrade or a project changes, worded for the crew.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EffectRow {
+    pub label: String,
+    /// The number before, then the number after with its unit.
+    pub from: String,
+    pub to: String,
+    /// The change is a price paid, not a gain.
+    pub cost: bool,
+}
+
+/// Something that stops a purchase.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum BuyBlock {
+    /// Another upgrade comes first.
+    Upgrade {
+        upgrade: UpgradeId,
+    },
+    /// A project the crew doesn't know yet.
+    Research {
+        research: ResearchId,
+    },
+    /// The stock is `short` tonnes under the price.
+    Short {
+        line: Line,
+        short: f64,
+    },
+    NoSpare {
+        spare: Spare,
+    },
+    /// The shop is shut: a stop is under way.
+    Closed,
+}
+
+/// A spare the Meridian's workshop can strip out of her own equipment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SpareOffer {
+    pub spare: Spare,
+    pub price: Vec<LineAmount>,
+    /// How much of the price goes on a stop's targets: in the shop what the
+    /// stock can't cover, on the next stop's; at a stop all of it, on that stop's.
+    pub owed: Vec<LineAmount>,
+    /// Radiator panels each tug loses as the spare is stripped out, until a
+    /// stop makes up the nickel-iron owed for it.
+    pub panels_lost: u32,
+    /// Share of the refinery's rate lost with it, until a stop makes up the
+    /// platinum ore owed for it.
+    pub refinery_lost: f64,
+    /// How many the Meridian can give up now. With none in the stores there is
+    /// always one; at a stop that is the only time there is any.
+    pub left: u32,
+}
+
+/// One research project as it stands.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ResearchState {
+    pub id: ResearchId,
+    /// Days of work put in, kept when the project leaves the queue.
+    pub done_days: f64,
+    pub known: bool,
+    /// Who queued it; `None` if nobody has.
+    pub queued_by: Option<CrewSlot>,
+    /// A project to know or queue before this one.
+    pub needs: Option<ResearchId>,
+    /// What it changes by itself, beside the upgrades it unlocks.
+    pub effects: Vec<EffectRow>,
+}
+
+/// The rules that upgrades change, as they stand for both tugs.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TugFit {
+    /// MW: `Rules.cutter.power`.
+    pub cutter_power: f64,
+    /// t: `Rules.propellant_capacity`.
+    pub propellant_capacity: f64,
+    /// m/s: `Rules.catch_speed`.
+    pub catch_speed: f64,
+    /// m: `Rules.scan_range`.
+    pub scan_range: f64,
+}
+
+/// The next stop, as the expedition would arrive there now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Briefing {
+    /// Which stage of the voyage the stop is, from 1, and its name.
+    pub stage: u32,
+    pub name: String,
+    /// The window's length, and what is left of it on arrival, days.
+    pub window_days: f64,
+    pub days_left: f64,
+    /// Days late the Meridian arrives, by the long way round.
+    pub late_days: f64,
+    /// How wide the swarm is on arrival, as a multiple of its size on window day 0.
+    pub spread: f64,
+    /// Days of research before the shop after the next stop, with no wait
+    /// there. Each day waited adds one more.
+    pub research_days: f64,
+    /// Radiator panels each tug flies without, while nickel-iron is owed.
+    pub panels_down: u32,
+    /// Share of the refinery's rate missing, while platinum ore is owed.
+    pub refinery_lost: f64,
+    pub lines: Vec<BriefingLine>,
+}
+
+/// One line of the next stop on arrival, t.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BriefingLine {
+    pub line: Line,
+    pub floor: f64,
+    /// What is owed is in the target already.
+    pub target: f64,
+    pub owed: f64,
+    /// What the Meridian arrives with: whatever the crew leaves in the stock,
+    /// and water already in the tanks.
+    pub held: f64,
 }
 
 /// The Meridian's harvest: every ice face cracked at this stop, and the
@@ -1524,7 +1871,7 @@ pub enum SystemRefusal {
     LaserOn,
     /// The laser has no power.
     NoPower,
-    /// The last job at that part isn't finished.
+    /// The last job at that part isn't finished, or the bay is working on the tug.
     Busy,
     /// Nothing left: no slides, purge gas, patches, feedwater or spare harness.
     NoneLeft,
@@ -2028,6 +2375,7 @@ mod tests {
                 laser_arc: 1.5,
                 cutting_head: Vec3([-4.5, -0.5, -9.0]),
                 cutter: CutterLimits { power: 0.15, sweep: [0.1, 200.0], spot: [0.0, 1.0], focus: [1.0, 100.0] },
+                scan_range: 100.0,
                 catch_point: Vec3([2.5, 0.0, 0.0]),
                 catch_reach: 3.0,
                 catch_speed: 0.5,
@@ -2047,8 +2395,8 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":15,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
-                r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"laserArc":1.5,"#,
+                r#"{"type":"welcome","protocolVersion":16,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"scanRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
                 r#""catchPoint":[2.5,0.0,0.0],"catchReach":3.0,"catchSpeed":0.5,"catchTipSpeed":0.25,"#,
@@ -2161,12 +2509,14 @@ mod tests {
                     leave_holds: vec![Hold::BelowFloor { line: Line::NickelIron, short: 4.0 }],
                     count_held: None,
                 },
+                votes: CrewVotes { start: vec![PlayerId(2)], new_expedition: vec![], count_held: None },
                 last_wait: Some(WaitRecord {
                     tick: 2,
                     from_day: 0.0,
                     days: 6.0,
                     spread: [1.0, 1.5],
                     lines: vec![WaitChange { line: Line::Water, gained: 9.0, target_rise: 2.0 }],
+                    researched: vec![],
                 }),
                 departure: Some(DepartureState {
                     reason: LeaveReason::Voted,
@@ -2184,6 +2534,7 @@ mod tests {
                     shield_loan: 0.0,
                     late_days: 0.0,
                     ended: false,
+                    researched: vec![],
                 }),
             }),
         };
@@ -2202,11 +2553,12 @@ mod tests {
                 r#""longestWait":54.0,"wait":4.0,"waitVotes":[2],"leaveVotes":[],"#,
                 r#""waitHolds":[{"kind":"tugAway","ship":3}],"#,
                 r#""leaveHolds":[{"kind":"belowFloor","line":"nickelIron","short":4.0}],"countHeld":null},"#,
+                r#""votes":{"start":[2],"newExpedition":[],"countHeld":null},"#,
                 r#""lastWait":{"tick":2,"fromDay":0.0,"days":6.0,"spread":[1.0,1.5],"#,
-                r#""lines":[{"line":"water","gained":9.0,"targetRise":2.0}]},"#,
+                r#""lines":[{"line":"water","gained":9.0,"targetRise":2.0}],"researched":[]},"#,
                 r#""departure":{"reason":"voted","day":6.0,"waited":6.0,"lines":[{"line":"water","floor":1.0,"#,
                 r#""target":2.0,"held":3.0,"standing":"metTarget","surplus":1.0,"owed":0.0}],"#,
-                r#""shieldLoan":0.0,"lateDays":0.0,"ended":false}}}"#
+                r#""shieldLoan":0.0,"lateDays":0.0,"ended":false,"researched":[]}}}"#
             )
         );
 
@@ -2217,6 +2569,7 @@ mod tests {
                 spread: 2.7,
                 lines: vec![WaitLine { line: Line::Water, floor: 1.0, target: 2.0, held: 3.0 }],
                 forces_burn: true,
+                researched: vec![ResearchId::Machining],
                 faces: vec![3500.0],
             }],
             leave: DepartureState {
@@ -2227,6 +2580,7 @@ mod tests {
                 shield_loan: 75.0,
                 late_days: 0.0,
                 ended: false,
+                researched: vec![],
             },
             harvest: HarvestForecast { dry: None, faces_dry: vec![Some(12.5)] },
         };
@@ -2235,9 +2589,9 @@ mod tests {
             concat!(
                 r#"{"type":"outlook","waits":[{"days":54.0,"daysLeft":0.0,"spread":2.7,"#,
                 r#""lines":[{"line":"water","floor":1.0,"target":2.0,"held":3.0}],"forcesBurn":true,"#,
-                r#""faces":[3500.0]}],"#,
+                r#""researched":["machining"],"faces":[3500.0]}],"#,
                 r#""leave":{"reason":"voted","day":6.0,"waited":6.0,"lines":[],"shieldLoan":75.0,"lateDays":0.0,"#,
-                r#""ended":false},"harvest":{"dry":null,"facesDry":[12.5]}}"#
+                r#""ended":false,"researched":[]},"harvest":{"dry":null,"facesDry":[12.5]}}"#
             )
         );
 

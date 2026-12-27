@@ -24,6 +24,8 @@ The tugs wear as they work. Cutting coats the laser's window, heats the coolant 
 
 The Meridian leaves when her crew decides to. Each line on the departure board has a floor, the least she can leave with, and a target, enough to arrive on time and owe nothing. With every crewed tug docked, press **B** for the board and vote. Waiting skips days at once: the Meridian's drones bring in the ice of the cracked faces until those run dry, but water's target rises, the belt spreads (up to 2.7 times as wide) and the 60-day burn window runs down. The board shows what any wait would bring before anyone votes. Leaving below a target costs the next stop: borrowed shield water, a late arrival or a bigger target there. Both votes need every connected player, except anyone who has been idle for two minutes. When the window closes the Meridian burns regardless, and below a floor that ends the expedition. The metal and ore targets are interim ones that one to four players can haul by hand ([burn-window.md](docs/design/systems/burn-window.md#in-the-game)).
 
+Between stops the crew shops. What the crew brought home over the targets buys upgrades for both tugs, such as a stronger cutter, bigger tanks or a lidar that reads a rock from 600 m, and the lab works through a research queue as the days pass. Anyone can buy; the next stop starts once everyone votes for it. **U** opens the same screen during a stop, for the research queue, spare parts and the vote for a new expedition. The server saves the expedition after every change and picks it up again after a restart, and an empty server waits for its crew ([campaign.md](docs/design/systems/campaign.md#in-the-game)).
+
 ## Getting started
 
 Requires Rust (stable, edition 2024), [Bun](https://bun.sh) 1.4+, and Node 24 (Vite+ runs its tools on Node).
@@ -44,6 +46,7 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 | **X**       | Flight assist on/off (off: raw thrust, no braking, no limit)                    |
 | **L**       | Launch from the berth, while docked (pilot)                                     |
 | **B**       | Departure board, while docked: wait or leave (its own keys are on the board)    |
+| **U**       | The shop between stops; research, spare parts and a new expedition at any time  |
 | **F**       | Scan the rock you're looking at (cutter)                                        |
 | **1 2 3**   | Pick a scanned block and start the cut (cutter)                                 |
 | **4**       | Craze the scanned ice face for the drones; again to call it done (cutter)       |
@@ -100,10 +103,13 @@ server/src/
                    draws a tug in), mining.rs (each tug's cutter, blocks and catches), mission.rs (a stop's
                    phases, from arrival to the next one), window.rs (the departure board, skipped time, and
                    the hooks for systems that join them), upkeep.rs (the tugs' systems, their repairs, and
-                   who is told about them)
+                   who is told about them), shop.rs (the shop between stops, research, and the votes
+                   there), outfit.rs (what the upgrades make of a tug)
   game/burn_window.rs  a stop's window: days, waits, floors, targets and votes
-  game/campaign.rs     the voyage: stage plans, what a departure costs, and (not wired yet) shop and saves
-  game/mid_belt.rs     the interim amounts the mid belt plays on
+  game/campaign.rs     the voyage: stage plans, what a departure costs, upgrades, research and spares
+  game/mid_belt.rs     the interim amounts the mid belt plays on, what the shop offers, and the prices
+  game/ballot.rs       a vote of the whole crew, by the departure board's rules
+  game/saves.rs        the saved expedition: reading, writing, and setting a bad file aside
   game/rocks.rs    spinning rocks, scars, freed blocks: their flight, despin aim and catch
   game/cutter.rs   the beam: scan, Kerf Line, Despin, the charge window and the auto-cutter
   game/maintenance.rs  a tug's systems, hidden faults and the fault director, repairs, and the bay's jobs
@@ -123,7 +129,7 @@ client/src/
                    jet puffs, the cutter's spot and plume, particles, the cab's shake, backdrop, the planet
                    in the sky
   input/           keyboard, captured mouse, and who has them (flying, a panel or a text field)
-  ui/              Svelte HUD: App.svelte and its panels, the tug's systems (systems/), the marker layer,
+  ui/              Svelte HUD: App.svelte and its panels, the tug's systems (systems/), the shop (shop/), the marker layer,
                    state.svelte.ts (the game ↔ UI bridge), actions.ts (what the UI can ask of the
                    game), markers.ts (screen projection)
   dev/             development-only stand-ins (?demo), left out of builds
@@ -167,6 +173,7 @@ Server environment variables:
 | `RUST_LOG`        | `server=debug,tower_http=info` | Log filter                                                                                                                               |
 | `FIELD_SEED`      | the clock                      | Seed for the first asteroid belt (each new stop adds one)                                                                                |
 | `QUOTA_SCALE`     | `1`                            | Multiplies every amount on the departure board. Try `0.05` for a quick solo run                                                          |
+| `CAMPAIGN_SAVE`   | `saves/campaign.json`          | The file the expedition is saved in. A saved expedition keeps the `QUOTA_SCALE` it began with. One server at a time can use the file     |
 | `FAULT_DRILL`     | none                           | Faults to plant in each tug one after another, in place of the random ones: `film,short:sensors,leak:1:5` (`Director::drill` lists them) |
 | `ALLOWED_ORIGINS` | none                           | Comma-separated page origins allowed to open the WebSocket besides the server's own host and loopback (for a client hosted elsewhere)    |
 

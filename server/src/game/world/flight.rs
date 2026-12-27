@@ -48,10 +48,10 @@ pub(super) const HULL_BOX_HALF: DVec3 = DVec3::new(6.48, 2.64, 10.255);
 pub(super) const HULL_REACH: f64 = 13.8;
 pub(super) const BOUNCE: f64 = 0.3; // share of impact speed kept when hitting something
 /// Main drive thrust in kN (t·m/s²), set so a fuelled, empty tug gets THRUST_ACCEL.
-const MAIN_THRUST: f64 = THRUST_ACCEL * (DRY_MASS + PROPELLANT_CAPACITY);
+pub(super) const MAIN_THRUST: f64 = THRUST_ACCEL * (DRY_MASS + PROPELLANT_CAPACITY);
 /// Exhaust speed, m/s: hydrogen-oxygen at about 450 s specific impulse. A full
 /// tank buys about 2,250 m/s empty and 830 m/s with a full hold.
-const EXHAUST_SPEED: f64 = 4_400.0;
+pub(super) const EXHAUST_SPEED: f64 = 4_400.0;
 /// With the tanks dry, cold-gas thrusters still give this share of main thrust.
 const RESERVE_THRUST_SHARE: f64 = 0.12;
 
@@ -124,12 +124,13 @@ impl World {
             }
             let on_main_drive = ship.propellant > 0.0;
             if on_main_drive {
-                let burn = force.length() / EXHAUST_SPEED * dt;
+                let exhaust = ship.outfit.exhaust_speed;
+                let burn = force.length() / exhaust * dt;
                 if burn > ship.propellant {
                     // The last of the tanks buys only the thrust it can pay for.
                     force *= ship.propellant / burn;
                 }
-                ship.propellant = (ship.propellant - force.length() / EXHAUST_SPEED * dt).max(0.0);
+                ship.propellant = (ship.propellant - force.length() / exhaust * dt).max(0.0);
             }
             ship.velocity += force / mass * dt;
             // A jet stuck on pushes too, whatever the pilot wants.
@@ -193,7 +194,7 @@ impl Ship {
 
     /// Velocity change the tanks can still buy at today's mass (rocket equation).
     pub(super) fn delta_v(&self) -> f64 {
-        EXHAUST_SPEED * (self.mass() / (self.mass() - self.propellant)).ln()
+        self.outfit.exhaust_speed * (self.mass() / (self.mass() - self.propellant)).ln()
     }
 
     /// Propellant to get back into the delivery zone and stop there, flying
@@ -210,7 +211,7 @@ impl Ship {
         let accel = MAIN_THRUST / self.mass();
         let cruise = (accel * STOP_TIME).min((accel * distance).sqrt());
         let delta_v = (self.velocity - homeward * cruise).length() + cruise;
-        self.mass() * (1.0 - (-delta_v / EXHAUST_SPEED).exp())
+        self.mass() * (1.0 - (-delta_v / self.outfit.exhaust_speed).exp())
     }
 
     /// The middle of the hull box, in the world.
