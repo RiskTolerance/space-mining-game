@@ -39,7 +39,8 @@ export class Head {
    * and the gaze turns with the tug.
    *
    * `meetsCab` says whether a line of sight from the player's eye, ship-local,
-   * lands on part of the cab: the course doesn't follow the gaze there.
+   * lands on part of the cab: the course doesn't follow the gaze there, unless
+   * the pilot holds the nose to their line of sight.
    */
   update(
     dt: number,
@@ -80,7 +81,7 @@ export class Head {
     else {
       const steering =
         intent.turn || intent.thrust.lengthSq() > 0 || myShip.cutting.mode === "despin";
-      this.course.update(dt, this.look, dx, dy, meetsCab, steering);
+      this.course.update(dt, this.look, dx, dy, meetsCab, steering, intent.turn);
     }
   }
 }

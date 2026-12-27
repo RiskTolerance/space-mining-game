@@ -24,7 +24,9 @@ const EASE = 0.3;
  * picks targets all follow the course. The course is the gaze, except while
  * the player looks at part of the cab: then the course stays where they last
  * looked out of the window, so reading a screen or pressing a switch under
- * way doesn't turn the tug.
+ * way doesn't turn the tug. A pilot who holds the nose to their line of sight
+ * means the gaze itself, whatever part of the cab it crosses: the course stays
+ * on the gaze, or nobody could turn the nose down past the screens.
  *
  * A glance is a quick sweep of the head, and on its way to a screen the gaze
  * crosses the view. A sweep heading for the cab therefore stops steering
@@ -78,7 +80,8 @@ export class Course {
    * Moves the course on by `dt` seconds. `dx` and `dy` are how far the mouse
    * turned the head this frame, rad (right and down positive); `onCab` says
    * whether a direction from the seat's eye, ship-local, meets part of the
-   * cab; and `steering` is whether anything follows the course right now.
+   * cab; `steering` is whether anything follows the course right now; and
+   * `pointing` is whether the pilot holds the nose to their line of sight.
    */
   update(
     dt: number,
@@ -87,6 +90,7 @@ export class Course {
     dy: number,
     onCab: (direction: Vector3) => boolean,
     steering: boolean,
+    pointing: boolean,
   ): void {
     if (dt <= 0) return;
     const follow = 1 - Math.exp(-dt / RATE_SMOOTHING);
@@ -99,6 +103,12 @@ export class Course {
     this.tug.copy(tug);
     this.remember(dt, look.gaze, sweeping);
     this.time += dt;
+    if (pointing) {
+      this.enter("free");
+      this.eyesOnCab = false;
+      this.direction.copy(look.gaze);
+      return;
+    }
 
     const looking = onCab(_forward.set(0, 0, -1).applyQuaternion(look.head));
     const heading = !looking && sweeping && onCab(this.landing(look));

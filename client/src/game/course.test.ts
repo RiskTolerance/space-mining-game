@@ -13,6 +13,8 @@ function pilot(steering = true) {
   const look = new Look();
   const course = new Course();
   const attitude = new Quaternion();
+  /** `pointing`: the pilot holds the nose to their line of sight. */
+  const state = { pointing: false };
   look.reset(attitude);
   course.reset(look.gaze);
   /** Degrees the course has moved, a frame at a time. */
@@ -20,13 +22,14 @@ function pilot(steering = true) {
   const frame = (dx = 0, dy = 0) => {
     look.update(dx, dy, attitude);
     const before = course.direction.clone();
-    course.update(DT, look, dx, dy, onCab, steering);
+    course.update(DT, look, dx, dy, onCab, steering, state.pointing);
     steps.push(course.direction.angleTo(before) / DEG);
   };
   return {
     look,
     course,
     attitude,
+    state,
     steps,
     /** Turns the head by degrees right and down over `seconds`. */
     turn(right: number, down: number, seconds: number) {
@@ -141,6 +144,32 @@ describe("Course", () => {
     expect(p.course.forward().angleTo(before) / DEG).toBeLessThan(0.01);
     const local = p.course.direction.clone().premultiply(p.attitude.clone().invert());
     expect(new Euler().setFromQuaternion(local, "YXZ").z).toBeCloseTo(0, 6);
+  });
+
+  it("follows the gaze across the cab while the pilot holds the nose to it", () => {
+    const p = pilot();
+    p.state.pointing = true;
+    for (const seconds of [0.1, 0.5, 2]) {
+      p.turn(0, 45, seconds);
+      expect(p.off(0, 45)).toBeLessThan(0.01);
+      expect([p.course.held, p.course.reading]).toEqual([false, false]);
+      p.turn(0, -45, seconds);
+    }
+  });
+
+  it("goes to the gaze when a pilot who reads a screen starts to hold the nose to it", () => {
+    const p = pilot();
+    p.turn(0, 40, 0.2);
+    p.wait(0.5);
+    expect(p.off(0, 0)).toBeLessThan(4);
+    p.state.pointing = true;
+    p.wait(DT);
+    expect(p.off(0, 40)).toBeLessThan(0.01);
+    expect(p.course.reading).toBe(false);
+
+    p.state.pointing = false;
+    p.wait(1);
+    expect(p.off(0, 40)).toBeLessThan(0.01);
   });
 
   it("goes on steering through a quick turn that stays on the glass", () => {
