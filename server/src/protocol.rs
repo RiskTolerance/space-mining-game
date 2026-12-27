@@ -1531,7 +1531,7 @@ pub enum SystemRefusal {
     LaserOn,
     /// The laser has no power.
     NoPower,
-    /// The last job at that part isn't finished.
+    /// The last job at that part isn't finished, or the bay is working on the tug.
     Busy,
     /// Nothing left: no slides, purge gas, patches, feedwater or spare harness.
     NoneLeft,

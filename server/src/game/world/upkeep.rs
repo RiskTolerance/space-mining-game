@@ -41,6 +41,10 @@ const BELT_STRIKES_PER_SPEED: f64 = 0.0006;
 const DEBRIS_MEMORY: f64 = 10.0;
 /// Seconds an ultrasonic reading takes: a player listens at one panel at a time (tuning).
 const PROBE_TIME: f64 = 0.8;
+/// Actions one player's panel may ask for in a tick; the rest are dropped. A
+/// person presses a few keys a second, so even a second's stall on the line
+/// piles up fewer.
+const ACTIONS_PER_TICK: u32 = 10;
 /// Ticks between the messages that tell a player about a tug's systems: ten a second.
 const TELL_EVERY: u32 = 3;
 /// A message that says nothing new still goes out this often, in ticks, in
@@ -60,12 +64,14 @@ pub(super) struct Desk {
     probe_busy: f64,
     /// Something they asked for changed what they see: tell them this tick.
     due: bool,
+    /// Actions they asked for this tick.
+    asked: u32,
 }
 
 impl Desk {
     /// The desk after a move to another tug: everything there is shut.
     pub(super) fn moved(self) -> Self {
-        Desk { practice: self.practice, ..Desk::default() }
+        Desk { practice: self.practice, asked: self.asked, ..Desk::default() }
     }
 }
 
@@ -370,6 +376,10 @@ impl World {
     pub fn interact(&mut self, player: PlayerId, action: SystemAction) {
         self.touch(player);
         let Some(p) = self.players.get_mut(&player) else { return };
+        p.desk.asked += 1;
+        if p.desk.asked > ACTIONS_PER_TICK {
+            return;
+        }
         let ship_id = p.ship;
         let Some(ship) = self.ships.get_mut(&ship_id) else { return };
         let probing = matches!(action, SystemAction::Probe { .. });
@@ -485,6 +495,7 @@ impl World {
         }
         for player in self.players.values_mut() {
             player.desk.due = false;
+            player.desk.asked = 0;
         }
     }
 
@@ -784,6 +795,33 @@ mod tests {
         listen(&mut world, PROBE_TIME);
         world.interact(P1, probe(3));
         assert!(matches!(world.take_private()[..], [(P1, ServerMsg::Probe { panel: 3, .. })]));
+    }
+
+    #[test]
+    fn a_flood_of_switch_throws_reaches_the_crewmate_as_a_few_messages() {
+        let mut world = pair_and_solo();
+        listen(&mut world, 1.0);
+        // Each player's throws that the crewmate hears of, and the states the crewmate is sent.
+        let tick = |world: &mut World| {
+            world.step(DT);
+            let heard: Vec<ServerMsg> =
+                world.take_private().into_iter().filter(|(to, _)| *to == P2).map(|(_, m)| m).collect();
+            let acted = |by: PlayerId| {
+                let theirs = |m: &&ServerMsg| match m {
+                    ServerMsg::SystemEvent { event: SystemEvent::Acted { player, .. }, .. } => *player == by,
+                    _ => false,
+                };
+                heard.iter().filter(theirs).count()
+            };
+            (acted(P1), acted(P2), heard.iter().filter(|m| matches!(m, ServerMsg::Systems(_))).count())
+        };
+        for turn in 0..3_000 {
+            world.interact(P1, SystemAction::SetVent { open: turn % 2 == 0 });
+        }
+        world.interact(P2, SystemAction::SetHatch { hatch: 0, open: false });
+        assert_eq!(tick(&mut world), (ACTIONS_PER_TICK as usize, 1, 1), "one state, however many throws");
+        world.interact(P1, SystemAction::SetVent { open: true });
+        assert_eq!(tick(&mut world), (1, 0, 1), "the next tick starts afresh");
     }
 
     #[test]

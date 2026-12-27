@@ -70,6 +70,11 @@ export interface Situation {
   hauling: boolean;
 }
 
+/** We're connected and aboard a tug, at a stop that's still on. */
+export function atWork({ mission, myShip }: Situation): boolean {
+  return mission?.phase === "onStation" && myShip !== null;
+}
+
 /** The departure board is ours to work: our tug is docked and the Meridian is staying. */
 export function atBoard({ mission, myShip }: Situation): boolean {
   return mission?.phase === "onStation" && myShip?.dock === "docked";

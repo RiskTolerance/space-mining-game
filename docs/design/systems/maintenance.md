@@ -52,8 +52,8 @@ An overhaul does every job the parts allow at once, and resets wear. A tug that 
 | Cabin           | 12 m³ in zones of 5, 4 and 3 m³; choked flow, τ = V ÷ (139·A)                                                                                                            | ship-maintenance                     |
 | A 1 cm hole     | 70 kPa (helmets) in 407 s with no make-up air                                                                                                                            | ship-maintenance (tested)            |
 | Holes           | 1–3 mm, or 3–8 mm for a deep fault; stage 1's slow leak is 2 mm                                                                                                          | tuning, from the hole table          |
-| Solo pacing     | One fault per 18.7 min out of the bay, one open at a time                                                                                                                | measured, 60 simulated hours         |
-| Engineer pacing | One per 7.3 min out of the bay, up to one major and one minor open                                                                                                       | measured, 60 simulated hours         |
+| Solo pacing     | One fault per 12.9 min out of the bay, one open at a time                                                                                                                | measured, 60 simulated hours         |
+| Engineer pacing | One per 4.8 min out of the bay, up to one major and one minor open                                                                                                       | measured, 60 simulated hours         |
 | Turnaround      | A typical sortie (purges, a slide, the vent, a taped hole) turns around in 51 s; a clean one in about 16 s                                                               | measured in the turnaround test      |
 | Solo hint       | After a fault has been open 60 s                                                                                                                                         | tuning                               |
 
@@ -97,7 +97,7 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 
 ## Protocol
 
-- **`ClientMsg::Interact { action: SystemAction }`** works one switch, valve or tool of the player's own tug. An action carries the position a switch goes to, never "toggle", so two people who press the same breaker at once don't undo each other.
+- **`ClientMsg::Interact { action: SystemAction }`** works one switch, valve or tool of the player's own tug. An action carries the position a switch goes to, never "toggle", so two people who press the same breaker at once don't undo each other. The server takes at most ten actions from one player in a tick and drops the rest.
 - **`ClientMsg::OpenSystem { system }`** opens or shuts one panel. A system's gauges (`SystemPage`) are sent only to a player with that panel open.
 - **`ClientMsg::PatchIn { ship }`** reads the other tug's systems, or drops the patch. A patched-in player can work nothing.
 - **`ServerMsg::Systems(SystemsState)`** goes about ten times a second to each player on their own, with the lights, alerts, switches, limits, the open panel's page, who has which panel open, the hint and the bay's job board.
@@ -123,7 +123,7 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 - **An idle crewmate** (two minutes without keys or mouse) is no help and no hindrance. The systems count only the players at work: with one at work, faults come at the solo pace and the computer gives hints; with none, no new fault comes. The one job that depends on the other seat is changing the window's slide while the crewmate's auto-cutter fires. Anyone can open the laser's breaker to stop the beam, and the refusal says so. **Tab** also swaps seats with an idle crewmate, which gives the player at work the beam, or the flying.
 - **A crewmate who leaves** mid-repair leaves every switch where they put it, and the player left gets a hint once the fault is a minute old.
 - **Changing seats** keeps the open panel; changing tugs shuts it.
-- **Docking mid-repair** hands the work to the bay: the umbilical holds everything steady, and the job board names each job.
+- **Docking mid-repair** hands the work to the bay: the umbilical holds everything steady, and the job board names each job. The bay refuses to reroute a healthy circuit, because the new harness would cost the Meridian nickel-iron. Tape stays on a hole that the bay or an overhaul can't plate yet.
 - **A tug with nobody aboard** rests: patches cure and heat drains, and nothing leaks or wears.
 
 **Fairness.** No random fault comes until the tug has been out for four minutes and everyone at work aboard has flown for four. A solo crew has one fault open at a time, and a pair at most one major and one minor. The director plants only faults the crew can answer with what is left aboard, and never two that lock each other out. No fault destroys a tug.
@@ -140,18 +140,33 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 
 | Over an hour's shift             | Solo             | Pair           | Without faults |
 | -------------------------------- | ---------------- | -------------- | -------------- |
-| Faults in each half hour         | 1.3 and 1.5      | 3.2 and 3.9    | 0              |
-| Minutes out of the bay per fault | 18.7 (target 20) | 7.3 (target 7) | –              |
-| Time at the panels               | 47 s (1%)        | 107 s (3%)     | 3 s            |
-| Time with a fault open           | 121 s            | 291 s          | 0 s            |
-| Time with the laser out          | 7 s              | 14 s           | 0 s            |
-| Blocks brought home              | 56.9             | 57.5           | 57.5           |
+| Faults in each half hour         | 2.0 and 2.4      | 4.9 and 6.7    | 0              |
+| Minutes out of the bay per fault | 12.9 (target 20) | 4.8 (target 7) | –              |
+| Time at the panels               | 45 s (1.24%)     | 124 s (3.45%)  | 2 s            |
+| Time with a fault open           | 162 s            | 454 s          | 0 s            |
+| Time with the laser out          | 15 s             | 43 s           | 0 s            |
+| Blocks brought home              | 19.4             | 18.6           | 19.4           |
 
-The mix over those 60 hours: solo 36 hull leaks, 34 shorts, 32 radiator leaks, 20 splashes, 17 worn pumps, 13 current spikes, 8 jets failed off, 5 bus faults and 3 jets stuck on; pair 95, 67, 88, 59, 35, 30, 5, 40 and 8.
+The mix over those 60 hours:
+
+| Fault           | Solo | Pair |
+| --------------- | ---- | ---- |
+| Current spikes  | 89   | 209  |
+| Worn pumps      | 43   | 93   |
+| Shorts          | 35   | 64   |
+| Jets failed off | 27   | 46   |
+| Jets stuck on   | 3    | 59   |
+| Hull leaks      | 23   | 59   |
+| Splashes        | 22   | 74   |
+| Radiator leaks  | 17   | 56   |
+| Bus faults      | 3    | 35   |
+
+The test `every_kind_of_fault_comes_over_a_dozen_shifts` works twelve of the pair's shifts in the ordinary test run and fails when a kind never comes.
 
 **Noticed in play:**
 
-- **Faults cost little time.** The rates meet their targets, but the robot crews spend 1–3% of a shift at the panels, against the [research note's](../../research/ship-maintenance.md) target of 10–20% of play. People will be slower than the robots; whether maintenance should fill an engineer's time is a question for the owner.
+- **Faults come faster than the targets.** The robot crews meet a fault every 12.9 minutes out of the bay solo (target 20) and every 4.8 as a pair (target 7), because long cuts run the loop and the jets hot. The solo pilots of `world/pacing.rs`, who fly every leg and catch every block, met one every 16.4 minutes in a one-off count over 40 hours. In the simulation, a `mean_gap` of 1,600 s solo and 520 s for a pair would meet the targets (19.8 and 7.0 minutes). `SOLO` and `PAIR` keep 1,000 and 330 s, because how often repairs should come is a question for the owner.
+- **Faults cost little time.** Repairs take 1.24% of a solo robot's shift and 3.45% of a pair's, against the [research note's](../../research/ship-maintenance.md) target of 10–20% of play. People will be slower than the robots; whether maintenance should fill an engineer's time is a question for the owner.
 - **Grit and frost build slowly.** Ordinary cutting coats the window with metal film; grit and frost arrive mostly as splashes.
 - **A crew can run out of spares.** With no laser crystals or electronics left in the ledger, a cracked window or a burnt laser circuit stays broken, and that tug can't cut.
 

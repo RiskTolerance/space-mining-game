@@ -1,3 +1,4 @@
+import type { BayState } from "../net/protocol/BayState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { ServerMsg } from "../net/protocol/ServerMsg";
 import type { SystemsState } from "../net/protocol/SystemsState";
@@ -16,6 +17,13 @@ type UpkeepMsg = Extract<
   ServerMsg,
   { type: "systems" | "systemEvent" | "probe" | "systemRefused" }
 >;
+
+/** Holes the bay has still to plate; null while the tug isn't alongside. */
+function holesToPlate(bay: BayState | null): number | null {
+  if (!bay) return null;
+  const jobs = [bay.job?.job, ...bay.queue, ...bay.held.map((held) => held.job)];
+  return jobs.filter((job) => job?.kind === "plateHole").length;
+}
 
 /**
  * What the server has told this player about the tugs' systems, and which
@@ -44,7 +52,9 @@ export class Upkeep {
           this.view = { ...NO_SYSTEMS, own: state };
         } else {
           const traced = this.view.patched === null ? { currents: this.traced(state) } : {};
-          this.change({ own: state, ...traced });
+          // A probe's reading is only as good as the hull it was taken on.
+          const plated = holesToPlate(state.bay) !== holesToPlate(this.view.own?.bay ?? null);
+          this.change({ own: state, ...traced, ...(plated ? { probes: [] } : {}) });
         }
         break;
       }

@@ -29,6 +29,8 @@
 
   /** The panel the probe and the patches go on. */
   let picked = $state.raw({ zone: 0, panel: 0 });
+  /** The buttons of the grid, by zone and panel. */
+  const cells: HTMLButtonElement[][] = ZONE_NAMES.map(() => []);
 
   /**
    * One scale for all three zones, close enough to normal pressure that a slow
@@ -57,7 +59,11 @@
   const setHatch = (hatch: number) =>
     act({ kind: "setHatch", hatch, open: !switches.hatches[hatch] });
 
-  /** Moves over the three zones as one wide grid of panels. */
+  /**
+   * Moves over the three zones as one wide grid of panels, and takes the
+   * keyboard's focus along: a patch button that kept the focus would answer
+   * Enter with another patch.
+   */
   function move(right: number, down: number) {
     const clamp = (v: number, count: number) => Math.min(Math.max(v, 0), count - 1);
     const column = clamp(
@@ -69,6 +75,7 @@
       Math.ceil(page.panelsPerZone / COLUMNS),
     );
     picked = { zone: Math.floor(column / COLUMNS), panel: row * COLUMNS + (column % COLUMNS) };
+    cells[picked.zone]?.[picked.panel]?.focus();
   }
 
   /** Looking around works on either tug; the rest only on our own. */
@@ -121,6 +128,7 @@
               type="button"
               aria-label="Probe {panelName(zone, panel)}"
               aria-pressed={here}
+              bind:this={cells[zone]![panel]}
               onclick={() => probe(zone, panel)}
               class={[
                 "relative h-14 overflow-hidden border bg-surface p-1 text-left focus-visible:outline-2 focus-visible:outline-accent",

@@ -10,3 +10,14 @@ export function panelKey(e: KeyboardEvent): string | null {
   if (presses && e.target instanceof HTMLButtonElement) return null;
   return e.code;
 }
+
+/**
+ * Keeps a click in the panel from giving its button the keyboard: Enter and
+ * Space would press that button again, whatever the panel's keys say. Tab
+ * still reaches every button.
+ */
+export function clickWithoutFocus(e: MouseEvent): void {
+  if (!(e.target instanceof Element) || !e.target.closest("button")) return;
+  e.preventDefault();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
