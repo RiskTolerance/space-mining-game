@@ -45,7 +45,7 @@ function game() {
 
 const VOTES: UiAction[] = [
   { kind: "proposeWait", days: 5 },
-  { kind: "voteWait", yes: true },
+  { kind: "voteWait", yes: true, days: 5 },
   { kind: "voteLeave", yes: true },
 ];
 
@@ -107,7 +107,7 @@ describe("the departure board", () => {
     VOTES.forEach(g.act);
     expect(g.sent).toEqual([
       { type: "proposeWait", days: 5 },
-      { type: "voteWait", yes: true },
+      { type: "voteWait", yes: true, days: 5 },
       { type: "voteLeave", yes: true },
     ]);
   });

@@ -73,7 +73,9 @@ export class Actions {
         if (atBoard(s)) this.session.send({ type: "proposeWait", days: action.days });
         break;
       case "voteWait":
-        if (atBoard(s)) this.session.send({ type: "voteWait", yes: action.yes });
+        if (atBoard(s)) {
+          this.session.send({ type: "voteWait", yes: action.yes, days: action.days });
+        }
         break;
       case "voteLeave":
         if (atBoard(s)) this.session.send({ type: "voteLeave", yes: action.yes });

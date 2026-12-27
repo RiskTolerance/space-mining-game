@@ -91,7 +91,7 @@ pub(super) struct Strain {
 /// What the players have been told, and what is waiting to be sent.
 #[derive(Default)]
 pub(super) struct Private {
-    outbox: Vec<(PlayerId, ServerMsg)>,
+    pub(super) outbox: Vec<(PlayerId, ServerMsg)>,
     /// Each player's last states, and the tick they went out.
     told: Vec<(PlayerId, u32, Vec<SystemsState>)>,
 }
@@ -1005,8 +1005,8 @@ mod tests {
         world.outlook_in = 0.0;
         let Some(ServerMsg::Outlook { waits, .. }) = world.outlook() else { panic!("docked crews see the outlook") };
         assert!(world.propose_wait(P1, 2.0).is_some());
-        world.vote_wait(P2, true);
-        world.vote_wait(P3, true);
+        world.vote_wait(P2, true, 2.0);
+        world.vote_wait(P3, true, 2.0);
         for _ in 0..300 {
             world.step(DT);
             if world.mission.last_wait.is_some() {

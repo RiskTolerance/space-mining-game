@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 15;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -104,8 +104,10 @@ pub enum ClientMsg {
     /// it. A different number from the one on the board clears the votes for
     /// that one. Refused while [`BoardState::wait_holds`] lists anything.
     ProposeWait { days: f64 },
-    /// Vote for the wait on the board, or withdraw the vote.
-    VoteWait { yes: bool },
+    /// Vote for the wait on the board, or withdraw the vote. `days` is
+    /// [`BoardState::wait`] as the voter saw it: a vote for a wait that is no
+    /// longer on the board is answered with [`ServerMsg::WaitVoteRefused`].
+    VoteWait { yes: bool, days: f64 },
     /// Vote for the Meridian to leave now, or withdraw the vote. Refused
     /// while [`BoardState::leave_holds`] lists anything.
     VoteLeave { yes: bool },
@@ -218,6 +220,12 @@ pub enum ServerMsg {
     SystemRefused {
         action: SystemAction,
         reason: SystemRefusal,
+    },
+    /// This player's vote for a wait of `days` didn't count: by the time the
+    /// vote arrived, the board had a wait of `now` days. Sent only to that player.
+    WaitVoteRefused {
+        days: f64,
+        now: f64,
     },
 }
 
@@ -1974,7 +1982,10 @@ mod tests {
         );
         assert_eq!(decode_text(r#"{"type":"launch"}"#).unwrap(), ClientMsg::Launch);
         assert_eq!(decode_text(r#"{"type":"proposeWait","days":6}"#).unwrap(), ClientMsg::ProposeWait { days: 6.0 });
-        assert_eq!(decode_text(r#"{"type":"voteWait","yes":true}"#).unwrap(), ClientMsg::VoteWait { yes: true });
+        assert_eq!(
+            decode_text(r#"{"type":"voteWait","yes":true,"days":6}"#).unwrap(),
+            ClientMsg::VoteWait { yes: true, days: 6.0 }
+        );
         assert_eq!(decode_text(r#"{"type":"voteLeave","yes":false}"#).unwrap(), ClientMsg::VoteLeave { yes: false });
         assert_eq!(decode_text(r#"{"type":"active"}"#).unwrap(), ClientMsg::Active);
         assert_eq!(
@@ -2047,7 +2058,7 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":15,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":17,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,

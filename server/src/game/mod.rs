@@ -73,6 +73,7 @@ pub enum Command {
     VoteWait {
         player_id: PlayerId,
         yes: bool,
+        days: f64,
     },
     VoteLeave {
         player_id: PlayerId,
@@ -239,9 +240,9 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
             let proposed = world.propose_wait(player_id, days);
             debug!(player = player_id.0, days, proposed, "wait proposed");
         }
-        Command::VoteWait { player_id, yes } => {
-            let counted = world.vote_wait(player_id, yes);
-            debug!(player = player_id.0, yes, counted, "vote to wait");
+        Command::VoteWait { player_id, yes, days } => {
+            let counted = world.vote_wait(player_id, yes, days);
+            debug!(player = player_id.0, yes, days, counted, "vote to wait");
         }
         Command::VoteLeave { player_id, yes } => {
             let counted = world.vote_leave(player_id, yes);

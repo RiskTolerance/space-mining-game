@@ -183,6 +183,8 @@ export interface HudState {
   mission: MissionState | null;
   /** What waiting and leaving would mean; null until the server first says. */
   outlook: Outlook | null;
+  /** The player's vote for a wait of `days`, which came after the wait on the table had changed to `now` days. */
+  missedVote: { days: number; now: number } | null;
   /**
    * The cracked ice faces and which drone works where; null until the server
    * first says. Everything the UI shows of the harvest comes from here.
@@ -273,6 +275,7 @@ const EMPTY_HUD: HudState = {
   ships: [],
   mission: null,
   outlook: null,
+  missedVote: null,
   harvest: null,
   speed: 0,
   target: null,

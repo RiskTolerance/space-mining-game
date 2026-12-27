@@ -155,6 +155,7 @@ export function hudState(
           session.tickSeconds,
         )
       : null,
+    missedVote: session.missedVote,
     speed: s.ownShip?.velocity.length() ?? 0,
     target,
     seat: s.me?.seat ?? null,
