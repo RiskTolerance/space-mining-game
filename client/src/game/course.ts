@@ -51,6 +51,11 @@ export class Course {
     return this.phase !== "free";
   }
 
+  /** The player's eyes rest on part of the cab. */
+  get onCab(): boolean {
+    return this.phase === "held";
+  }
+
   /** Puts the course on `gaze` and forgets what came before. */
   reset(gaze: Quaternion): void {
     this.enter("free");

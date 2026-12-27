@@ -176,7 +176,7 @@ Add `?demo` to the development server's address (http://localhost:5173/?demo). `
 
 ## Where W goes
 
-Thrust, the nose and the line of sight that picks targets follow the pilot's **course** (`game/course.ts`). The course is the gaze, except while the player looks at part of the cab: then the course stays where the player last looked out of the window, so W held while reading a screen flies straight on. A course that is held still takes its roll from the tug, so when the pilot rolls while reading a screen, up and right stay the tug's own. `cab/zones.ts` measures which directions meet the cab from the model's screens and controls.
+Thrust, the nose and the line of sight that picks targets follow the pilot's **course** (`game/course.ts`). The course is the gaze, except while the player looks at part of the cab: then the course stays where the player last looked out of the window, so W held while reading a screen flies straight on. A course that is held still takes its roll from the tug, so when the pilot rolls while reading a screen, up and right stay the tug's own. Meanwhile the head stays on the screen as the tug turns or rolls (`Head.update`); a pilot who looks out of the window keeps their eyes on the world instead. `cab/zones.ts` measures which directions meet the cab from the model's screens and controls.
 
 ## Known gaps
 
