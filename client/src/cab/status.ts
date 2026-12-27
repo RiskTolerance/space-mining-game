@@ -230,7 +230,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
       return { text: CRAZE_CHECK[c.crazeCheck], tone: "ink" };
     }
   }
-  if (target && !workedOut(target.asteroid) && data.errand !== "home") {
+  if (target && !workedOut(target.asteroid) && data.errand === null) {
     const name = RESOURCE_INFO[target.asteroid.resource].name;
     if (target.inRange && target.inArc) {
       return cutter
@@ -266,7 +266,8 @@ export function statusOf(data: CabData, seat: Seat): Status {
   if (data.errand === "rock" && data.prospect) {
     const metres = formatDistance(data.prospect.distance);
     if (target) {
-      return { text: `Worked out · the nearest other is ${metres} off`, tone: "ink" };
+      const why = workedOut(target.asteroid) ? "Worked out" : "No block here fits";
+      return { text: `${why} · the next rock is ${metres} off`, tone: "ink" };
     }
     const act = flies
       ? `look to its mark, hold ${keyLabel("ahead")}`

@@ -31,9 +31,9 @@ export type Errand = "home" | "rock";
 /** The lightest block that a rock with plenty left gives, t (the server's `BLOCK_TONNES`). */
 const LIGHTEST = 15;
 
-/** Whether `room` tonnes of hold take a block of `rock`. Crazed ice needs no hold: the drones fetch it. */
-export function fits(room: number, { remaining, facesLeft }: AsteroidState): boolean {
-  return Math.min(remaining, LIGHTEST) <= room || facesLeft > 0;
+/** Whether `room` tonnes of hold take a block of `rock`. */
+export function fits(room: number, { remaining }: AsteroidState): boolean {
+  return Math.min(remaining, LIGHTEST) <= room;
 }
 
 /** The room left in our tug's hold, t. */
@@ -45,7 +45,8 @@ export function holdRoom({ rules, load }: Pick<Situation, "rules" | "load">): nu
  * The errand of a crew that is out of its berth with no job, no freed block
  * to catch and no rock in sight worth a cut; null while something is at hand.
  * `toBerth` is how far home is, m. A load goes home once the hold takes no
- * more, or once home is nearer than the nearest rock worth cutting.
+ * more blocks, or once home is nearer than the nearest rock worth cutting. Ice
+ * in sight can still be crazed with a full load: the drones fetch it.
  */
 export function errandOf(
   s: Situation,
@@ -56,9 +57,11 @@ export function errandOf(
   if (!flying || !myShip || myShip.cutting.mode !== "idle") return null;
   if (hauling) return "home";
   if (myShip.catch && myShip.catch.check !== "noRoom") return null;
-  const worth = (rock: AsteroidState) => load === 0 || fits(holdRoom(s), rock);
-  if (target && !workedOut(target.asteroid) && worth(target.asteroid)) return null;
+  const takes = (rock: AsteroidState) => load === 0 || fits(holdRoom(s), rock);
+  if (target && !workedOut(target.asteroid)) {
+    if (takes(target.asteroid) || target.asteroid.facesLeft > 0) return null;
+  }
   const near = prospect !== null && prospect.distance <= (toBerth ?? Infinity);
-  if (load > 0 && !(near && worth(prospect.asteroid))) return "home";
+  if (load > 0 && !(near && takes(prospect.asteroid))) return "home";
   return prospect ? "rock" : null;
 }

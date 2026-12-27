@@ -211,7 +211,9 @@ view.start((dt, now) => {
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
   const way = head.course.direction;
-  const round = wayRound(s, rocks.scanned, session.field, way, session.tickSeconds, surface);
+  const { scanned } = rocks;
+  const drawn = scanned ? view.rock(scanned.asteroid.id) : undefined;
+  const round = wayRound(s, scanned, session.field, way, session.tickSeconds, drawn);
   display.update(s, rocks, round, ui.hud.harvest, way, dt, now);
   for (const { ship, key } of switchWatch.worked(s.ships)) {
     cab.pushKey(ship, key, ship === s.myShip?.id);

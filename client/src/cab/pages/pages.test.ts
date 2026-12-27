@@ -195,6 +195,11 @@ const SCENES: Record<string, TugLike> = {
           target: spent,
           prospect: rock(1240),
         },
+        "a rock whose blocks don't fit, and another far off": {
+          s: { ...s, load: 58.8 },
+          target: rock(48),
+          prospect: { ...rock(1240), asteroid: { ...rock(1240).asteroid, remaining: 1.2 } },
+        },
         "a load and nothing near to cut": { s, target: spent },
         "a hold that takes no more blocks": { s, target: rock(48) },
         "a freed block adrift": {

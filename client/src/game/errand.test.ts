@@ -30,13 +30,15 @@ describe("where a crew with nothing at hand flies next", () => {
     expect(errand(31, null, null)).toBe("home");
   });
 
-  it("is home once the hold takes no more, whatever is in sight, except ice for the drones", () => {
+  it("is home once the hold takes no more, except at ice for the drones", () => {
     expect(errand(60, left(144), left(144))).toBe("home");
     // The lightest block of a rock with plenty left weighs 15 t.
     expect(errand(44, left(144), left(144))).toBeNull();
     expect(errand(46, left(144), left(144))).toBe("home");
     expect(errand(46, left(12), left(12))).toBeNull();
     expect(errand(46, iceRock(400), iceRock(400))).toBeNull();
+    expect(errand(46, left(144), iceRock(400))).toBe("home");
+    expect(errand(46, null, iceRock(400))).toBe("home");
   });
 
   it("waits while a rock, a job or a freed block is at hand", () => {

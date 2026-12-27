@@ -116,13 +116,18 @@ describe("the line on Main", () => {
     const load = { load: 31 };
     expect(line({ s: load, target: spent })).toBe("Nothing near to cut · take the 31.0 t home");
     expect(line({ s: load, target: spent, prospect: rock(240) })).toBe(
-      "Worked out · the nearest other is 240 m off",
+      "Worked out · the next rock is 240 m off",
     );
     expect(line({ s: { load: 50, scan: SCAN }, target: rock(48) })).toBe(
       "No block here fits · take the load home",
     );
     expect(line({ s: { load: 50 }, target: rock(48) })).toBe(
       "No more blocks fit · take the 50.0 t home",
+    );
+    // What is left of a small rock still fits.
+    const small = { ...rock(240), asteroid: { ...rock(240).asteroid, remaining: 6 } };
+    expect(line({ s: { load: 50 }, target: rock(48), prospect: small })).toBe(
+      "No block here fits · the next rock is 240 m off",
     );
     expect(line({ s: load, target: rock(48) })).toMatch(/V scans the face$/);
   });
