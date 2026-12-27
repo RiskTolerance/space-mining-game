@@ -37,6 +37,14 @@ describe("the line on Main", () => {
     expect(line(2).text).toMatch(/the berth catches under 5 m\/s$/);
   });
 
+  it("tells the news of the crew before what to do next, wherever the tug is", () => {
+    const news = { about: "P2's seat", text: "P2 left · tug 1 has no cutter" };
+    for (const dock of ["out", "berthing", "docked"] as const) {
+      const line = statusOf(cab({ ship: { dock }, s: { news } }), "pilot");
+      expect(line).toEqual({ text: news.text, tone: "accent" });
+    }
+  });
+
   it("says why a launch was refused", () => {
     const docked = (launchHeld: boolean) =>
       statusOf(cab({ ship: { dock: "docked" }, s: { launchHeld } }), "pilot");

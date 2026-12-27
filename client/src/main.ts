@@ -162,6 +162,8 @@ view.start((dt, now) => {
 
   const s = session.situation(now);
   if (pointer.locked) ui.keysList.play(dt);
+  // The menu covers the news and doesn't show it, so the news waits.
+  if (s.me && s.news && ui.panels.at(-1) !== "settings") session.news.play(dt);
   if (ui.showHelp !== ui.keysList.shown) ui.showHelp = ui.keysList.shown;
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;

@@ -53,6 +53,8 @@ export function statusOf(data: CabData, seat: Seat): Status {
   const cutter = !flies || lone;
   /** The cutter's Main with one player aboard: the line can't send a pilot who isn't there. */
   const alone = lone && !flies;
+  // What a crewmate just did takes the line for a few seconds.
+  if (s.news) return { text: s.news.text, tone: s.news.answers ? "caution" : "accent" };
   if (ship.dock === "docked") {
     const phase = s.mission?.phase;
     if (phase === "departing" || phase === "complete") {

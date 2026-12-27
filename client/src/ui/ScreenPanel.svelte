@@ -21,6 +21,8 @@
   /** The system a repair panel is for: the systems panel has the rest of its controls. */
   const system = $derived(screenSystem(focus.screen));
   const refusal = $derived(system && ui.systems.refusal);
+  /** The crew's news. Main shows it by itself. */
+  const news = $derived(focus.screen.endsWith("Main") ? null : ui.hud.news);
 
   function onkeydown(e: KeyboardEvent) {
     if (front && system && panelKey(e) === KEYS.systems) ui.act({ kind: "openSystem", system });
@@ -45,7 +47,7 @@
   </section>
 {/if}
 {#if focus.settled && front}
-  {#if ui.aimed || refusal}
+  {#if ui.aimed || refusal || news}
     <div
       class="absolute left-1/2 -translate-x-1/2 bg-ground/85 px-2 py-1 text-center font-readout text-xs whitespace-nowrap"
       style:bottom="calc(100% - {frame.y - 8}px)"
@@ -53,6 +55,8 @@
     >
       {#if refusal}
         <span class="text-caution">◆ {refusalText(refusal.action, refusal.reason)}</span>
+      {:else if news}
+        <span class="text-accent">{news.text}</span>
       {:else if ui.aimed}
         {ui.aimed.label}
         {#if ui.aimed.blocked !== null}

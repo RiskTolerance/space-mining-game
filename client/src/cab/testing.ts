@@ -249,6 +249,7 @@ export function situation({ seat = "pilot", ship, cutting, systems, s }: TugLike
     load: 0,
     hauling: false,
     launchHeld: false,
+    news: null,
     ...s,
   } as unknown as Situation;
 }

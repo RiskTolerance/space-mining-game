@@ -12,6 +12,7 @@ import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { ServerMsg } from "../net/protocol/ServerMsg";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { SystemEvent } from "../net/protocol/SystemEvent";
 import type { SystemsState } from "../net/protocol/SystemsState";
 import type { TugSystem } from "../net/protocol/TugSystem";
 import type { WaitRecord } from "../net/protocol/WaitRecord";
@@ -19,6 +20,8 @@ import { Connection, type ConnectionStatus, type InboundMsg } from "../net/conne
 import { SeatPass } from "../net/seat-pass";
 import { controls } from "./crew";
 import { held } from "./dock";
+import { newsLines, repairLine, seatRefusalLine } from "./news";
+import { NewsFeed, type NewsLine } from "./news-feed";
 import { AsteroidField } from "./field";
 import { totalTonnes } from "./resources";
 import { fitted } from "./shop";
@@ -76,6 +79,8 @@ export interface Situation {
   hauling: boolean;
   /** The player tried to launch, and the other tug is still being drawn in across their way out. */
   launchHeld: boolean;
+  /** What the rest of the crew just did, to show the player now. */
+  news: NewsLine | null;
 }
 
 /** We're connected and aboard a tug, at a stop that's still on. */
@@ -108,6 +113,8 @@ export class Session {
   readonly blockResources = new Map<EntityId, Resource>();
   /** What we know of the tugs' systems. */
   readonly upkeep = new Upkeep();
+  /** What the rest of the crew did, and what the Meridian counted and spent. */
+  readonly news = new NewsFeed();
 
   playerId: PlayerId | null = null;
   /** The rules as the tugs' upgrades leave them. */
@@ -241,6 +248,8 @@ export class Session {
       load,
       hauling: rules !== null && load >= rules.cargoCapacity - 1e-6,
       launchHeld: this.launchHeldBy !== null,
+      // The way out clears within seconds, and the news waits for that.
+      news: this.launchHeldBy === null ? this.news.showing : null,
     };
   }
 
@@ -268,6 +277,7 @@ export class Session {
         this.scans.clear();
         this.blockResources.clear();
         this.upkeep.reset();
+        this.news.clear();
         this.lastFrame = null; // the old world, read with the new player id, would mislead
         this.lastOwnShip = null;
         this.outlook = null;
@@ -322,13 +332,34 @@ export class Session {
       case "launchRefused":
         this.launchHeldBy = msg.by;
         break;
+      case "news": {
+        const { type: _, ...news } = msg;
+        const tug = this.lastFrame?.ships.find((ship) => ship.id === this.lastOwnShip)?.tug ?? null;
+        newsLines(news, { tug, catalogue: this.catalogue }).forEach((line) => this.tell(line));
+        break;
+      }
+      case "seatRefused":
+        this.tell(seatRefusalLine(msg.reason));
+        break;
       case "systems":
       case "systemEvent":
       case "probe":
       case "systemRefused":
         this.upkeep.receive(msg, performance.now());
+        if (msg.type === "systemEvent" && msg.ship === this.lastOwnShip) this.noteRepair(msg.event);
         break;
     }
+  }
+
+  private tell(line: NewsLine): void {
+    this.news.tell(line, performance.now());
+  }
+
+  /** Tells the player of a crewmate's work on their tug's systems. */
+  private noteRepair(event: SystemEvent): void {
+    if (event.kind !== "acted" || event.player === this.playerId) return;
+    const who = this.lastFrame?.players.find((p) => p.id === event.player);
+    if (who) this.tell(repairLine(who.slot, event.action));
   }
 
   /** Marks a wait as skipped time to show, unless it was over before we joined. */

@@ -141,3 +141,66 @@ describe("a refused launch", () => {
     expect(session.launchHeldBy).toBeNull();
   });
 });
+
+describe("news of the crew", () => {
+  const session = new Session("", () => {});
+  const receive = (msg: object) => session["receive"](msg as InboundMsg);
+  /** P1, the local player, flies tug 1, and P2 cuts. */
+  const aboard = () => {
+    receive({
+      type: "welcome",
+      protocolVersion: PROTOCOL_VERSION,
+      playerId: 11,
+      tickRate: 30,
+      rules: {},
+    });
+    receive({
+      type: "snapshot",
+      tick: 1,
+      entities: [],
+      players: [
+        { id: 11, slot: 0, ship: 7, seat: "pilot" },
+        { id: 12, slot: 1, ship: 7, seat: "cutter" },
+      ],
+      asteroids: [],
+      blocks: [],
+      events: [],
+      ships: [{ id: 7, tug: 0, pilot: 11, cutter: 12, dock: "docked", cargo: {} }],
+      mission: { lastWait: null, board: { wait: null } },
+    });
+    return () => session.situation(performance.now()).news?.text ?? null;
+  };
+  const opened = (player: number, ship = 7) => ({
+    type: "systemEvent",
+    ship,
+    event: { kind: "acted", player, action: { kind: "setMain", closed: false } },
+  });
+
+  it("shows what the server tells, and forgets that with a fresh seat", () => {
+    const line = aboard();
+    expect(line()).toBeNull();
+    receive({ type: "news", kind: "left", who: 1, tug: 0, seat: "cutter", empty: false });
+    expect(line()).toBe("P2 left · tug 1 has no cutter");
+    expect(aboard()()).toBeNull();
+  });
+
+  it("names a crewmate who starts on a repair in the player's tug", () => {
+    const line = aboard();
+    line();
+    receive(opened(11));
+    expect(line(), "the player's own work is no news").toBeNull();
+    receive(opened(12, 8));
+    expect(line(), "nor is the other tug's").toBeNull();
+    receive(opened(12));
+    expect(line()).toBe("P2 opened the main breaker");
+  });
+
+  it("says why the player can't change tugs, and waits while a launch is refused", () => {
+    const line = aboard();
+    receive({ type: "seatRefused", reason: { kind: "tugOut", tug: 1 } });
+    receive({ type: "launchRefused", by: 8 });
+    expect(line()).toBeNull();
+    session.launchHeldBy = null;
+    expect(line()).toBe("You can't change tugs · tug 2 is out in the belt");
+  });
+});

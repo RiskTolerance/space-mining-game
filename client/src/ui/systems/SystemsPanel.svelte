@@ -239,6 +239,8 @@
       <p role="status" class="text-[13px] text-ink">
         {#if systems.refusal}
           {refusalText(systems.refusal.action, systems.refusal.reason)}
+        {:else if hud.news && !hud.news.logged}
+          <span class="text-accent">{hud.news.text}</span>
         {/if}
       </p>
       <div class="flex items-center gap-3">

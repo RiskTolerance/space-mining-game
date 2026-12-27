@@ -16,6 +16,7 @@
   } from "../game/board";
   import { controls } from "../game/crew";
   import { keyLabel, KEYS } from "../input/key-map";
+  import CrewNews from "./CrewNews.svelte";
   import FaceTable from "./FaceTable.svelte";
   import { researchList } from "../game/shop";
   import Key from "./Key.svelte";
@@ -203,6 +204,7 @@
       </button>
     </div>
   </header>
+  <CrewNews news={hud.news} />
 
   <section aria-label="Burn window">
     <div class="flex flex-wrap items-baseline justify-between gap-x-4">
