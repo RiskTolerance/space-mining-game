@@ -60,7 +60,9 @@ spot: number,
  */
 focus: number, 
 /**
- * Despinning: where pulses land, as an offset from the block's centre, world axes.
+ * Despinning: where the line of sight passes the block, as an offset
+ * from the block's centre, world axes. Pulses land there; an aim past
+ * the block's corners fires none ([`Blocked::OffTarget`]).
  */
 aim: Vec3, 
 /**

@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 23;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -84,7 +84,9 @@ pub enum ClientMsg {
         spot: f64,
         /// Distance the optics focus at, m.
         focus: f64,
-        /// Despinning: where pulses land, as an offset from the block's centre, world axes.
+        /// Despinning: where the line of sight passes the block, as an offset
+        /// from the block's centre, world axes. Pulses land there; an aim past
+        /// the block's corners fires none ([`Blocked::OffTarget`]).
         aim: Vec3,
         /// Crazing: the cell the beam heats, as `[row, column]` from the
         /// face's top left (see [`CrazeState`]).
@@ -815,6 +817,8 @@ pub enum Blocked {
     Cooling,
     /// The other tug cracked the face under the kerf: no clean block is left in it.
     FaceCracked,
+    /// Despin: the player fired while they looked past the block, so no pulse went out.
+    OffTarget,
 }
 
 /// The free block nearest a tug's catch point, and whether it would be caught.
@@ -2447,7 +2451,7 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":20,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":23,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"scanRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,

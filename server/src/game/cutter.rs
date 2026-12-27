@@ -128,6 +128,8 @@ const PULSE_TIME: f64 = 0.5; // s of beam per pulse
 const PULSE_INTERVAL: f64 = 1.0; // s from the start of one pulse to the next
 /// Pulses land within this share of the block's radius of its centre.
 const AIM_REACH: f64 = 0.9;
+/// How long a shot refused for its aim shows, s: a quick press has to be told too.
+const REFUSAL_SHOWN: f64 = 2.0;
 /// Below this spin the catch cone can take the block. Tuning.
 pub const DESPUN_SPIN: f64 = 0.05; // rad/s
 
@@ -738,7 +740,9 @@ pub struct Controls {
     pub spot: f64,
     /// Distance the optics focus at, m.
     pub focus: f64,
-    /// Despin: where pulses land, as an offset from the block's centre, m.
+    /// Despin: where the line of sight passes the block, as an offset from the
+    /// block's centre, m. Pulses land there. An aim further out than the
+    /// block's corners is off the block, and fires nothing.
     pub aim: DVec3,
     /// Crazing: the grid cell under the beam, (row, column).
     pub cell: (usize, usize),
@@ -875,6 +879,8 @@ pub struct Despin {
     /// Seconds left in the current pulse, and until the next may start.
     pulse_left: f64,
     cooldown: f64,
+    /// Seconds left to tell the seat that its aim was off the block when it fired.
+    refused: f64,
 }
 
 impl Despin {
@@ -1204,6 +1210,12 @@ impl Cutter {
         };
     }
 
+    /// Whether a shot at the block being despun was refused just now, for an
+    /// aim off the block.
+    pub fn off_target(&self) -> bool {
+        matches!(&self.job, Job::Despin(despin) if despin.refused > 0.0)
+    }
+
     pub fn job(&self) -> &Job {
         &self.job
     }
@@ -1307,7 +1319,9 @@ impl Cutter {
 
     /// Starts despinning a freed block.
     pub fn start_despin(&mut self, block: EntityId) {
-        self.job = Job::Despin(Despin { block, initial: None, pulse_left: 0.0, cooldown: 0.0 });
+        // A trigger still held from the cut has to be aimed at the block first.
+        self.controls.firing = false;
+        self.job = Job::Despin(Despin { block, initial: None, pulse_left: 0.0, cooldown: 0.0, refused: 0.0 });
     }
 
     /// Starts crazing `rock`'s face. The world checks first that the rock has a
@@ -1489,8 +1503,17 @@ impl Cutter {
                 self.controls.aim = aim - view.position;
             }
         }
+        let on_block = self.auto || self.controls.aim.length() <= view.radius;
+        despin.refused = match (on_block, self.controls.firing) {
+            (true, _) => 0.0,
+            (false, true) => REFUSAL_SHOWN,
+            (false, false) => (despin.refused - dt).max(0.0),
+        };
+        if !on_block {
+            despin.pulse_left = 0.0;
+        }
         despin.cooldown -= dt;
-        if self.controls.firing && despin.cooldown <= 0.0 {
+        if self.controls.firing && on_block && despin.cooldown <= 0.0 {
             despin.pulse_left = PULSE_TIME;
             despin.cooldown = PULSE_INTERVAL;
         }
@@ -1505,6 +1528,8 @@ impl Cutter {
             self.side_effects(dt, Regime::Window, power, view.material, &at, events);
         }
 
+        // A shot off the block changes nothing.
+        let force = if on_block { force } else { 0.0 };
         let (_, turn) = push_response(view, point, at.beam() * force * PULSE_TIME);
         self.readout = Readout {
             mode: Mode::Despin,
@@ -2288,6 +2313,45 @@ mod tests {
         let (_, events) = despin(&mut cutter, far, 1.0, |_| DVec3::ZERO);
         assert_eq!(events, vec![Event::OutOfReach { block: BLOCK }]);
         assert_eq!(*cutter.job(), Job::Idle, "the pilot can still chase it, but the beam can't reach");
+    }
+
+    #[test]
+    fn a_shot_aimed_off_the_block_does_not_fire_and_says_so() {
+        let mut cutter = Cutter::new(Head::STOCK);
+        // Looking the other way: the nearest point on the line of sight is the eye.
+        let (view, events) = despin(&mut cutter, tumbling_block(), 5.0, |v| -v.position);
+        assert_eq!((view.spin, events), (tumbling_block().spin, vec![]), "no pulse, no push, no heat");
+        assert!(cutter.off_target());
+
+        // The corners bound the block: an aim inside them fires, one past them doesn't.
+        for (miss, fires) in [(0.99, true), (1.01, false)] {
+            let aim = |v: &BlockView| DVec3::X * v.radius * miss;
+            let (_, events) = despin(&mut cutter, tumbling_block(), 1.0, aim);
+            assert_eq!(events.iter().any(|e| matches!(e, Event::Push { .. })), fires, "aimed {miss} radii out");
+            assert_eq!(cutter.off_target(), !fires);
+        }
+    }
+
+    #[test]
+    fn a_pulse_stops_when_the_aim_leaves_the_block() {
+        let mut cutter = Cutter::new(Head::STOCK);
+        let (view, here) = (tumbling_block(), at(40.0));
+        cutter.start_despin(BLOCK);
+        let pushes = |cutter: &mut Cutter, aim: DVec3| {
+            cutter.set_controls(Controls { firing: true, power: cutter.head.power, aim, ..Controls::default() });
+            cutter.step(DT, &here, Some(&view)).iter().filter(|e| matches!(e, Event::Push { .. })).count()
+        };
+        assert_eq!(pushes(&mut cutter, DVec3::ZERO), 1);
+        assert_eq!(pushes(&mut cutter, DVec3::X * 30.0), 0);
+        assert_eq!(pushes(&mut cutter, DVec3::ZERO), 0, "the next pulse waits its turn");
+    }
+
+    #[test]
+    fn a_trigger_held_from_the_cut_fires_no_pulse_until_the_seat_aims() {
+        let mut cutter = Cutter::new(Head::STOCK);
+        cutter.set_controls(Controls { firing: true, power: 0.15, ..Controls::default() });
+        cutter.start_despin(BLOCK);
+        assert_eq!(cutter.step(DT, &at(40.0), Some(&tumbling_block())), vec![]);
     }
 
     #[test]

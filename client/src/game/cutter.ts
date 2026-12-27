@@ -47,10 +47,14 @@ export class CutterInput {
   cell: [number, number] = [0, 0];
   private job = "";
 
-  /** Takes the settings in force on the server when they should lead. */
-  follow(state: CutterState): void {
+  /**
+   * Takes the settings in force on the server when they should lead. Returns
+   * whether a new job has started, which lets go of the trigger on the server.
+   */
+  follow(state: CutterState): boolean {
     const job = `${state.mode}:${state.target}`;
-    if (state.auto || job !== this.job) {
+    const started = job !== this.job;
+    if (state.auto || started) {
       this.power = state.power;
       this.sweep = state.sweep;
       this.spot = state.spotSetting;
@@ -58,6 +62,7 @@ export class CutterInput {
       if (state.craze) this.cell = state.craze.cell;
     }
     this.job = job;
+    return started;
   }
 
   /**
@@ -85,7 +90,8 @@ export class CutterInput {
   /**
    * Aims despin pulses where the line of sight passes the block: the point
    * on the ray from `eye` along `gaze` nearest the block's centre, as an
-   * offset from it. The server keeps the offset on the block.
+   * offset from the centre. The server fires no pulse at an aim past the
+   * block's corners, so a player who looks away from the block can't hit it.
    */
   aimAlong(eye: Vector3, gaze: Vector3, block: Vector3): void {
     const along = _v.subVectors(block, eye).dot(gaze);

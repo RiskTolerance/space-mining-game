@@ -201,7 +201,8 @@ view.start((dt, now) => {
   actions.keepUp(s);
   controls.fly(now, s);
   const notches = pointer.takeNotches();
-  controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
+  const turned = focus.state === "flying" ? notches : 0;
+  controls.cut(now, dt, turned, s, view.eyeWorld(), head.look.gaze);
 
   display.update(s, target, ui.hud.harvest, head.course.direction, dt, now);
   for (const ship of s.ships) {

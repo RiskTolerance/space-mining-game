@@ -136,6 +136,7 @@ const BEAM_BLOCKED: Record<Blocked, string> = {
   faceCracked: "FACE CRACKED · STOP CUT",
   unsteady: "BEAM PAUSED · BOOSTING",
   cooling: "HEAT SINK HOT · BEAM WAITS",
+  offTarget: "NO SHOT · AIM AT THE BLOCK",
 };
 
 function beam({ myShip }: Situation): Warning[] {

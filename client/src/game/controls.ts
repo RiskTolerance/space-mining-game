@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { type Quaternion, Vector3 } from "three";
 
 import { KEYS } from "../input/key-map";
 import {
@@ -186,12 +186,21 @@ export class Controls {
 
   /**
    * Runs the beam by hand while the auto-cutter doesn't have it. `notches` is
-   * how far the wheel turned since the last frame, and `eye` where the player
-   * looks from (world).
+   * how far the wheel turned since the last frame, `eye` where the player
+   * looks from and `gaze` which way they look (world). Pulses follow the gaze
+   * itself, not the course: the course stays on the block while the player
+   * looks at the cab.
    */
-  cut(now: number, dt: number, notches: number, s: Situation, eye: Vector3): void {
+  cut(
+    now: number,
+    dt: number,
+    notches: number,
+    s: Situation,
+    eye: Vector3,
+    gaze: Quaternion,
+  ): void {
     const { myShip, rules } = s;
-    if (myShip) this.cutter.follow(myShip.cutting);
+    if (myShip && this.cutter.follow(myShip.cutting)) this.lastCutter = null;
     if (!s.flying || !s.canCut || !myShip || !rules) {
       this.lastCutter = null;
       return;
@@ -202,7 +211,10 @@ export class Controls {
     this.cutter.firing = firingHeld(this.keys);
     const block =
       cutting.mode === "despin" ? s.frame?.entities.find((e) => e.id === cutting.target) : null;
-    if (block) this.cutter.aimAlong(eye, this.course.forward(_aim), _block.copy(block.position));
+    if (block) {
+      const sight = _aim.set(0, 0, -1).applyQuaternion(gaze);
+      this.cutter.aimAlong(eye, sight, _block.copy(block.position));
+    }
     if (cutting.craze) this.cutter.aimAtCell(eye, this.course.forward(_aim), cutting.craze);
     this.sendCutter(now);
   }

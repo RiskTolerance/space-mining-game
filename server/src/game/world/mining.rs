@@ -243,7 +243,9 @@ impl World {
             let r = ship.laser.readout();
             ship.beam_on =
                 r.mode != Mode::Idle && !matches!(r.regime, cutter::Regime::Off | cutter::Regime::OutOfRange);
-            ship.blocked = blocked.or(ship.laser.cooling().then_some(Blocked::Cooling));
+            ship.blocked = blocked
+                .or(ship.laser.cooling().then_some(Blocked::Cooling))
+                .or(ship.laser.off_target().then_some(Blocked::OffTarget));
             ship.spot = match (r.mode, site) {
                 (Mode::Idle, _) => None,
                 (Mode::Crazing, Some(site)) => {
@@ -746,6 +748,41 @@ mod tests {
         assert_eq!(r.cuts.len(), 1, "it's scarred where the block came off");
         assert!(ship(&world, P1).scan.is_none(), "the face is used up");
         assert!(matches!(ship(&world, P1).laser.job(), Job::Despin(_)), "the cutter moves on to despinning it");
+    }
+
+    #[test]
+    fn a_player_who_looks_away_cant_spin_a_freed_block_up() {
+        let mut world = world();
+        join(&mut world, P1);
+        let rock = nearest_rock(&world, Resource::Platinum);
+        hold_still(&mut world, rock);
+        face_rock(&mut world, P1, rock, 40.0);
+        let id = cut_block(&mut world, P1, rock);
+        let block = world.rocks.block_mut(id).unwrap();
+        // About 0.2 rad/s, for a solid ball of the block's size.
+        block.angular_momentum = DVec3::Y * 0.2 * 0.4 * block.mass * block.radius().powi(2);
+        world.cutter_job(P1, CutterJob::Auto { on: false });
+        world.cutter_job(P1, CutterJob::Despin { block: id });
+
+        // The player looks 130 degrees away, so their line of sight comes no
+        // nearer than their eye, which sits a few metres from the cutting head.
+        let fire = |world: &mut World, on_block: bool| {
+            let block = world.rocks.block(id).unwrap();
+            let aim = if on_block { DVec3::ZERO } else { ship(world, P1).head() + DVec3::Y * 2.0 - block.position };
+            world.set_cutter(P1, cutter::Controls { firing: true, power: 0.15, aim, ..cutter::Controls::default() });
+            world.step(DT);
+        };
+        let tumble = |w: &World| w.rocks.block(id).unwrap().angular_momentum;
+        let before = tumble(&world);
+        for _ in 0..(14.0 / DT) as u32 {
+            fire(&mut world, false);
+        }
+        assert_eq!(tumble(&world), before, "14 seconds on the trigger don't touch the block");
+        assert_eq!(ship(&world, P1).cutter_state().blocked, Some(Blocked::OffTarget), "the seat is told why");
+
+        fire(&mut world, true);
+        let state = ship(&world, P1).cutter_state();
+        assert_eq!((state.firing, state.blocked), (true, None), "a shot aimed at the block fires");
     }
 
     #[test]

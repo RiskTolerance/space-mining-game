@@ -40,6 +40,10 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string; alone?: s
     pilot: "Heat sink hot · the auto-cutter waits",
     cutter: "Heat sink hot · the auto-cutter waits",
   },
+  offTarget: {
+    pilot: "Aim off the block · no pulse fired",
+    cutter: "Aim off the block · no pulse fired",
+  },
 };
 
 /** Whether an ice face can be crazed for the drones, and why not. */
