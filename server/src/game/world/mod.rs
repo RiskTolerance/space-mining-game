@@ -10,11 +10,13 @@
 //!
 //! - `ship.rs`: a tug's state, mass and seats;
 //! - `crew.rs`: players joining, leaving and changing seats;
-//! - `flight.rs`: thrust, turning and collisions with the hull;
+//! - `flight.rs`: thrust, turning and collisions with rocks and landmarks;
+//! - `contact.rs`: a tug's hull against the Meridian's;
 //! - `jets.rs`: what a tug's manoeuvring jets do, for the client to show;
 //! - `impacts.rs`: blows to a tug's hull, reported as events;
 //! - `deck.rs`: the blocks a tug has aboard, from catch to unloading;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
+//! - `berthing.rs`: the way a berth draws a tug in;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
 //! - `harvest.rs`: cracked ice faces, the drones that work them and the refinery;
 //! - `mission.rs`: starting a stop, its phases and the departure;
@@ -28,6 +30,7 @@
 //! with the Meridian; a system that flies or works a tug skips one whose
 //! berth holds it (`Ship::held`).
 
+mod berthing;
 mod contact;
 mod crew;
 mod deck;
@@ -36,8 +39,6 @@ mod flight;
 mod harvest;
 mod impacts;
 mod jets;
-#[cfg(test)]
-mod lab;
 mod mining;
 mod mission;
 #[cfg(test)]

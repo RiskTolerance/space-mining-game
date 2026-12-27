@@ -76,7 +76,8 @@ pub(super) struct Ship {
     pub(super) drift: Option<DVec3>,
     /// How far into the Meridian's hull margin the tug may sit, m. A berth is
     /// closer to the bay's walls than a flying tug gets, so a launched tug
-    /// has some until it's clear of them.
+    /// has some until it's clear of them. So does a tug that was jammed in a
+    /// tight gap (see `contact.rs`).
     pub(super) hull_slack: f64,
     /// The tug's running systems, and what the last tick left them able to do.
     pub(super) systems: ShipSystems,

@@ -5,7 +5,8 @@
 //! tick, [`World::report_impacts`] sends the hardest strike of each tug as a
 //! [`MiningEvent::Impact`], unless the tug is only leaning on something: a
 //! tug that keeps thrusting against a wall meets it again every tick, and
-//! that is one blow, not thirty a second.
+//! that is one blow, not thirty a second. A tug sliding along the Meridian's
+//! hull scrapes over its unevenness, which isn't a string of blows either.
 //!
 //! Nothing here does damage. A system that does can read this tick's
 //! `Impact` events from `World::events` once `report_impacts` has run.
@@ -23,6 +24,11 @@ const MIN_SPEED: f64 = 0.4;
 const FRESH: f64 = 2.0;
 /// How quickly what the tug lately met is forgotten, 1/s.
 const FORGET: f64 = 8.0;
+/// A tug that met something less than this long ago is still up against it, s.
+const IN_TOUCH: f64 = 0.3;
+/// While a tug slides, meeting the surface at less than this share of its
+/// sliding speed is a scrape over an uneven hull, not a blow.
+const SCRAPE: f64 = 0.2;
 
 /// One contact that stopped a tug's hull.
 #[derive(Debug, Clone, Copy)]
@@ -46,9 +52,26 @@ pub(super) struct Strikes {
     hardest: Option<Strike>,
     /// Closing speed of what the tug lately met, m/s; it falls away with time.
     lately: f64,
+    /// How long ago the hull last met anything, s.
+    clear: f64,
 }
 
 impl Strikes {
+    /// Whether the tug is up against something, or was a moment ago.
+    pub(super) fn in_touch(&self) -> bool {
+        self.clear < IN_TOUCH
+    }
+
+    /// Whether a tug that meets a surface at `speed` while it moves along the
+    /// surface at `along` (m/s) is only scraping along it.
+    pub(super) fn scrapes(&mut self, speed: f64, along: f64) -> bool {
+        let scrapes = self.in_touch() && speed < SCRAPE * along;
+        if scrapes {
+            self.clear = 0.0;
+        }
+        scrapes
+    }
+
     /// This tick's hardest strike so far, to put back if a move is undone.
     pub(super) fn hardest(&self) -> Option<Strike> {
         self.hardest
@@ -61,7 +84,9 @@ impl Strikes {
     /// The tick's hardest strike if it's a blow of its own; `dt` seconds pass.
     fn take_blow(&mut self, dt: f64) -> Option<Strike> {
         self.lately *= (-FORGET * dt).exp();
+        self.clear += dt;
         let strike = self.hardest.take()?;
+        self.clear = 0.0;
         let fresh = strike.speed > MIN_SPEED && strike.speed > self.lately * FRESH;
         self.lately = self.lately.max(strike.speed);
         fresh.then_some(strike)
@@ -103,7 +128,7 @@ mod tests {
 
     use super::*;
     use crate::game::meridian::LAYOUT;
-    use crate::game::world::flight::HULL_PROBES;
+    use crate::game::world::contact::hull_points;
     use crate::game::world::test_support::*;
     use crate::protocol::{Resource, Vec3};
 
@@ -227,7 +252,7 @@ mod tests {
             speed,
             impulse: speed * 45.0,
         };
-        let mut strikes = Strikes { hardest: Some(strike(23.0)), lately: 0.0 };
+        let mut strikes = Strikes { hardest: Some(strike(23.0)), lately: 0.0, clear: 0.0 };
         assert!(strikes.take_blow(DT).is_some(), "the crash");
         strikes.hardest = Some(strike(3.0));
         assert!(strikes.take_blow(DT).is_none(), "scraping along straight after is part of it");
@@ -253,7 +278,7 @@ mod tests {
         let first = all.first().expect("the tug should have met the hull");
         assert_eq!((first.with, first.other), (Obstacle::Meridian, None));
         assert!(first.speed > 0.4 && first.speed <= 12.0 + 1e-6, "{first:?}");
-        let on_box = HULL_PROBES.iter().any(|probe| probe.distance(first.hull) < 1.0);
+        let on_box = hull_points().any(|point| point.distance(first.hull) < 1.0);
         assert!(on_box, "the point is on the tug's hull: {}", first.hull);
     }
 

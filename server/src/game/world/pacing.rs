@@ -180,7 +180,7 @@ impl Miner {
             return;
         }
         if dock_phase(world, self.player) == DockPhase::Berthing
-            || matches!(ship(world, self.player).dock, Dock::Leaving(_))
+            || matches!(ship(world, self.player).dock, Dock::Leaving)
         {
             return;
         }
