@@ -255,11 +255,12 @@ struct Pacing {
 }
 
 /// One person aboard: the maintenance note's pacing. One fault at a time, so
-/// nothing new lands mid-minigame; about one per 20 minutes out (tuning).
+/// nothing new lands mid-minigame. The target is a fault per 20 minutes out;
+/// simulated crews meet one per 13 (tuning).
 const SOLO: Pacing =
     Pacing { mean_gap: 1_000.0, max_major: 1, max_minor: 1, max_open: 1, grace: 90.0, deep_share: 0.15 };
-/// A pilot and an engineer: faults come more often, about one per 7 to 8
-/// minutes out, and deeper (tuning).
+/// A pilot and an engineer: faults come more often, and deeper. The target is a
+/// fault per 7 to 8 minutes out; simulated crews meet one per 5 (tuning).
 const PAIR: Pacing = Pacing { mean_gap: 330.0, max_major: 1, max_minor: 1, max_open: 2, grace: 45.0, deep_share: 0.5 };
 
 /// Stage 1's teaching faults, one minigame each: dirty optics a few seconds
