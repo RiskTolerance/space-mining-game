@@ -1,6 +1,6 @@
 import type { Vector3 } from "three";
 
-import { clearOfReadouts, visorScale } from "../cab/visor-layout";
+import { clearOfReadouts, visorScaleOver } from "../cab/visor-layout";
 import { tugName } from "../game/crew";
 import { dockReadout } from "../game/dock";
 import { droneName, type FaceView, formatIce } from "../game/harvest";
@@ -127,7 +127,7 @@ function wordsUnder(
   lines: readonly string[],
   kerf: boolean,
 ): number {
-  const scale = visorScale(window.innerHeight, view.camera.fov);
+  const scale = visorScaleOver(window.innerHeight, view.renderSize.height, view.camera.fov);
   const middle = window.innerHeight / 2;
   const width = Math.max(...lines.map((line) => line.length)) * LETTER;
   const top = clearOfReadouts(

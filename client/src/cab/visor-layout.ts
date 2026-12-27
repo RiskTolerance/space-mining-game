@@ -77,6 +77,15 @@ export function visorScale(height: number, fov: number): number {
 }
 
 /**
+ * CSS pixels to the unit in a window `height` CSS pixels tall that shows a
+ * picture `drawn` pixels tall: the readouts are drawn into the picture, whose
+ * size the Resolution setting decides.
+ */
+export function visorScaleOver(height: number, drawn: number, fov: number): number {
+  return (visorScale(drawn, fov) * height) / drawn;
+}
+
+/**
  * How far the warnings go up, in units, while the player looks at a cab
  * screen: to 12° above the line of sight, where they clear the screen's edge.
  */
