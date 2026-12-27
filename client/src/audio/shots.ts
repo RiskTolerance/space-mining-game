@@ -20,7 +20,7 @@ export interface Shot {
   level: number;
   /** Takes to choose between, so a sound that repeats doesn't sound copied. 1 if left out. */
   takes?: number;
-  /** A tone from the console, heard as it is. Everything else comes through the hull. */
+  /** A sound from the console, heard as it is. Everything else comes through the hull. */
   console?: true;
   make: (random: Random) => Float32Array;
 }
@@ -421,6 +421,17 @@ export const SHOTS = {
   },
 
   // --- The console ---
+  /** One of the keys under a Main screen, pressed and let up. */
+  key: {
+    level: -27,
+    takes: 3,
+    console: true,
+    make: (random) =>
+      shot(0.16, (out) => {
+        strike(out, LATCH, random, { gain: 0.8, soft: 0.0008, pitch: 1.9 });
+        strike(out, LATCH, random, { at: 0.07, gain: 0.35, soft: 0.0008, pitch: 2.3 });
+      }),
+  },
   /** A scan came back. */
   toneScan: {
     level: -23,

@@ -54,6 +54,9 @@ interface Riding {
   /** The mesh's shape up close, which the straps are laid over. */
   shape: THREE.BufferGeometry;
   box: DeckBox;
+  block: StowedBlock;
+  /** The block as the world draws one, once a camera on the own tug has filmed the deck. */
+  filmed: THREE.Mesh | null;
   from: Pose;
   to: Pose;
   /** 0–1 of the way. */
@@ -91,6 +94,9 @@ export class DeckRenderer {
   private readonly decks = new Map<EntityId, TugDeck>();
   private readonly worldStraps = strapMaterial();
   private readonly ownStraps = strapMaterial();
+  /** The own tug's deck in the world, where only that tug's cameras see it (see film). */
+  private readonly filmed = new THREE.Group();
+  private readonly filmedStraps = new THREE.Mesh(new THREE.BufferGeometry(), this.worldStraps);
   /** Keeps the cab's version of each rock shader compiled, so a catch doesn't stall a frame. */
   private warm: THREE.Group | null = null;
 
@@ -102,6 +108,34 @@ export class DeckRenderer {
   ) {
     bay.lightMaterial(this.worldStraps);
     cab.dress(this.ownStraps);
+    this.filmed.visible = false;
+    this.group.add(this.filmed);
+  }
+
+  /**
+   * Stands the own tug's deck in the world while a camera on that tug films
+   * it (`View.film`), since the cockpit's scene draws it otherwise. Call with
+   * null once the picture is taken.
+   */
+  film(ship: EntityFrame | null): void {
+    const deck = ship && this.decks.get(ship.id);
+    this.filmed.visible = Boolean(deck?.own);
+    if (!ship || !deck?.own) return;
+    this.filmed.clear();
+    this.filmed.position.copy(ship.position);
+    this.filmed.quaternion.copy(ship.orientation);
+    this.filmedStraps.geometry = deck.straps.geometry;
+    this.filmedStraps.visible = deck.straps.visible;
+    this.filmed.add(this.filmedStraps);
+    for (const ride of deck.riding.values()) {
+      const { resource, id, halfExtents } = ride.block;
+      ride.filmed ??= this.loose.chunk(resource, id, halfExtents);
+      if (!ride.filmed) continue;
+      ride.filmed.position.copy(ride.mesh.position);
+      ride.filmed.quaternion.copy(ride.mesh.quaternion);
+      this.filmed.add(ride.filmed);
+    }
+    this.filmed.updateWorldMatrix(true, true);
   }
 
   /**
@@ -166,7 +200,7 @@ export class DeckRenderer {
   private remove(ship: EntityId, deck: TugDeck): void {
     deck.root.removeFromParent();
     deck.straps.geometry.dispose();
-    for (const { mesh } of deck.riding.values()) (mesh.material as THREE.Material).dispose();
+    for (const ride of deck.riding.values()) disposeOf(ride);
     this.decks.delete(ship);
   }
 
@@ -224,6 +258,8 @@ export class DeckRenderer {
       mesh,
       shape: mesh.geometry,
       box: { centre, half: [half.x, half.y, half.z] },
+      block,
+      filmed: null,
       from: from ?? to,
       to,
       along: from ? 0 : 1,
@@ -240,7 +276,7 @@ export class DeckRenderer {
       ride.along = Math.min(ride.along + dt / (ride.leaving ? LIFT_TIME : SETTLE_TIME), 1);
       if (ride.along >= 1 && ride.leaving) {
         ride.mesh.removeFromParent();
-        (ride.mesh.material as THREE.Material).dispose();
+        disposeOf(ride);
         deck.riding.delete(id);
         continue;
       }
@@ -288,6 +324,11 @@ export class DeckRenderer {
     this.warm.add(new THREE.Mesh(chunks[0]!.geometry, this.ownStraps));
     void renderer.compileAsync(this.warm, this.cab.camera, this.cab.scene);
   }
+}
+
+/** Lets go of a block's materials: every chunk has its own. */
+function disposeOf({ mesh, filmed }: Riding): void {
+  for (const chunk of [mesh, filmed]) (chunk?.material as THREE.Material | undefined)?.dispose();
 }
 
 function poseOf(object: THREE.Object3D): Pose {

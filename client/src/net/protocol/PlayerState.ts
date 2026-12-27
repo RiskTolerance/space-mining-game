@@ -16,4 +16,9 @@ ship: EntityId, seat: Seat,
  * The player hasn't touched the game for two minutes. Votes at the
  * departure board pass without them until they are back.
  */
-idle: boolean, };
+idle: boolean, 
+/**
+ * Which way the player's head is turned from straight ahead in the seat:
+ * yaw to the right, then pitch up, radians.
+ */
+head: [number, number], };

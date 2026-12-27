@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vite-plus/test";
 
-import { rectOnView, type ScreenPlane, screenPlane, squareOn } from "./screen-plane";
+import { planeRound, rectOnView, type ScreenPlane, screenPlane, squareOn } from "./screen-plane";
 
 /** A pilot's eye behind a dash screen, as in the tug: -Z is forward. */
 const EYE = new THREE.Vector3(0, 1.3, 0);
@@ -74,7 +74,7 @@ describe("squareOn and rectOnView", () => {
   it("fills most of the view's height with the screen, centred, at the screen's own shape", () => {
     const plane = screenPlane([dashScreen(0.5, 0.33, 1.1, 0.4)], EYE)!;
     const rect = rectOnView(plane, cameraOn(plane), 1600, 900)!;
-    expect(rect.height).toBeCloseTo(0.86 * 900, 3);
+    expect(rect.height).toBeCloseTo(0.76 * 900, 3);
     expect(rect.width / rect.height).toBeCloseTo(plane.width / plane.height, 5);
     expect(rect.x + rect.width / 2).toBeCloseTo(800, 3);
     expect(rect.y + rect.height / 2).toBeCloseTo(450, 3);
@@ -106,5 +106,22 @@ describe("squareOn and rectOnView", () => {
     camera.rotation.y = Math.PI;
     camera.updateMatrixWorld();
     expect(rectOnView(plane, camera, 800, 600)).toBeNull();
+  });
+});
+
+describe("planeRound", () => {
+  it("takes in the switches beside a screen, with their margin, at the height of their tops", () => {
+    const eye = new THREE.Vector3(0, 0, 1);
+    const screen = screenPlane([new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.2))], eye)!;
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.04, 0.06).translate(0.1, -0.17, 0));
+    const whole = planeRound(screen, [lever], 0.03);
+    expect(whole.width).toBeCloseTo(0.4);
+    expect(whole.height).toBeCloseTo(0.32); // from 0.1 down to -0.22
+    expect(whole.center.toArray()).toEqual([
+      expect.closeTo(0),
+      expect.closeTo(-0.06),
+      expect.closeTo(0.03),
+    ]);
+    expect(planeRound(screen, [], 0.03).height).toBeCloseTo(0.2);
   });
 });

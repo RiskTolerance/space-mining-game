@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { CabDisplay } from "../cab/display";
 import { InputFocus } from "../input/focus";
 import type { Pointer } from "../input/pointer";
 import type { MissionPhase } from "../net/protocol/MissionPhase";
@@ -14,10 +15,18 @@ function game() {
   const count = { left: 0 };
   const session = {
     openSystem: () => {},
+    upkeep: { opened: null },
     leaveSystems: () => count.left++,
   } as unknown as Session;
   const focus = new InputFocus<PanelName>();
-  const actions = new Actions(session, {} as Ui, focus, {} as Pointer, {} as Cab);
+  const actions = new Actions(
+    session,
+    { focus: null } as Ui,
+    focus,
+    {} as Pointer,
+    {} as Cab,
+    {} as CabDisplay,
+  );
   const at = (phase: MissionPhase, connected = true): Situation =>
     ({
       me: connected ? { id: 1 } : null,

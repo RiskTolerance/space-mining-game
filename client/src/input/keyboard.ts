@@ -1,7 +1,6 @@
 import { Vector3 } from "three";
 
-/** The right mouse button, as a key code (see `Keyboard.watchRightButton`). */
-export const RIGHT_BUTTON = "MouseRight";
+import { KEYS, RIGHT_BUTTON } from "./key-map";
 
 /**
  * Tracks which physical keys (by `KeyboardEvent.code`) are held, out of
@@ -74,7 +73,7 @@ export class Keyboard {
   }
 }
 
-const GAME_KEYS = new Set(["Space", "Tab", "Backspace"]);
+const GAME_KEYS = new Set<string>([KEYS.fire, KEYS.switchSeat, KEYS.stopCut]);
 
 /**
  * Camera-relative movement in three.js camera space (x = right, y = up,
@@ -82,25 +81,29 @@ const GAME_KEYS = new Set(["Space", "Tab", "Backspace"]);
  */
 export function movementAxes(keys: Keyboard, out = new Vector3()): Vector3 {
   return out
-    .set(keys.axis("KeyA", "KeyD"), keys.axis("KeyF", "KeyR"), keys.axis("KeyW", "KeyS"))
+    .set(
+      keys.axis(KEYS.left, KEYS.right),
+      keys.axis(KEYS.down, KEYS.up),
+      keys.axis(KEYS.ahead, KEYS.astern),
+    )
     .clampLength(0, 1);
 }
 
 /** How the pilot rolls the tug: -1 to the left, 1 to the right, 0 not at all. */
 export function rollAxis(keys: Keyboard): number {
-  return keys.axis("KeyQ", "KeyE");
+  return keys.axis(KEYS.rollLeft, KEYS.rollRight);
 }
 
 /** The pilot turns the tug's nose to where they look, whatever the thrust. */
 export function turnHeld(keys: Keyboard): boolean {
-  return keys.isHeld(RIGHT_BUTTON, "KeyZ");
+  return keys.isHeld(KEYS.turn, KEYS.turnButton);
 }
 
 export function boostHeld(keys: Keyboard): boolean {
-  return keys.isHeld("ShiftLeft", "ShiftRight");
+  return keys.isHeld(KEYS.burn, KEYS.burnRight);
 }
 
 /** The cutter's trigger: the beam on a cut, or despin pulses. */
 export function firingHeld(keys: Keyboard): boolean {
-  return keys.isHeld("Space");
+  return keys.isHeld(KEYS.fire);
 }

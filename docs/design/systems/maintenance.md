@@ -128,11 +128,11 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 
 **Fairness.** No random fault comes until the tug has been out for four minutes and everyone at work aboard has flown for four. A solo crew has one fault open at a time, and a pair at most one major and one minor. The director plants only faults the crew can answer with what is left aboard, and never two that lock each other out. No fault destroys a tug.
 
-**On screen.** **M** opens the systems panel, and closes it again. The five lights sit at the top of the HUD, with the two worst warnings spelled out as far as the sensors know. In the panel, **0** is the overview and **1–5** are the systems, **O** reads the other tug, **C** gives or takes the auto-cutter's beam, and each switch shows its own key. The side of the panel lists the steps for the worst alert, and keeps them up while the search is under way. The overview carries the bay's job board while alongside.
+**On screen.** **M** opens the systems panel, and closes it again. The five lights are the strip of lamps over each seat's camera screen, and the windscreen spells out the two worst warnings by the crosshair, as far as the sensors know. In the panel, **0** is the overview and **1–5** are the systems, **O** reads the other tug, **C** gives or takes the auto-cutter's beam, and each switch shows its own key. The side of the panel lists the steps for the worst alert, and keeps them up while the search is under way. The overview carries the bay's job board while alongside.
 
 **In the ears.** The alarms, breakers, valves, hatches, pumps, window work and hull probe each have a sound; see [Sound](../sound.md).
 
-**For the cab.** `UiAction { kind: "openSystem", system }` opens a system's panel from either seat. `client/src/game/system-controls.ts` registers the cab's controls and screens by name: `Control · Bus · Breaker A1`–`B5`, `Control · Coolant · Pump 1` and `2`, `Control · Pressure · Valve 1`–`3`, `Screen · Pilot · Jets`, `Pressure` and `Bus`, and `Screen · Cutter · Optics`, `Coolant` and `Bus`. `systemWarnings(tug)` in `client/src/ui/systems/words.ts` lists what needs a hand, worst first, each with a system, a severity and a few words, for the readouts round the crosshair.
+**In the cab.** The panels outboard of each seat show and work the systems by hand. The pilot has `Screen · Pilot · Jets`, `Pressure` and `Bus`, the hatch levers (`Control · Pressure · Valve 1` between cockpit and cabin, `Valve 2` between cabin and tunnel) and bus A's breakers (`Control · Bus · Breaker A1`–`A5`). The cutter has `Screen · Cutter · Optics`, `Coolant` and `Bus`, the two coolant pumps (`Control · Coolant · Pump 1` and `2`) and bus B's breakers (`B1`–`B5`). A click on a panel brings the panel up close with the system's gauges, and **R** there opens everything on that system. The switches stand as the tug's own do, whoever worked them. `client/src/game/system-controls.ts` registers the controls and `client/src/cab/pages/repair.ts` draws the screens ([cockpit-ui.md](../cockpit-ui.md)). `systemWarnings(tug)` in `client/src/ui/systems/words.ts` lists what needs a hand, worst first, each with a system, a severity and a few words.
 
 **Trying a fault.** `FAULT_DRILL=film,short:sensors,leak:1:5 bun run dev` plants those faults in each tug, one after another. `Director::drill` in `maintenance.rs` lists the names.
 
@@ -170,7 +170,7 @@ The test `every_kind_of_fault_comes_over_a_dozen_shifts` works twelve of the pai
 - **Grit and frost build slowly.** Ordinary cutting coats the window with metal film; grit and frost arrive mostly as splashes.
 - **A crew can run out of spares.** With no laser crystals or electronics left in the ledger, a cracked window or a burnt laser circuit stays broken, and that tug can't cut.
 
-**Still to come:** Stuck Jet as its own minigame, stage 1's prompts, and the cab screens that show these panels.
+**Still to come:** Stuck Jet as its own minigame, and stage 1's prompts.
 
 ## Tuning values
 

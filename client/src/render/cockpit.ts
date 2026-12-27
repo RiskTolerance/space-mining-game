@@ -1,15 +1,21 @@
 import * as THREE from "three";
 import type { SunLightShadow } from "three/addons/lights/SunLightShadow.js";
 
+import type { PlayerState } from "../net/protocol/PlayerState";
 import type { Seat } from "../net/protocol/Seat";
+import type { ShipState } from "../net/protocol/ShipState";
 import type { BayLights } from "./bay-lights";
+import { CabLight } from "./cab-light";
+import { type Panel, panelsOf } from "./cab-panels";
 import { CabParts } from "./cab-parts";
+import { Crew } from "./crew";
 import { FocusCamera } from "./focus-camera";
 import { type Model, showTugNumber } from "./models";
 import { addGlare, type CabPass, type GlareUniforms } from "./post";
 import { Shake } from "./shake";
-import { type Rect, rectOnView, screenPlane } from "./screen-plane";
+import { distanceToFill, type Rect, rectOnView } from "./screen-plane";
 import { softShadowPars } from "./shadow-filter";
+import { Switches } from "./switches";
 
 /** Near and far planes for the tug: it's drawn in its own pass, so it can sit right at the eye. */
 const NEAR = 0.02;
@@ -36,14 +42,26 @@ const DEFAULT_EYES: Record<Seat, THREE.Vector3> = {
   cutter: new THREE.Vector3(-3.6, 1.17, -6.1),
 };
 
+/** The cabin light's strength, cd, with the lights up and down, and how fast it changes, cd/s. */
+const LIGHTS_UP = 2.2;
+const LIGHTS_DOWN = 0.25;
+const LIGHTS_FADE = 5;
+/** The keys under each Main screen, and the light behind them. */
+const SOFTKEY = /^Control · \w+ · Softkey \d$/;
+const KEY_GLOW = new THREE.Color(0x9fc4cc).multiplyScalar(0.09);
+
 /** A cab screen the camera is square on, or easing onto. */
 export interface FocusedScreen {
   /** The screen's name in the tug model. */
   name: string;
   /** The rectangle the screen covers, in CSS pixels; null while part of the screen is behind the camera. */
   rect: Rect | null;
+  /** The same for the screen and the switches round it, which the camera takes in together. */
+  frame: Rect | null;
   /** The camera has arrived. */
   settled: boolean;
+  /** How far the camera is from the screen once it has arrived, m. */
+  distance: number;
 }
 
 /**
@@ -68,6 +86,10 @@ export class Cockpit implements CabPass {
   readonly camera = new THREE.PerspectiveCamera(60, 1, NEAR, FAR);
   /** The switches and screens the player can aim at. */
   readonly parts = new CabParts();
+  /** The cabin light is up. */
+  bright = true;
+
+  private moving: Switches | null = null;
 
   /** The crew's heads swaying after a blow; `View` turns it off for players who ask. */
   readonly shake = new Shake();
@@ -75,11 +97,17 @@ export class Cockpit implements CabPass {
   private readonly focus = new FocusCamera();
   /** The name of the screen the camera is on or heading to. */
   private focused: string | null = null;
+  /** The cab's screens, by name. */
+  private panels = new Map<string, Panel>();
   private tug: THREE.Object3D | null = null;
   /** The tug's materials, copied so they can add the glare; disposed with the tug. */
   private materials: THREE.Material[] = [];
   private readonly glare: GlareUniforms;
   private readonly bay: BayLights;
+  private readonly light = new CabLight();
+  /** The crew in this tug's seats; null until both models load. */
+  private crew: Crew | null = null;
+  private crewModel: THREE.Object3D | null = null;
   private tugNumber = 0;
   private eyes = DEFAULT_EYES;
   private readonly sun: THREE.DirectionalLight;
@@ -117,7 +145,7 @@ export class Cockpit implements CabPass {
     // As little fill as the world gets, plus a dim cabin light so the
     // shadowed side of the cab isn't black.
     const fill = new THREE.HemisphereLight(0x6f7f9f, 0x15110d, 0.12);
-    this.cabinLight = new THREE.PointLight(0xffe8d0, 1.5, 8, 2);
+    this.cabinLight = new THREE.PointLight(0xffe8d0, LIGHTS_UP, 8, 2);
 
     this.sun = new THREE.DirectionalLight(sunColor, sunIntensity);
     this.sun.castShadow = true;
@@ -164,31 +192,83 @@ export class Cockpit implements CabPass {
     if (this.tug) this.scene.remove(this.tug);
     for (const material of this.materials) material.dispose();
     this.tug = model.scene.clone();
-    this.materials = withOwnMaterials(this.tug, (material) => this.dress(material));
+    lightKeys(this.tug);
+    this.materials = withOwnMaterials(this.tug, (material, outside) =>
+      outside ? this.dress(material) : this.dressInside(material),
+    );
     showTugNumber(this.tug, this.tugNumber);
     this.scene.add(this.tug);
     this.leaveScreen(true); // measured on the model before
     this.parts.setModel(this.tug);
+    this.moving = new Switches(this.tug);
     this.eyes = {
       pilot: model.anchors.get("EyePilot") ?? DEFAULT_EYES.pilot,
       cutter: model.anchors.get("EyeCutter") ?? DEFAULT_EYES.cutter,
     };
-    const light = model.anchors.get("CabinLight");
-    if (light) this.cabinLight.position.copy(light);
+    this.panels = panelsOf(this.parts, this.eyes);
+    this.light.setModel(this.parts, this.eyes);
+    const overhead = model.anchors.get("CabinLight");
+    if (overhead) this.cabinLight.position.copy(overhead);
     else this.cabinLight.position.copy(this.eyes.pilot).add(new THREE.Vector3(0, 1, 0));
     new THREE.Box3().setFromObject(this.tug).getBoundingSphere(this.bounds);
     this.fitShadows();
+    this.seatCrew();
+  }
+
+  /** Draws `model` in the tug's taken seats. */
+  setCrewModel(model: Model): void {
+    this.crewModel = model.scene.clone();
+    withOwnMaterials(this.crewModel, (material) => this.dressInside(material));
+    this.seatCrew();
+  }
+
+  /** Puts the crew of the tug, `ship`, in their seats, with the local player in `seat`. */
+  syncCrew(ship: ShipState, players: readonly PlayerState[], seat: Seat, dt: number): void {
+    this.crew?.sync(ship, players, true, seat, dt);
+  }
+
+  private seatCrew(): void {
+    if (this.crew) this.scene.remove(this.crew.group);
+    this.crew = null;
+    if (!this.crewModel || !this.tug) return;
+    this.crew = new Crew(this.crewModel, this.tug, this.eyes);
+    this.scene.add(this.crew.group);
+  }
+
+  /** The tug's keys, levers and knobs; null until the model loads. */
+  get switches(): Switches | null {
+    return this.moving;
+  }
+
+  /** The tug has screens to read, so what they show needn't be anywhere else. */
+  get hasScreens(): boolean {
+    return this.parts.get("Screen · Pilot · Main") !== undefined;
+  }
+
+  /**
+   * The line of sight through a point of the view, ship-local: `x` and `y` go
+   * from -1 to 1, right and up. It holds in focus mode too, when the camera
+   * is away from the seat.
+   */
+  sight(x: number, y: number, out: THREE.Vector3): THREE.Vector3 {
+    return out.set(x, y, 0.5).unproject(this.camera).sub(this.camera.position).normalize();
   }
 
   /**
    * Has `material` take the sun's glare, the sun's shadows and the bay's
-   * lamps, as the tug's own materials do. Anything lit that joins `scene`
-   * needs all three.
+   * lamps, as the tug's outside does. Anything lit that joins `scene` needs
+   * them all.
    */
   dress(material: THREE.MeshStandardMaterial): void {
     addGlare(material, this.glare);
     withSunShadows(material, this.worldShade);
     this.bay.lightMaterial(material, true);
+  }
+
+  /** Has `material` take the cab's own light too, as everything in the cabin does. */
+  private dressInside(material: THREE.MeshStandardMaterial): void {
+    this.dress(material);
+    this.light.lightMaterial(material);
   }
 
   /** Shows tug `tug`'s hull number (tug 0 is 01). */
@@ -237,18 +317,15 @@ export class Cockpit implements CabPass {
   }
 
   /**
-   * Eases the camera square onto the screen named `name`, from the seat or
-   * another screen. Returns false if the tug has no such screen.
+   * Eases the camera square onto the screen named `name` and the switches
+   * that go with it, from the seat or another screen. Returns false if the
+   * tug has no such screen.
    */
   focusScreen(name: string): boolean {
-    const meshes = this.parts.get(name);
-    if (!meshes) return false;
-    // Whichever seat a screen is for, both eyes are in front of it.
-    const plane = screenPlane(meshes, this.eyes.pilot) ?? screenPlane(meshes, this.eyes.cutter);
-    if (!plane) return false;
-    if (name === this.focused) return true;
+    const panel = this.panels.get(name);
+    if (!panel) return false;
     this.focused = name;
-    this.focus.headFor(plane, this.camera);
+    this.focus.headFor(panel.whole, this.camera);
     return true;
   }
 
@@ -261,18 +338,26 @@ export class Cockpit implements CabPass {
 
   /** The screen the camera is on or heading to, over a view of `width` × `height` CSS pixels. */
   focusedScreen(width: number, height: number): FocusedScreen | null {
-    if (this.focused === null || !this.focus.screen) return null;
+    const panel = this.focused === null ? undefined : this.panels.get(this.focused);
+    if (!panel) return null;
+    const { fov, aspect } = this.camera;
     return {
-      name: this.focused,
-      rect: rectOnView(this.focus.screen, this.camera, width, height),
+      name: this.focused!,
+      rect: rectOnView(panel.face, this.camera, width, height),
+      frame: rectOnView(panel.whole, this.camera, width, height),
       settled: this.focus.settled,
+      distance: distanceToFill(panel.whole, fov, aspect),
     };
   }
 
-  /** The part under the reticle and within reach, while the camera is in the seat. */
-  aimedPart(): string | null {
-    if (this.focus.screen || !this.focus.settled) return null;
-    return this.parts.under(this.camera);
+  /**
+   * The part within reach under the reticle or, while the camera is on a
+   * screen, under the mouse at `cursor` (-1 to 1 across the view, right and up).
+   */
+  aimedPart(cursor: THREE.Vector2 | null): string | null {
+    if (!this.focus.settled) return null;
+    if (!this.focus.screen) return this.parts.under(this.camera);
+    return cursor && this.parts.under(this.camera, cursor);
   }
 
   /**
@@ -289,6 +374,13 @@ export class Cockpit implements CabPass {
     dt: number,
   ): void {
     this.focus.place(this.camera, this.eye(seat), head, dt);
+    this.camera.updateMatrixWorld();
+    this.moving?.update(dt);
+    const light = this.bright ? LIGHTS_UP : LIGHTS_DOWN;
+    const change = THREE.MathUtils.clamp(light - this.cabinLight.intensity, -1, 1);
+    this.cabinLight.intensity += change * Math.min(LIGHTS_FADE * dt, 1);
+    this.light.lamps = (this.cabinLight.intensity - LIGHTS_DOWN) / (LIGHTS_UP - LIGHTS_DOWN);
+    this.light.sync(this.camera);
 
     this.inverse.copy(attitude).invert();
     const toSun = this.toSun.copy(sunDirection).applyQuaternion(this.inverse);
@@ -342,28 +434,51 @@ export class Cockpit implements CabPass {
   }
 }
 
+/** Lights the keys under the Main screens from behind, whether or not the cabin's lamps are up. */
+function lightKeys(tug: THREE.Object3D): void {
+  const lit = new Map<THREE.Material, THREE.Material>();
+  tug.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !SOFTKEY.test(obj.userData.name)) return;
+    const plain = obj.material as THREE.MeshStandardMaterial;
+    let key = lit.get(plain);
+    if (!key) {
+      key = plain.clone();
+      (key as THREE.MeshStandardMaterial).emissive.copy(KEY_GLOW);
+      lit.set(plain, key);
+    }
+    obj.material = key;
+  });
+}
+
+/** The parts of the tug outside the cabin, and the glass, by their names in the model. */
+const OUTSIDE = /^(Exterior|Glass|Numeral)/;
+
 /**
- * Gives `root`'s meshes their own copies of their materials (shared ones
- * stay shared between its meshes), with `dress` run on the lit ones. The
- * originals are the world's tugs' too, which mustn't change with them.
+ * Gives `root`'s meshes their own copies of their materials, with `dress` run
+ * on the lit ones. Meshes that share a material share the copy, but the tug's
+ * `outside` has copies of its own. The originals are the world's tugs' too,
+ * which mustn't change with them.
  */
 function withOwnMaterials(
   root: THREE.Object3D,
-  dress: (material: THREE.MeshStandardMaterial) => void,
+  dress: (material: THREE.MeshStandardMaterial, outside: boolean) => void,
 ): THREE.Material[] {
-  const copies = new Map<THREE.Material, THREE.Material>();
+  const inside = new Map<THREE.Material, THREE.Material>();
+  const outside = new Map<THREE.Material, THREE.Material>();
   root.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     const original = obj.material as THREE.Material;
+    const out = OUTSIDE.test(obj.userData.name);
+    const copies = out ? outside : inside;
     let copy = copies.get(original);
     if (!copy) {
       copy = original.clone();
-      if (copy instanceof THREE.MeshStandardMaterial) dress(copy);
+      if (copy instanceof THREE.MeshStandardMaterial) dress(copy, out);
       copies.set(original, copy);
     }
     obj.material = copy;
   });
-  return [...copies.values()];
+  return [...inside.values(), ...outside.values()];
 }
 
 /**

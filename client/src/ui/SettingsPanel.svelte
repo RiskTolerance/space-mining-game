@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keyLabel } from "../input/key-map";
   import SettingGroup from "./SettingGroup.svelte";
   import { BLOOMS, cabShakes, LIGHTINGS, RESOLUTIONS, type Settings } from "./settings";
   import type { Size } from "./state.svelte";
@@ -29,7 +30,7 @@
       Settings
     </h2>
     <button type="button" class="cursor-pointer label text-dim hover:text-ink" onclick={onclose}>
-      <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">Esc</kbd> close
+      <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">{keyLabel("back")}</kbd> close
     </button>
   </header>
 

@@ -1,3 +1,4 @@
+import { keyLabel } from "../input/key-map";
 import type { DepartureState } from "../net/protocol/DepartureState";
 import type { Hold } from "../net/protocol/Hold";
 import type { Line } from "../net/protocol/Line";
@@ -124,7 +125,10 @@ export function wouldDecide(
   return players.every((p) => p.id === me || p.idle || votes.includes(p.id));
 }
 
-/** The line that tells docked crew a vote is on, and the key that opens it; null when nobody has voted. */
+/**
+ * The line that tells docked crew a vote is on, and the key to where they
+ * vote; null when nobody has voted. Main has room for one vote's words.
+ */
 export function voteCall(
   { board, votes }: Pick<MissionState, "board" | "votes">,
   players: readonly PlayerState[],
@@ -132,16 +136,21 @@ export function voteCall(
 ): string | null {
   const names = (ids: readonly PlayerId[]) =>
     ids.map((id) => (id === me ? "You" : crewLabel(id, players, me))).join(", ");
-  const calls = [];
-  if (board.wait !== null) {
-    calls.push(`${names(board.waitVotes)} voted to wait ${dayCount(board.wait)}`);
+  const wait =
+    board.wait !== null && `${names(board.waitVotes)} voted to wait ${dayCount(board.wait)}`;
+  const leave = board.leaveVotes.length > 0 && `${names(board.leaveVotes)} voted to leave`;
+  const renew =
+    votes.newExpedition.length > 0 && `${names(votes.newExpedition)} chose a new expedition`;
+  const start = votes.start.length > 0 && `${names(votes.start)} voted to start`;
+  const [boardKey, shopKey] = [keyLabel("board"), keyLabel("shop")];
+  if ((wait || leave) && renew) {
+    return `Votes on the board and in the shop · ${boardKey} and ${shopKey}`;
   }
-  if (board.leaveVotes.length > 0) calls.push(`${names(board.leaveVotes)} voted to leave`);
-  if (calls.length > 0) calls.push("B to vote");
-  if (votes.newExpedition.length > 0) {
-    calls.push(`${names(votes.newExpedition)} voted for a new expedition`, "U to vote");
-  }
-  return calls.length > 0 ? calls.join(" · ") : null;
+  if (wait && leave) return `Votes to wait and to leave · ${boardKey} to vote`;
+  if (wait || leave) return `${wait || leave} · ${boardKey} to vote`;
+  // The shop shows both of its votes side by side.
+  if (renew || start) return `${renew || start} · ${shopKey} to vote`;
+  return null;
 }
 
 /** The first wait the board offers when nobody has proposed one, days. */

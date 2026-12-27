@@ -5,10 +5,10 @@ import type { Model } from "../render/models";
 
 /**
  * Stand-in cab parts for development, added with `?demo` in the page's
- * address: a row of switches over the pilot's dash and a screen that opens
- * the demo panel (ui/DemoScreen.svelte). They're built the way the tug model
- * exports its own, with the vertices baked in the tug's frame, and none of
- * this is in a production build.
+ * address: a row of switches over the pilot's screens and, over the pilot's
+ * knees, a screen that opens the demo panel (ui/DemoScreen.svelte). The parts
+ * are built the way the tug model exports its own, with the vertices baked in
+ * the tug's frame, and a production build has none of them.
  */
 export function addDemoCab(model: Model, controls: ControlRegistry): void {
   const plastic = new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.6 });
@@ -54,10 +54,10 @@ function named<T extends THREE.Object3D>(obj: T, name: string): T {
   return obj;
 }
 
-/** A thin slab just over the pilot's right-hand screen, tilted with the dash. */
+/** A thin slab over the pilot's knees, under their Main screen and square to their eyes. */
 function screenGeometry(): THREE.BufferGeometry {
-  const tilt = new THREE.Matrix4().makeRotationX(-Math.atan2(0.3, 0.13));
-  return new THREE.BoxGeometry(0.48, 0.31, 0.01).applyMatrix4(tilt).translate(-5.24, 0.78, -6.9);
+  const tilt = new THREE.Matrix4().makeRotationX(-Math.PI / 4);
+  return new THREE.BoxGeometry(0.48, 0.31, 0.01).applyMatrix4(tilt).translate(-5.53, 0.55, -6.74);
 }
 
 /** A test card, so a panel over the screen can be checked against the screen's edges. */

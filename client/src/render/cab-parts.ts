@@ -1,14 +1,17 @@
 import * as THREE from "three";
 
 /**
- * How far from the seat's eye a hand reaches, m: the console in front of the
- * seat (its screens are 1.0 m from the eye) and what's between the seats, but
- * not the other seat's console (1.9 m).
+ * How far from the seat's eye a hand reaches, m: the bands of screens over and
+ * under the glass (the side screens' corners are 1.67 m off) and the seat's own
+ * repair panels, but not the other seat's nearest screen (1.76 m).
  */
-const REACH = 1.5;
+export const REACH = 1.7;
 
-const READY_TINT = 0x4fd1ff; // --color-signal
-const BLOCKED_TINT = 0xffb347; // --color-warn
+const READY_TINT = 0xe3edf1; // --color-ink
+const BLOCKED_TINT = 0xffd34d; // --color-caution
+/** How much light goes over an aimed control, and over a screen, which has to stay readable. */
+const CONTROL_LIGHT = 0.16;
+const SCREEN_LIGHT = 0.035;
 
 /** What a part of the cab is, from its name in the tug model. */
 export interface CabPartName {
@@ -73,7 +76,7 @@ export class CabParts {
   private readonly material = new THREE.MeshBasicMaterial({
     color: READY_TINT,
     transparent: true,
-    opacity: 0.22,
+    opacity: CONTROL_LIGHT,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
@@ -102,35 +105,47 @@ export class CabParts {
     this.meshes = [...this.names.keys()] as THREE.Mesh[];
   }
 
+  /** Every part's meshes, by the part's name. */
+  get all(): ReadonlyMap<string, readonly THREE.Mesh[]> {
+    return this.parts;
+  }
+
   get(name: string): readonly THREE.Mesh[] | undefined {
     return this.parts.get(name);
   }
 
   /**
-   * The nearest part in the middle of `camera`'s view and within reach, by
-   * name. This casts a ray against the interactive parts only, so the rest of
+   * The nearest part within reach at `at` in `camera`'s view (-1 to 1, right
+   * and up; the middle if left out), by name. This casts a ray against the interactive parts only, so the rest of
    * the cab doesn't block it; call it once a frame.
    */
-  under(camera: THREE.Camera): string | null {
+  under(camera: THREE.Camera, at: THREE.Vector2 = CENTRE): string | null {
     if (this.meshes.length === 0) return null;
-    this.raycaster.setFromCamera(CENTRE, camera);
+    this.raycaster.setFromCamera(at, camera);
     this.hits.length = 0;
     const [hit] = this.raycaster.intersectObjects(this.meshes, false, this.hits);
     return hit ? this.names.get(hit.object)! : null;
   }
 
-  /** Lights part `name`, or none: in the signal colour, or amber when `ready` is false. */
+  /**
+   * Lights part `name`, or none: in white, or in the caution colour when
+   * `ready` is false. Call it every frame, so the light turns with a lever.
+   */
   light(name: string | null, ready = true): void {
     this.material.color.set(ready ? READY_TINT : BLOCKED_TINT);
-    if (name === this.lit) return;
-    this.lit = name;
     const meshes = (name !== null && this.parts.get(name)) || [];
-    while (this.highlight.children.length < meshes.length) this.highlight.add(this.lightMesh());
-    this.highlight.children.forEach((child, i) => {
-      const light = child as THREE.Mesh;
-      const mesh = meshes[i];
-      light.geometry = mesh ? mesh.geometry : NOTHING;
-      if (mesh) light.matrix.copy(mesh.matrixWorld);
+    if (name !== this.lit) {
+      this.lit = name;
+      const screen = name !== null && parsePartName(name)?.kind === "screen";
+      this.material.opacity = screen ? SCREEN_LIGHT : CONTROL_LIGHT;
+      while (this.highlight.children.length < meshes.length) this.highlight.add(this.lightMesh());
+      this.highlight.children.forEach((child, i) => {
+        (child as THREE.Mesh).geometry = meshes[i]?.geometry ?? NOTHING;
+      });
+    }
+    meshes.forEach((mesh, i) => {
+      const light = this.highlight.children[i]!;
+      light.matrix.copy(mesh.matrixWorld);
       light.matrixWorldNeedsUpdate = true;
     });
   }

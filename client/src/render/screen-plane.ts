@@ -2,8 +2,11 @@ import * as THREE from "three";
 
 /** Triangles within about 25° of each other belong to one face: a slightly curved screen is still one. */
 const SAME_FACE = 0.9;
-/** A focused screen fills this much of the view's height, or of its width if that's the tighter fit. */
-const FILL_HEIGHT = 0.86;
+/**
+ * A focused screen fills this much of the view's height, which leaves room for
+ * its title plate, or of its width if that's the tighter fit.
+ */
+const FILL_HEIGHT = 0.76;
 const FILL_WIDTH = 0.9;
 
 /**
@@ -100,6 +103,58 @@ export function screenPlane(meshes: readonly THREE.Mesh[], eye: THREE.Vector3): 
 }
 
 /**
+ * `plane` grown to take in `meshes`, such as the switches round a screen, with
+ * `margin` metres round each for its travel and lettering, and moved out to
+ * the nearest of them, so a camera square on it has all of them in the picture.
+ */
+export function planeRound(
+  plane: ScreenPlane,
+  meshes: readonly THREE.Mesh[],
+  margin: number,
+): ScreenPlane {
+  const { right, up, normal, width, height } = plane;
+  const box = new THREE.Box3(
+    new THREE.Vector3(-width / 2, -height / 2, 0),
+    new THREE.Vector3(width / 2, height / 2, 0),
+  );
+  const p = new THREE.Vector3();
+  for (const mesh of meshes) {
+    const position = mesh.geometry.getAttribute("position");
+    for (let i = 0; i < position.count; i++) {
+      p.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).sub(plane.center);
+      p.set(p.dot(right), p.dot(up), p.dot(normal));
+      box.expandByPoint(p.set(p.x - margin, p.y - margin, p.z));
+      box.expandByPoint(p.set(p.x + 2 * margin, p.y + 2 * margin, p.z));
+    }
+  }
+  const middle = box.getCenter(new THREE.Vector3());
+  return {
+    center: plane.center
+      .clone()
+      .addScaledVector(right, middle.x)
+      .addScaledVector(up, middle.y)
+      .addScaledVector(normal, box.max.z),
+    right,
+    up,
+    normal,
+    width: box.max.x - box.min.x,
+    height: box.max.y - box.min.y,
+  };
+}
+
+/** How far `point` is from the rectangle `plane` fills, m. */
+export function distanceTo(plane: ScreenPlane, point: THREE.Vector3): number {
+  const p = point.clone().sub(plane.center);
+  const over = (along: THREE.Vector3, size: number) =>
+    Math.max(Math.abs(p.dot(along)) - size / 2, 0);
+  return Math.hypot(
+    over(plane.right, plane.width),
+    over(plane.up, plane.height),
+    p.dot(plane.normal),
+  );
+}
+
+/**
  * Where a camera with a vertical field of view of `fov` degrees sees `plane`
  * square on, filling most of the view: written to `position` and `quaternion`.
  */
@@ -110,13 +165,17 @@ export function squareOn(
   position: THREE.Vector3,
   quaternion: THREE.Quaternion,
 ): void {
+  position.copy(plane.center).addScaledVector(plane.normal, distanceToFill(plane, fov, aspect));
+  quaternion.setFromRotationMatrix(_basis.makeBasis(plane.right, plane.up, plane.normal));
+}
+
+/** How far off a camera like `squareOn`'s is from `plane`, m. */
+export function distanceToFill(plane: ScreenPlane, fov: number, aspect: number): number {
   const halfHeight = Math.tan(THREE.MathUtils.degToRad(fov) / 2); // at 1 m
-  const distance = Math.max(
+  return Math.max(
     plane.height / (2 * halfHeight * FILL_HEIGHT),
     plane.width / (2 * halfHeight * aspect * FILL_WIDTH),
   );
-  position.copy(plane.center).addScaledVector(plane.normal, distance);
-  quaternion.setFromRotationMatrix(_basis.makeBasis(plane.right, plane.up, plane.normal));
 }
 
 /**

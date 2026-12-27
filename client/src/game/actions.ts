@@ -1,4 +1,6 @@
 import { type InputFocus, leaveTextField } from "../input/focus";
+import type { CabDisplay } from "../cab/display";
+import { softkeyFor } from "../cab/softkeys";
 import type { Pointer } from "../input/pointer";
 import type { CutterJob } from "../net/protocol/CutterJob";
 import type { PanelName, UiAction } from "../ui/actions";
@@ -6,6 +8,7 @@ import type { Ui } from "../ui/state.svelte";
 import type { Cab } from "./cab";
 import { holder, otherSeat, SEATS } from "./crew";
 import { atBoard, atShop, atWork, type Session, type Situation } from "./session";
+import { screenSystem } from "./system-controls";
 import type { Target } from "./targeting";
 
 /**
@@ -19,15 +22,24 @@ export class Actions {
   private readonly focus: InputFocus<PanelName>;
   private readonly pointer: Pointer;
   private readonly cab: Cab;
+  private readonly display: CabDisplay;
   /** Whether we were between stops, and aboard, when `keepUp` last ran. */
   private betweenStops = false;
 
-  constructor(session: Session, ui: Ui, focus: InputFocus<PanelName>, pointer: Pointer, cab: Cab) {
+  constructor(
+    session: Session,
+    ui: Ui,
+    focus: InputFocus<PanelName>,
+    pointer: Pointer,
+    cab: Cab,
+    display: CabDisplay,
+  ) {
     this.session = session;
     this.ui = ui;
     this.focus = focus;
     this.pointer = pointer;
     this.cab = cab;
+    this.display = display;
   }
 
   /** To add an action, add its case here (and its member to `UiAction`). */
@@ -47,7 +59,9 @@ export class Actions {
         break;
       case "control": {
         const asked = this.cab.press(action.name, s);
-        if (asked) this.perform(asked, s, target);
+        if (!asked) break;
+        if (myShip) this.cab.pushKey(myShip.id, action.name, true);
+        this.perform(asked, s, target);
         break;
       }
       case "focusScreen":
@@ -145,6 +159,18 @@ export class Actions {
       case "despin":
         if (myShip?.catch) this.cutterJob(s, { kind: "despin", block: myShip.catch.block });
         break;
+      case "nextCamera":
+        this.display.nextCamera();
+        if (me) this.cab.pushKey(me.ship, softkeyFor(me.seat, "Next camera"), true);
+        break;
+      case "cabinLights":
+        this.cab.toggleLights();
+        if (me) this.cab.pushKey(me.ship, softkeyFor("pilot", "Cabin lights"), true);
+        break;
+      case "help":
+        this.ui.keysList.toggle();
+        this.ui.showHelp = this.ui.keysList.shown;
+        break;
       case "openSystem":
         if (!atWork(s)) break;
         this.focus.openPanel("systems");
@@ -166,14 +192,22 @@ export class Actions {
    * them, and the systems panel once we're no longer at work aboard. Opens the
    * shop as the Meridian leaves a stop behind, and closes the shop as the next
    * stop starts. A panel the player has open stays in front of the shop.
+   * Asks for the gauges of the repair screen the view is on.
    */
   keepUp(s: Situation): void {
     if (!atBoard(s)) this.closePanel("board");
-    if (!atWork(s) && this.focus.panels.includes("systems")) this.closePanel("systems");
     const betweenStops = s.mission?.phase === "shop" && atShop(s);
     if (betweenStops && !this.betweenStops) this.focus.openBehind("shop");
     else if (!atShop(s) || (this.betweenStops && !betweenStops)) this.closePanel("shop");
     this.betweenStops = betweenStops;
+    const working = atWork(s);
+    if (!working && this.focus.panels.includes("systems")) this.closePanel("systems");
+    // The server sends a system's gauges only while its panel is open. The
+    // systems panel sees to its own; a repair screen up close needs them too.
+    if (!s.me || this.focus.panels.includes("systems")) return;
+    const screen = working ? this.ui.focus : null;
+    const system = screen && screenSystem(screen.screen);
+    if (system !== this.session.upkeep.opened) this.session.openSystem(system);
   }
 
   /** Backs out one level: the text field, the panel in front, the captured mouse, then the menu. */

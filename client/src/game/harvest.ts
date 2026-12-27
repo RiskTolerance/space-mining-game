@@ -134,6 +134,17 @@ export function harvestView(
   };
 }
 
+/** The faces with ice still on them, and how much there is in all. */
+export function looseIce(view: HarvestView): { faces: readonly FaceView[]; total: number } {
+  const faces = view.faces.filter((f) => f.left >= 0.5);
+  return { faces, total: faces.reduce((sum, f) => sum + f.left, 0) };
+}
+
+/** Whether every drone waits in its cell for ice to be cracked. */
+export function dronesIdle(view: HarvestView): boolean {
+  return looseIce(view).faces.length === 0 && view.drones.every((d) => d.phase === "idle");
+}
+
 /** Ice in kilotonnes from a thousand tonnes up: faces hold thousands. */
 export function formatIce(t: number): string {
   return t >= 999.5 ? `${(t / 1000).toFixed(1)} kt` : `${t.toFixed(0)} t`;

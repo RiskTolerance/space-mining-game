@@ -1,5 +1,6 @@
 import { Vector3 } from "three";
 
+import { KEYS } from "../input/key-map";
 import {
   boostHeld,
   firingHeld,
@@ -11,7 +12,7 @@ import {
 import type { Vec3 } from "../net/protocol/Vec3";
 import type { UiAction } from "../ui/actions";
 import { CutterInput, type CutterSettings, settingsChanged } from "./cutter";
-import type { Look } from "./look";
+import type { Course } from "./course";
 import type { Session, Situation } from "./session";
 
 interface SentInput {
@@ -49,23 +50,26 @@ export interface Intent {
  * rolling, burn, the beam's trigger and knobs) are read in `fly` and `cut`.
  */
 const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
-  Escape: { kind: "back" },
-  Backquote: { kind: "toggleDebug" },
-  Tab: { kind: "switchSeat" },
-  KeyT: { kind: "changeTug" },
-  KeyX: { kind: "assist" },
-  KeyL: { kind: "launch" },
-  KeyB: { kind: "openPanel", panel: "board" },
-  KeyU: { kind: "openPanel", panel: "shop" },
-  KeyV: { kind: "scan" },
-  Digit1: { kind: "cutBlock", block: 0 },
-  Digit2: { kind: "cutBlock", block: 1 },
-  Digit3: { kind: "cutBlock", block: 2 },
-  Digit4: { kind: "craze" },
-  KeyC: { kind: "autoCutter" },
-  Backspace: { kind: "stopCut" },
-  KeyG: { kind: "despin" },
-  KeyM: { kind: "openSystem", system: null },
+  [KEYS.back]: { kind: "back" },
+  [KEYS.debug]: { kind: "toggleDebug" },
+  [KEYS.switchSeat]: { kind: "switchSeat" },
+  [KEYS.changeTug]: { kind: "changeTug" },
+  [KEYS.assist]: { kind: "assist" },
+  [KEYS.launch]: { kind: "launch" },
+  [KEYS.board]: { kind: "openPanel", panel: "board" },
+  [KEYS.shop]: { kind: "openPanel", panel: "shop" },
+  [KEYS.scan]: { kind: "scan" },
+  [KEYS.block1]: { kind: "cutBlock", block: 0 },
+  [KEYS.block2]: { kind: "cutBlock", block: 1 },
+  [KEYS.block3]: { kind: "cutBlock", block: 2 },
+  [KEYS.craze]: { kind: "craze" },
+  [KEYS.autoCutter]: { kind: "autoCutter" },
+  [KEYS.stopCut]: { kind: "stopCut" },
+  [KEYS.despin]: { kind: "despin" },
+  [KEYS.camera]: { kind: "nextCamera" },
+  [KEYS.lights]: { kind: "cabinLights" },
+  [KEYS.help]: { kind: "help" },
+  [KEYS.systems]: { kind: "openSystem", system: null },
 };
 
 /**
@@ -76,7 +80,7 @@ export class Controls {
   readonly intent: Intent = { thrust: new Vector3(), aim: new Vector3(), turn: false, roll: 0 };
 
   private readonly keys: Keyboard;
-  private readonly look: Look;
+  private readonly course: Course;
   private readonly session: Session;
   private readonly cutter = new CutterInput();
 
@@ -87,9 +91,9 @@ export class Controls {
   private lastCutter: CutterSettings | null = null;
   private lastCutterAt = -Infinity;
 
-  constructor(keys: Keyboard, look: Look, session: Session) {
+  constructor(keys: Keyboard, course: Course, session: Session) {
     this.keys = keys;
-    this.look = look;
+    this.course = course;
     this.session = session;
   }
 
@@ -144,13 +148,14 @@ export class Controls {
     this.intent.turn = fly && turnHeld(this.keys);
     this.intent.roll = fly ? rollAxis(this.keys) : 0;
     const { turn, roll } = this.intent;
-    // Thrust is relative to where you look, not to the tug: W burns toward
-    // your line of sight, and the nose swings round onto it.
-    if (fly) movementAxes(this.keys, thrust).applyQuaternion(this.look.gaze);
+    // Thrust is relative to where you look, not to the tug: ahead burns toward
+    // your line of sight, and the nose swings round onto it. A look at the
+    // cab's screens doesn't count (see Course).
+    if (fly) movementAxes(this.keys, thrust).applyQuaternion(this.course.direction);
     else thrust.set(0, 0, 0);
     // The nose follows the aim only while thrusting or turning, so leave it out
     // otherwise: looking around shouldn't send anything.
-    if (turn || thrust.lengthSq() > 0) this.look.forward(aim);
+    if (turn || thrust.lengthSq() > 0) this.course.forward(aim);
     else aim.set(0, 0, 0);
 
     const seatKey = me ? `${me.ship}:${me.seat}:${canPilot}:${canCut}` : "";
@@ -197,8 +202,8 @@ export class Controls {
     this.cutter.firing = firingHeld(this.keys);
     const block =
       cutting.mode === "despin" ? s.frame?.entities.find((e) => e.id === cutting.target) : null;
-    if (block) this.cutter.aimAlong(eye, this.look.forward(_aim), _block.copy(block.position));
-    if (cutting.craze) this.cutter.aimAtCell(eye, this.look.forward(_aim), cutting.craze);
+    if (block) this.cutter.aimAlong(eye, this.course.forward(_aim), _block.copy(block.position));
+    if (cutting.craze) this.cutter.aimAtCell(eye, this.course.forward(_aim), cutting.craze);
     this.sendCutter(now);
   }
 
