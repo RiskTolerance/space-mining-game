@@ -171,7 +171,7 @@ export class Actions {
         break;
       case "help":
         this.ui.keysList.toggle();
-        this.ui.showHelp = this.ui.keysList.shown;
+        this.ui.keys = this.ui.keysList.shown;
         break;
       case "openSystem":
         if (!atWork(s)) break;

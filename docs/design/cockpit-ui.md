@@ -76,7 +76,7 @@ The cab is the interface: a crew flies, cuts and docks by looking at the ship, a
 
 The light is a term in the materials of the cabin's own parts (`Cockpit.dressInside`). The glass and the tug's outside don't have the term, so the lamps change nothing that is seen through the windows. In the model, a part whose name starts with `Exterior`, `Glass` or `Numeral` is outside. The whole term costs about 0.2 ms of graphics time a frame at the default settings, the lamps about 0.07 ms of that (M3 Pro, 1080p).
 
-**The list of keys** (`ui/keys-list.ts`) is up for a newcomer's first four minutes of play, and on **K** after that. The list makes way for the repair panels, the systems page, the departure board and the shop.
+**The list of keys** (`ui/keys-list.ts`) is in groups: flying, cutting, the shop and so on. A group is up while its keys are of use (`keysOfUse` in `game/keys-of-use.ts`), until the player has had the group on the page for four minutes. A newcomer therefore starts with the whole list, and a job that comes later brings back only the keys that are new. **K** puts the list away, or brings up every group of use. The browser remembers which groups its player knows. The list makes way for the repair panels, the systems page, the departure board and the shop.
 
 **Between stops** Main names the next stop, the window and the targets there, and how many of the crew have voted to start. The shop opens by itself over the cab (`ui/shop/`). `voteCall` in `game/board.ts` writes Main's line about a vote, at the board or in the shop.
 

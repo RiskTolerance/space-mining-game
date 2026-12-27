@@ -15,6 +15,7 @@ import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./game/hud";
 import { JetWorks } from "./game/jets";
+import { keysOfUse } from "./game/keys-of-use";
 import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
 import { findRocks, type Rocks } from "./game/targeting";
@@ -162,8 +163,8 @@ view.start((dt, now) => {
   audio.setVolume(ui.settings.muted ? 0 : ui.settings.volume);
 
   const s = session.situation(now);
-  if (pointer.locked) ui.keysList.play(dt);
-  if (ui.showHelp !== ui.keysList.shown) ui.showHelp = ui.keysList.shown;
+  ui.keysList.play(pointer.locked ? dt : 0, keysOfUse(s, rocks));
+  if (ui.keys !== ui.keysList.shown) ui.keys = ui.keysList.shown;
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
   const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);

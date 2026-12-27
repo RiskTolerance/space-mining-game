@@ -111,9 +111,9 @@ export class Ui {
   /** Screen-space markers over the 3D view. Refreshed every frame. */
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
-  /** Decides whether the list of keys is up; `showHelp` follows it for the components. */
+  /** Decides which groups of keys are listed; `keys` follows it for the components. */
   readonly keysList = new KeysList();
-  showHelp = $state(this.keysList.shown);
+  keys = $state.raw(this.keysList.shown);
   /** The player looks at part of the cab, so marks on the world make way for it. */
   onCab = $state(false);
   /** The player looks at their seat's repair panels, which the list of keys would cover. */
