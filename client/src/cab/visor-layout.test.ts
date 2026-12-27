@@ -105,6 +105,11 @@ describe("the windscreen's layout", () => {
     expect(under + 16).toBeLessThan(SCALE.y);
     // Words behind the docking scale clear its own words too.
     expect(clearOfReadouts(20, 90, 100, 16)).toBeGreaterThan(SCALE_TEXT.y + SCALE_TEXT.height);
+    // Words over the kerf's outline, or its own words, go under both.
+    for (const top of [35, 45, 65]) {
+      const below = clearOfReadouts(37, top, 100, 16, true);
+      expect(below, `from ${top}`).toBeGreaterThan(KERF_TEXT.y + KERF_TEXT.height);
+    }
   });
 
   it("keeps small letters at eight pixels or more", () => {

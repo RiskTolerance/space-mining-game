@@ -127,20 +127,25 @@ export class CabParts {
     return hit ? this.names.get(hit.object)! : null;
   }
 
-  /** Lights part `name`, or none: in white, or in the caution colour when `ready` is false. */
+  /**
+   * Lights part `name`, or none: in white, or in the caution colour when
+   * `ready` is false. Call it every frame, so the light turns with a lever.
+   */
   light(name: string | null, ready = true): void {
     this.material.color.set(ready ? READY_TINT : BLOCKED_TINT);
-    if (name === this.lit) return;
-    this.lit = name;
-    const screen = name !== null && parsePartName(name)?.kind === "screen";
-    this.material.opacity = screen ? SCREEN_LIGHT : CONTROL_LIGHT;
     const meshes = (name !== null && this.parts.get(name)) || [];
-    while (this.highlight.children.length < meshes.length) this.highlight.add(this.lightMesh());
-    this.highlight.children.forEach((child, i) => {
-      const light = child as THREE.Mesh;
-      const mesh = meshes[i];
-      light.geometry = mesh ? mesh.geometry : NOTHING;
-      if (mesh) light.matrix.copy(mesh.matrixWorld);
+    if (name !== this.lit) {
+      this.lit = name;
+      const screen = name !== null && parsePartName(name)?.kind === "screen";
+      this.material.opacity = screen ? SCREEN_LIGHT : CONTROL_LIGHT;
+      while (this.highlight.children.length < meshes.length) this.highlight.add(this.lightMesh());
+      this.highlight.children.forEach((child, i) => {
+        (child as THREE.Mesh).geometry = meshes[i]?.geometry ?? NOTHING;
+      });
+    }
+    meshes.forEach((mesh, i) => {
+      const light = this.highlight.children[i]!;
+      light.matrix.copy(mesh.matrixWorld);
       light.matrixWorldNeedsUpdate = true;
     });
   }

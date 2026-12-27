@@ -37,14 +37,24 @@ export const CRAZE_TEXT: Box = { x: -90, y: 84, width: 180, height: 15 };
 /** Half the side of the kerf's outline, a square round the crosshair, and its words under it. */
 export const KERF_HALF = 50;
 export const KERF_TEXT: Box = { x: -60, y: 64, width: 120, height: 13 };
+/** The lower side of the kerf's outline, as thick as the head that runs along it. */
+const KERF_FOOT: Box = { x: -KERF_HALF, y: KERF_HALF - 5, width: 2 * KERF_HALF, height: 10 };
 
 /**
  * Where words under a mark on the world start, so they don't run into the
- * numbers or the docking scale: at `top`, or further down. The words are
- * `width` × `height`, with their middle at `x`.
+ * numbers, or into what is under the crosshair: the kerf while one is cut
+ * (`kerf`), otherwise the docking scale. That is at `top`, or further down.
+ * The words are `width` × `height`, with their middle at `x`.
  */
-export function clearOfReadouts(x: number, top: number, width: number, height: number): number {
-  for (const box of [NUMBERS.left, NUMBERS.right, SCALE, SCALE_TEXT]) {
+export function clearOfReadouts(
+  x: number,
+  top: number,
+  width: number,
+  height: number,
+  kerf = false,
+): number {
+  const under = kerf ? [KERF_FOOT, KERF_TEXT] : [SCALE, SCALE_TEXT];
+  for (const box of [NUMBERS.left, NUMBERS.right, ...under]) {
     const across = x + width / 2 > box.x && x - width / 2 < box.x + box.width;
     if (across && top + height > box.y && top < box.y + box.height) top = box.y + box.height + 3;
   }

@@ -86,7 +86,9 @@ export function buildMarkers(view: View, input: MarkerInput, onCab: OnCab): Mark
     capture: input.capture ? { ...pin(input.capture.position), ready: input.capture.ready } : null,
     spot: spot(view, input),
     despinAim: onScreen(view, input.despinAim),
-    waypoint: input.dock ? waypoint(view, input.dock, input.dockUrgent, pin, onCab) : null,
+    waypoint: input.dock
+      ? waypoint(view, input.dock, input.dockUrgent, pin, onCab, kerfOn(input))
+      : null,
     faces: faces(view, input, onCab),
     tags: tags(view, input, onCab),
   };
@@ -98,22 +100,32 @@ function waypoint(
   urgent: boolean,
   pin: (at: Vector3) => { x: number; y: number },
   onCab: OnCab,
+  kerf: boolean,
 ): MarkerView["waypoint"] {
   const at = pin(dock.position);
   const label =
     dock.phase === "out"
       ? `Meridian bay · ${formatDistance(dock.distance)}`
       : `Meridian · ${dockReadout(dock.phase, null)}`;
-  const words = wordsUnder(view, at, (urgent ? URGENT : WAYPOINT) + 6, [label]);
+  const words = wordsUnder(view, at, (urgent ? URGENT : WAYPOINT) + 6, [label], kerf);
   return { ...at, urgent, label: onGlass(onCab, at.x, at.y + words, [label])[0] ?? "", words };
 }
 
-/** How far under a mark `at` its `lines` start, px: `gap`, or enough to clear the readouts by the crosshair. */
+/** Whether a kerf is under way, so its outline is round the crosshair. */
+function kerfOn({ cut }: MarkerInput): boolean {
+  return cut !== null && !cut.crazing;
+}
+
+/**
+ * How far under a mark `at` its `lines` start, px: `gap`, or enough to clear
+ * the readouts by the crosshair, with the kerf's among them or not.
+ */
 function wordsUnder(
   view: View,
   at: { x: number; y: number },
   gap: number,
   lines: readonly string[],
+  kerf: boolean,
 ): number {
   const scale = visorScale(window.innerHeight, view.camera.fov);
   const middle = window.innerHeight / 2;
@@ -123,6 +135,7 @@ function wordsUnder(
     (at.y + gap - middle) / scale,
     width / scale,
     (lines.length * LINE) / scale,
+    kerf,
   );
   return top * scale + middle - at.y;
 }
@@ -157,7 +170,7 @@ function faces(view: View, input: MarkerInput, onCab: OnCab): MarkerView["faces"
     const label = `F${face.number} · ${formatIce(face.left)}`;
     const detail = near ? `${Math.round(face.loose * 100)}% loose · ${drones}` : "";
     const lines = detail ? [label, detail] : [label];
-    const words = wordsUnder(view, p, FACE + 6, lines);
+    const words = wordsUnder(view, p, FACE + 6, lines, kerfOn(input));
     const [shown = "", more = ""] = onGlass(onCab, p.x, p.y + words, lines);
     return [
       {
@@ -173,11 +186,8 @@ function faces(view: View, input: MarkerInput, onCab: OnCab): MarkerView["faces"
   });
 }
 
-function bracket(
-  view: View,
-  { target, scanned, cut }: MarkerInput,
-  onCab: OnCab,
-): MarkerView["bracket"] {
+function bracket(view: View, input: MarkerInput, onCab: OnCab): MarkerView["bracket"] {
+  const { target, scanned, cut } = input;
   if (!target) return null;
   const rock = view.rock(target.asteroid.id);
   if (!rock) return null;
@@ -193,7 +203,7 @@ function bracket(
   // The distance is by the crosshair, with the other numbers.
   const hint = !cutting && ready && scanned === target.asteroid.id ? "scanned" : "";
   const lines = hint ? [label, hint] : [label];
-  const words = wordsUnder(view, p, size / 2 + 8, lines);
+  const words = wordsUnder(view, p, size / 2 + 8, lines, kerfOn(input));
   const [shown = "", more = ""] = onGlass(onCab, p.x, p.y + words, lines);
   return {
     x: p.x,
