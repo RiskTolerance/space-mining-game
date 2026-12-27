@@ -163,6 +163,11 @@ export class Session {
     this.connection.connect();
   }
 
+  /** Leaves the game: the server frees our seat. `connect` comes back. */
+  hangUp(): void {
+    this.connection.hangUp();
+  }
+
   /** Returns false (and drops the message) if not connected. */
   send(msg: ClientMsg): boolean {
     if (msg.type === "voteWait" || msg.type === "proposeWait") this.missedVote = null;

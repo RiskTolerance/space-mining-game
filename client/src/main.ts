@@ -22,6 +22,7 @@ import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
+import { followPage } from "./net/connection";
 import type { EntityId } from "./net/protocol/EntityId";
 import type { ShipState } from "./net/protocol/ShipState";
 import { loadModel } from "./render/models";
@@ -87,6 +88,7 @@ const display = new CabDisplay(view);
 const jets = new JetWorks();
 const actions = new Actions(session, ui, focus, pointer, cab, display);
 session.connect();
+followPage(window, session);
 
 // Until they load, tugs show only their plumes and beams, and the Meridian
 // its lights and delivery zone.
