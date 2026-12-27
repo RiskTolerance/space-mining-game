@@ -711,7 +711,7 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Cutter400,
         name: "Cutter 400 kW",
         part: Part::Tug,
-        summary: "A stronger laser cuts ice and ore in under half the time and stops a tumbling block sooner. Cooler diodes shed a quarter less heat for each tonne, so a hold of nickel-iron takes about a third less time to cut.",
+        summary: "A stronger laser cuts ice and ore in under half the time and stops a tumbling block sooner. Cooler diodes shed a quarter less heat for each tonne, so a hold of nickel-iron takes at least a third less time to cut.",
         trade_off: "The laser sheds twice the waste heat while it fires, so on nickel-iron the beam still waits for the stock heat sink to cool. With the bigger heat sink as well, a hold of nickel-iron takes about three quarters less time.",
         cost: PRICES[UpgradeId::Cutter400 as usize],
         requires: &[],

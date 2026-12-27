@@ -272,8 +272,8 @@ mod tests {
         let beam = Head::STOCK.cut_time(Material::NickelIron, CARGO_CAPACITY) / 60.0;
         assert!(stock > beam + 1.0, "{stock} min has {beam:.1} min of beam in it, and waits");
         assert!(
-            (0.5..0.7).contains(&(laser / stock)),
-            "about a third less, as the summary says: {stock} to {laser} min"
+            (0.5..0.667).contains(&(laser / stock)),
+            "at least a third less, as the summary says: {stock} to {laser} min"
         );
         let (_, sink) = minutes(UpgradeId::HeatSink);
         assert!(sink < 0.8 * stock, "the heat sink takes waits away: {stock} to {sink} min");
