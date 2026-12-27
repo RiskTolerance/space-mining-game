@@ -91,6 +91,10 @@ rollRate: number,
  */
 rollEase: number, 
 /**
+ * The shortest roll a press gives, s: a shorter press rolls this long too.
+ */
+rollTap: number, 
+/**
  * Share of an ice face that has to be loose before the face counts as
  * cracked, 0–1.
  */

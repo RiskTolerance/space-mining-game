@@ -141,6 +141,20 @@ describe("the pilot's keys", () => {
   });
 });
 
+describe("a key press", () => {
+  it("scans with V and opens the systems with M, and nothing with the flight keys", () => {
+    const { hold, controls } = cab();
+    hold("KeyV", "KeyM");
+    expect(controls.takeActions()).toEqual([
+      { kind: "scan" },
+      { kind: "openSystem", system: null },
+    ]);
+    // H is kept free for the cab's camera.
+    hold("KeyR", "KeyF", "KeyQ", "KeyE", "KeyZ", "KeyH");
+    expect(controls.takeActions()).toEqual([]);
+  });
+});
+
 describe("the right mouse button", () => {
   it("lets go wherever it comes up, even unseen", () => {
     const { rightButton, frame, mouse, page } = cab();

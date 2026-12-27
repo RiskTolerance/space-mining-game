@@ -84,7 +84,7 @@ use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
 use mission::Mission;
 use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
 pub use shop::catalogue;
-use turning::{ROLL_EASE, ROLL_RATE};
+use turning::{ROLL_EASE, ROLL_RATE, ROLL_TAP};
 use upkeep::Private;
 
 /// Two seats in each tug.
@@ -266,6 +266,7 @@ impl World {
             min_thrust_to_turn: MIN_THRUST_TO_TURN,
             roll_rate: ROLL_RATE,
             roll_ease: ROLL_EASE,
+            roll_tap: ROLL_TAP,
             min_loose: cutter::FACE_CRACKED_SHARE,
             drone_cells: DRONE_CELLS.map(Into::into).into(),
             drone_saddles: DRONE_SADDLES.map(Into::into).into(),

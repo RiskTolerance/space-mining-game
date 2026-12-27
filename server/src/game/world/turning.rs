@@ -26,7 +26,11 @@ use super::ship::Ship;
 pub(super) const ROLL_RATE: f64 = PI / 3.0;
 /// How long a roll takes to come up to `ROLL_RATE`, and to stop from it, s.
 /// The crew sit in the cab, so a roll never starts or stops with a jolt.
-pub(super) const ROLL_EASE: f64 = 0.3;
+pub(super) const ROLL_EASE: f64 = 0.4;
+/// The shortest roll a press of the key gives, s. Any tap shorter than this
+/// rolls the tug by the same 1.5°, however the network spaces its messages, so
+/// a pilot can count on taps to line the tug up.
+pub(super) const ROLL_TAP: f64 = 0.1;
 /// How hard a tug's roof is pulled toward world up as the tug turns, as a
 /// share of how hard it stays where it is.
 pub(super) const LEVELLING: f64 = 0.5;
@@ -38,6 +42,9 @@ pub(super) struct Steering {
     turn: bool,
     /// The roll asked for: a share of `ROLL_RATE`, -1 to 1, positive to starboard.
     roll: f64,
+    /// The roll last asked for, and how much longer it lasts even if the pilot
+    /// lets go, s (see `ROLL_TAP`).
+    tapped: (f64, f64),
     /// The roll under way, rad/s, positive to starboard.
     rate: f64,
     /// The pilot has rolled the tug since its launch, so nothing levels it.
@@ -52,7 +59,12 @@ impl Steering {
     pub(super) fn ask(&mut self, turn: bool, roll: f64) {
         self.turn = turn;
         if roll.is_finite() {
-            self.roll = roll.clamp(-1.0, 1.0);
+            let roll = roll.clamp(-1.0, 1.0);
+            if roll != 0.0 {
+                let pressed = roll * self.roll <= 0.0;
+                self.tapped = (roll, if pressed { ROLL_TAP } else { self.tapped.1 });
+            }
+            self.roll = roll;
         }
     }
 
@@ -72,10 +84,18 @@ impl Steering {
     /// Moves the roll on by `dt` seconds towards what the pilot asks for.
     /// Returns how far the tug rolls in that time, rad, positive to starboard.
     fn roll_on(&mut self, dt: f64) -> f64 {
-        if self.roll != 0.0 {
+        let (share, left) = self.tapped;
+        let tap = left.min(dt);
+        self.tapped.1 -= tap;
+        if self.roll != 0.0 || tap > 0.0 {
             self.rolled = true;
         }
-        let wanted = self.roll * ROLL_RATE;
+        self.ease_to(share * ROLL_RATE, tap) + self.ease_to(self.roll * ROLL_RATE, dt - tap)
+    }
+
+    /// Brings the roll's rate towards `wanted`, rad/s, for `dt` seconds.
+    /// Returns how far the tug rolls in that time.
+    fn ease_to(&mut self, wanted: f64, dt: f64) -> f64 {
         let change = wanted - self.rate;
         // The rate changes evenly, then holds.
         let easing = (change.abs() * ROLL_EASE / ROLL_RATE).min(dt);
@@ -90,7 +110,7 @@ impl Steering {
     pub(super) fn meet(&mut self, turned: Option<DQuat>, orientation: DQuat) {
         self.blocked = turned.is_some_and(|to| to.dot(orientation).abs() < 1.0 - 1e-9);
         if self.blocked {
-            self.rate = 0.0;
+            (self.rate, self.tapped.1) = (0.0, 0.0);
         }
     }
 }
@@ -227,7 +247,7 @@ mod tests {
         let mut last = (ship(&world, P1).orientation, 0.0);
         let mut fastest: f64 = 0.0;
         for tick in 0..60 {
-            world.set_input(P1, rolling(if tick < 35 { 1.0 } else { 0.0 }));
+            world.set_input(P1, rolling(if tick < 40 { 1.0 } else { 0.0 }));
             world.step(DT);
             let now = ship(&world, P1).orientation;
             let rate = last.0.angle_between(now) / DT;
@@ -241,13 +261,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_rolls_the_tug_a_degree_or_two() {
-        // A quick press lasts 60 to 100 ms: two or three ticks.
-        for ticks in [2, 3] {
+    fn any_tap_rolls_the_tug_by_the_same_degree_and_a_half() {
+        // Down to one whose press and release reach the server in the same tick.
+        for (ticks, share) in [(0, 1.0), (1, 1.0), (2, -1.0), (3, 1.0)] {
             let mut world = tug_in_the_open();
-            roll_for(&mut world, 1.0, f64::from(ticks) * DT);
-            let rolled = roof(&world, P1).angle_between(DVec3::Y).to_degrees();
-            assert!((0.5..2.5).contains(&rolled), "a tap of {ticks} ticks rolled the tug {rolled}°");
+            let mut rolled = 0.0;
+            for tap in 1..=3 {
+                roll_for(&mut world, share, f64::from(ticks) * DT);
+                steps(&mut world, ROLL_TAP);
+                rolled = roof(&world, P1).x.atan2(roof(&world, P1).y).to_degrees();
+                let wanted = 1.5 * share * f64::from(tap);
+                assert!((rolled - wanted).abs() < 0.01, "tap {tap} of {ticks} ticks: {rolled}°, not {wanted}°");
+            }
+            assert!(ship(&world, P1).steering.rolled(), "{rolled}");
         }
     }
 
@@ -590,6 +616,7 @@ mod tests {
         min_thrust_to_turn: f64,
         roll_rate: f64,
         roll_ease: f64,
+        roll_tap: f64,
     }
 
     #[derive(Serialize, Deserialize)]
@@ -614,6 +641,7 @@ mod tests {
             min_thrust_to_turn: rules.min_thrust_to_turn,
             roll_rate: rules.roll_rate,
             roll_ease: rules.roll_ease,
+            roll_tap: rules.roll_tap,
         };
         let same = script.rules == rules && script.tick == DT;
         (script.rules, script.tick) = (rules, DT);

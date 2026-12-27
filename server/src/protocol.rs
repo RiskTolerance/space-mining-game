@@ -342,6 +342,8 @@ pub struct Rules {
     pub roll_rate: f64,
     /// How long a roll takes to reach `roll_rate`, and to stop from it, s.
     pub roll_ease: f64,
+    /// The shortest roll a press gives, s: a shorter press rolls this long too.
+    pub roll_tap: f64,
     /// Share of an ice face that has to be loose before the face counts as
     /// cracked, 0–1.
     pub min_loose: f64,
@@ -2425,6 +2427,7 @@ mod tests {
                 min_thrust_to_turn: 0.05,
                 roll_rate: 1.0,
                 roll_ease: 0.5,
+                roll_tap: 0.25,
                 min_loose: 0.75,
                 drone_cells: vec![Vec3([3.5, -29.0, 23.0])],
                 drone_saddles: vec![],
@@ -2441,7 +2444,7 @@ mod tests {
                 r#""finePointingAccel":0.15,"#,
                 r#""dockOffset":[0.0,0.0,10.0],"#,
                 r#""dockRange":40.0,"berths":[[1.0,2.0,3.0]],"berthSpeed":5.0,"turnRate":4.0,"minThrustToTurn":0.05,"#,
-                r#""rollRate":1.0,"rollEase":0.5,"#,
+                r#""rollRate":1.0,"rollEase":0.5,"rollTap":0.25,"#,
                 r#""minLoose":0.75,"droneCells":[[3.5,-29.0,23.0]],"droneSaddles":[]}}"#
             )
         );

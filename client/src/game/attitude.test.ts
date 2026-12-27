@@ -104,12 +104,39 @@ describe("the predicted attitude", () => {
     const attitude = met();
     const turned = new Quaternion().setFromAxisAngle(AHEAD, 0.4);
     let last = attitude.orientation.clone();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 100; i++) {
       attitude.update(1 / 60, server({ orientation: turned }), null, RULES);
       expect(attitude.orientation.angleTo(turned)).toBeLessThanOrEqual(last.angleTo(turned) + 1e-9);
       last = attitude.orientation.clone();
     }
     expect(degrees(last, turned)).toBeLessThan(0.1);
+  });
+
+  it("goes smoothly from the pilot's own roll to the berth's hold on the tug", () => {
+    const attitude = met();
+    const dt = 1 / 60;
+    const full = RULES.rollRate;
+    // The berth catches the tug 2 s in and lets its roll ease off over 0.8 s. We hear 0.1 s later.
+    const drawn = (t: number) => {
+      const eased = 0.8 / 3;
+      const left = Math.max(1 - (t - 2) / 0.8, 0);
+      return t < 2 ? full * (t - 0.2) : full * (1.8 + eased * (1 - left ** 3));
+    };
+    let last = 0;
+    let hardest = 0;
+    for (let t = 0; t < 5; t += dt) {
+      const orientation = new Quaternion().setFromAxisAngle(AHEAD, drawn(t - 0.1));
+      const input = t < 2.1 ? intent({ roll: 1 }) : null;
+      const before = attitude.orientation.clone();
+      attitude.update(dt, server({ orientation, rolled: true }), input, RULES);
+      const rate = (-2 * before.invert().multiply(attitude.orientation).z) / dt;
+      if (t > 1) hardest = Math.max(hardest, Math.abs(rate - last) / dt);
+      last = rate;
+    }
+    expect(hardest).toBeLessThan((1.6 * full) / RULES.rollEase);
+    expect(
+      degrees(attitude.orientation, new Quaternion().setFromAxisAngle(AHEAD, drawn(5))),
+    ).toBeLessThan(0.01);
   });
 
   it("doesn't creep back when a roll ends a moment sooner than the server's", () => {

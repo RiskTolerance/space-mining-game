@@ -15,8 +15,12 @@ const SETTLE_RATE = 1.5; // 1/s
 const SETTLE_DELAY = 0.25;
 /** A nose this close to where it's going counts as there, so a held turn settles too. */
 const ARRIVED = MathUtils.degToRad(0.5);
-/** With nothing to predict, follow the attitude as drawn this closely. */
-const FOLLOW_RATE = 12; // 1/s
+/**
+ * When there's nothing left to predict, the prediction is still ahead of the
+ * attitude as drawn, by several degrees in a roll. Lose that lead over this
+ * long, s: dropping it at once would jerk the view back.
+ */
+const LEAD_TIME = 1.5;
 /** The server's word that the pilot has rolled the tug arrives within this long, s. */
 const NEWS_DELAY = 1;
 /** How hard a tug nobody has rolled pulls its roof toward world up (`LEVELLING` in world/turning.rs). */
@@ -51,16 +55,27 @@ export class Attitude {
   private known = false;
   /** The roll under way, rad/s, positive to the right. */
   private rollRate = 0;
+  /** The roll asked for last time, and the last one that wasn't 0: a tap lasts `tapLeft` more seconds. */
+  private rollAsked = 0;
+  private tapped = 0;
+  private tapLeft = 0;
   /** Seconds since our input last turned the tug, and since it last asked for a roll. */
   private sinceTurn = Infinity;
   private sinceRoll = Infinity;
   private readonly facing = new Quaternion();
+  /** How far the view was ahead of the attitude as drawn when it began to follow it, and seconds since. */
+  private readonly lead = new Quaternion();
+  private following = 0;
+  /** The last frame's turn, which carries on through the frame the view begins to follow in. */
+  private readonly step = new Quaternion();
 
   /** Forget the prediction: the next update takes the server's attitude as it is. */
   reset(): void {
     this.known = false;
-    this.rollRate = 0;
+    this.stopRoll();
     this.sinceTurn = this.sinceRoll = Infinity;
+    this.following = 0;
+    this.step.identity();
   }
 
   /**
@@ -78,13 +93,15 @@ export class Attitude {
       return this.orientation;
     }
     if (!intent) {
-      this.rollRate = 0;
+      this.stopRoll();
       this.sinceTurn = this.sinceRoll = Infinity;
-      return this.towards(server, FOLLOW_RATE, dt);
+      return this.follow(server, dt);
     }
+    this.following = 0;
+    this.step.copy(this.orientation).invert();
     if (server.turnBlocked) {
       // Something is in the hull's way: stop where the server did.
-      this.rollRate = 0;
+      this.stopRoll();
       this.sinceTurn = Infinity;
     } else if (this.turn(dt, intent, server.rolled, rules)) this.sinceTurn = 0;
     else this.sinceTurn += dt;
@@ -94,6 +111,19 @@ export class Attitude {
     } else if (this.sinceTurn > SETTLE_DELAY) {
       this.towards(server, SETTLE_RATE, dt);
     }
+    this.step.multiply(this.orientation);
+    return this.orientation.normalize();
+  }
+
+  /** Turns with the attitude as drawn, and eases away the lead over it that the view began with. */
+  private follow(server: ServerAttitude, dt: number): Quaternion {
+    if (this.following === 0) {
+      const { lead, orientation, step } = this;
+      lead.copy(server.orientation).invert().multiply(orientation).multiply(step);
+    }
+    this.following += dt;
+    const lost = MathUtils.smoothstep(this.following, 0, LEAD_TIME);
+    this.orientation.copy(server.orientation).multiply(_lead.copy(this.lead).slerp(LEVEL, lost));
     return this.orientation.normalize();
   }
 
@@ -116,9 +146,30 @@ export class Attitude {
     return !arrived || roll !== 0;
   }
 
-  /** `Steering::roll_on` in world/turning.rs: how far the tug rolls in `dt` seconds, rad. */
+  private stopRoll(): void {
+    this.rollRate = this.tapLeft = 0;
+  }
+
+  /**
+   * `Steering::ask` and `roll_on` in world/turning.rs: how far the tug rolls
+   * in `dt` seconds, rad, while the pilot asks for `share` of the full rate.
+   */
   private rollOn(dt: number, share: number, rules: Rules): number {
-    const wanted = share * rules.rollRate;
+    if (share !== 0) {
+      if (share * this.rollAsked <= 0) this.tapLeft = rules.rollTap;
+      this.tapped = share;
+    }
+    this.rollAsked = share;
+    const tap = Math.min(this.tapLeft, dt);
+    this.tapLeft -= tap;
+    return (
+      this.easeRoll(this.tapped * rules.rollRate, tap, rules) +
+      this.easeRoll(share * rules.rollRate, dt - tap, rules)
+    );
+  }
+
+  /** `Steering::ease_to` in world/turning.rs. */
+  private easeRoll(wanted: number, dt: number, rules: Rules): number {
     const change = wanted - this.rollRate;
     const pull = rules.rollRate / rules.rollEase;
     // The rate changes evenly, then holds.
@@ -134,6 +185,8 @@ const _up = new Vector3();
 const _right = new Vector3();
 const _basis = new Matrix4();
 const _roll = new Quaternion();
+const _lead = new Quaternion();
+const LEVEL = new Quaternion();
 const WORLD_UP = new Vector3(0, 1, 0);
 const NOSE = new Vector3(0, 0, -1);
 

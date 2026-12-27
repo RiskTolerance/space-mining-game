@@ -42,7 +42,7 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 | Mouse       | Look around from your seat (click the view to capture the mouse; Esc frees it)  |
 | **W A S D** | Fly toward where you look (the tug turns its nose to match)                     |
 | **R / F**   | Thrust up / down                                                                |
-| **Q / E**   | Roll the tug left / right; a tap rolls it a degree or two                       |
+| **Q / E**   | Roll the tug left / right; a quick tap rolls it 1.5°                            |
 | Right mouse | Hold to turn the tug where it is, nose to where you look (**Z** does the same)  |
 | **Shift**   | Burn harder (3× thrust and speed limit, 3× propellant a second)                 |
 | **X**       | Flight assist on/off (off: raw thrust, no braking, no limit)                    |

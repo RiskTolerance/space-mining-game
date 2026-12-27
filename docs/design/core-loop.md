@@ -380,7 +380,7 @@ In rough build order:
 2. **Propellant, mass and velocity hold** (done):
    - **Propellant and mass.** Each tug carries propellant at hydrogen-oxygen's real exhaust speed, and acceleration comes from its total mass.
    - **Flight computer.** It is on by default, and X toggles it. It holds the commanded velocity, brakes when the pilot lets go, and caps speed at what full thrust can stop in about 1.7 s, so a laden tug is slower. All of that spends propellant. `LINEAR_DRAG` is gone, and with the computer off, momentum carries.
-   - **Attitude** (2026-12-26). The nose follows the pilot's line of sight while they thrust ahead, or while they hold the right mouse button or Z, which turns the tug where it is. Q and E roll it at up to 60°/s, eased over 0.3 s, so a tap rolls it a degree or two. Turning spends no propellant. A tug nobody has rolled comes level with the world as it turns; once the pilot rolls it, the roof is theirs until the next launch.
+   - **Attitude** (2026-12-26). The nose follows the pilot's line of sight while they thrust ahead, or while they hold the right mouse button or Z, which turns the tug where it is. Q and E roll it at up to 60°/s, eased over 0.4 s, and any quick tap rolls it by the same 1.5°. Turning spends no propellant. A tug nobody has rolled comes level with the world as it turns; once the pilot rolls it, the roof is theirs until the next launch.
    - **HUD.** Tugs refuel in the delivery zone. The HUD shows tonnes, Δv, speed against the limit, and a bingo mark (the propellant needed to get home).
    - **The water line pays.** Refuelling a tug takes the propellant's water out of the Meridian's tanks (step 4).
 3. **Cockpit** (the cutter and maintenance work build on it):
