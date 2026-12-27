@@ -49,7 +49,7 @@ pub(super) struct Steering {
     rate: f64,
     /// The pilot has rolled the tug since its launch, so nothing levels it.
     rolled: bool,
-    /// The hull met something that stopped this tick's turn.
+    /// The hull met something that stopped this tick's turn, or slowed it.
     blocked: bool,
 }
 
@@ -104,13 +104,16 @@ impl Steering {
         (from + self.rate) / 2.0 * easing + self.rate * (dt - easing)
     }
 
-    /// Notes whether the tug got to the attitude it `turned` to, having ended
-    /// the tick at `orientation`. A tug that didn't is against something,
-    /// which stops its roll.
-    pub(super) fn meet(&mut self, turned: Option<DQuat>, orientation: DQuat) {
+    /// Notes whether the tug got from the attitude `from` to the one it
+    /// `turned` to, having ended the tick at `orientation`. A tug that didn't
+    /// is against something, which leaves it as much of its roll as it made of
+    /// the turn.
+    pub(super) fn meet(&mut self, from: DQuat, turned: Option<DQuat>, orientation: DQuat) {
         self.blocked = turned.is_some_and(|to| to.dot(orientation).abs() < 1.0 - 1e-9);
-        if self.blocked {
-            (self.rate, self.tapped.1) = (0.0, 0.0);
+        if let (true, Some(to)) = (self.blocked, turned) {
+            let made = (from.angle_between(orientation) / from.angle_between(to).max(1e-9)).min(1.0);
+            self.rate *= made;
+            self.tapped.1 *= made;
         }
     }
 }
@@ -509,10 +512,10 @@ mod tests {
         let mut steering = Steering::default();
         steering.ask(false, 1.0);
         let turned = DQuat::from_rotation_z(steering.roll_on(1.0));
-        steering.meet(Some(turned), DQuat::IDENTITY);
+        steering.meet(DQuat::IDENTITY, Some(turned), DQuat::IDENTITY);
         assert!(steering.blocked());
         assert!(steering.roll_on(DT) < 0.01, "a roll the wall stopped starts again from rest");
-        steering.meet(Some(turned), turned);
+        steering.meet(DQuat::IDENTITY, Some(turned), turned);
         assert!(!steering.blocked());
     }
 
