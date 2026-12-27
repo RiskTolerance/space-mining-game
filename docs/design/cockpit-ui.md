@@ -15,19 +15,19 @@ cab switch ────► ControlRegistry ────┤
 
 Everything a player can ask for is a `UiAction` (`client/src/ui/actions.ts`). A key, a button in a Svelte panel and a switch in the cab that do the same thing send the same action. `client/src/main.ts` holds the wiring and the order of a frame's work; most features don't need to touch it.
 
-| To add                           | Edit                                                                 |
-| -------------------------------- | -------------------------------------------------------------------- |
-| An action                        | `ui/actions.ts`, then `perform` in `game/actions.ts`                 |
-| A key that acts once per press   | `KEY_ACTIONS` in `game/controls.ts`                                  |
-| A switch, button or lever        | a `register…` function, called from `game/cab-features.ts`           |
-| A screen the player can look at  | the same, with `registerScreen`                                      |
-| A Svelte panel over a cab screen | `SCREEN_PANELS` in `ui/screen-panels.ts`                             |
-| A menu over the whole view       | `MenuName` in `ui/actions.ts`, then an `{#if}` in `ui/App.svelte`    |
-| A number a Svelte panel shows    | `HudState` in `ui/state.svelte.ts`, then `hudState` in `game/hud.ts` |
-| A number by the crosshair        | `readoutsOf` in `cab/readouts.ts`                                    |
-| A number on a cab screen         | the screen's page in `cab/pages/`                                    |
-| A warning, or a lamp             | `WARNING_SOURCES` or `LAMP_SOURCES` in `cab/warnings.ts`             |
-| A camera                         | `FEEDS` and `usefulFeed` in `cab/feeds.ts`                           |
+| To add                           | Edit                                                                   |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| An action                        | `ui/actions.ts`, then `perform` in `game/actions.ts`                   |
+| A key that acts once per press   | the key in `input/key-map.ts`, and `KEY_ACTIONS` in `game/controls.ts` |
+| A switch, button or lever        | a `register…` function, called from `game/cab-features.ts`             |
+| A screen the player can look at  | the same, with `registerScreen`                                        |
+| A Svelte panel over a cab screen | `SCREEN_PANELS` in `ui/screen-panels.ts`                               |
+| A menu over the whole view       | `MenuName` in `ui/actions.ts`, then an `{#if}` in `ui/App.svelte`      |
+| A number a Svelte panel shows    | `HudState` in `ui/state.svelte.ts`, then `hudState` in `game/hud.ts`   |
+| A number by the crosshair        | `readoutsOf` in `cab/readouts.ts`                                      |
+| A number on a cab screen         | the screen's page in `cab/pages/`                                      |
+| A warning, or a lamp             | `WARNING_SOURCES` or `LAMP_SOURCES` in `cab/warnings.ts`               |
+| A camera                         | `FEEDS` and `usefulFeed` in `cab/feeds.ts`                             |
 
 All of those paths are under `client/src/`.
 
@@ -47,7 +47,7 @@ The cab is the interface: a crew flies, cuts and docks by looking at the ship, a
 | Left          | the tanks: propellant, what home takes, what's to spare         | the beam's four settings                                                                          |
 | Right         | the hold; in the berth with an empty hold, who sits where       | the hold, or while the hold is empty the drones' ice; while choosing or working a face, that face |
 | Lights        | the five systems and MASTER                                     | the same                                                                                          |
-| Camera        | the camera that helps with the task, or the next one with **V** | the same                                                                                          |
+| Camera        | the camera that helps with the task, or the next one with **H** | the same                                                                                          |
 | Repair panels | Jets, Pressure, Bus A                                           | Optics, Coolant, Bus B                                                                            |
 
 **Ice for the drones.** A scanned ice face adds a fourth row to Main's list of blocks, and turns the cutter's third softkey from DESPIN into CRAZE (**4**). While the cutter crazes the face, the third softkey is DONE, and is dark until enough of the face is loose. The windscreen has the loose share and the distance to hold beside the crosshair. Under the crosshair stands the water the face would give, or a warning while the beam overheats a pocket of gas. The pilot of a crew of two sees the loose share there. `CabData.harvest` holds the faces and the drones, and is null at a stop without a water line.
@@ -70,7 +70,11 @@ The cab is the interface: a crew flies, cuts and docks by looking at the ship, a
 
 The light is a term in the materials of the cabin's own parts (`Cockpit.dressInside`). The glass and the tug's outside don't have the term, so the lamps change nothing that is seen through the windows. In the model, a part whose name starts with `Exterior`, `Glass` or `Numeral` is outside. The whole term costs about 0.2 ms of graphics time a frame at the default settings, the lamps about 0.07 ms of that (M3 Pro, 1080p).
 
-**The list of keys** (`ui/keys-list.ts`) is up for a newcomer's first four minutes of play, and on **H** after that. The list makes way for the repair panels, the systems page and the departure board.
+**The list of keys** (`ui/keys-list.ts`) is up for a newcomer's first four minutes of play, and on **K** after that. The list makes way for the repair panels, the systems page, the departure board and the shop.
+
+**Between stops** Main names the next stop, the window and the targets there, and how many of the crew have voted to start. The shop opens by itself over the cab (`ui/shop/`). `voteCall` in `game/board.ts` writes Main's line about a vote, at the board or in the shop.
+
+**Keys** (`input/key-map.ts`). Every key that the game reads, and every letter that a screen, a softkey, a panel or the list of keys shows, comes from one table: `KEYS.launch` is the key and `keyLabel("launch")` its letter. To move a key, change its line there; a test fails if two keys of one seat share a place. A panel's own keys, such as those of the systems page, are in the panel.
 
 ## Adding an action
 

@@ -1,5 +1,7 @@
 import { Vector3 } from "three";
 
+import { KEYS } from "./key-map";
+
 /**
  * Tracks which physical keys (by `KeyboardEvent.code`) are held, out of
  * those `hears` lets through: while the player types or works a panel, the
@@ -50,7 +52,7 @@ export class Keyboard {
   }
 }
 
-const GAME_KEYS = new Set(["Space", "Tab", "Backspace"]);
+const GAME_KEYS = new Set<string>([KEYS.fire, KEYS.switchSeat, KEYS.stopCut]);
 
 /**
  * Camera-relative movement in three.js camera space (x = right, y = up,
@@ -58,15 +60,19 @@ const GAME_KEYS = new Set(["Space", "Tab", "Backspace"]);
  */
 export function movementAxes(keys: Keyboard, out = new Vector3()): Vector3 {
   return out
-    .set(keys.axis("KeyA", "KeyD"), keys.axis("KeyQ", "KeyE"), keys.axis("KeyW", "KeyS"))
+    .set(
+      keys.axis(KEYS.left, KEYS.right),
+      keys.axis(KEYS.down, KEYS.up),
+      keys.axis(KEYS.ahead, KEYS.astern),
+    )
     .clampLength(0, 1);
 }
 
 export function boostHeld(keys: Keyboard): boolean {
-  return keys.isHeld("ShiftLeft", "ShiftRight");
+  return keys.isHeld(KEYS.burn, KEYS.burnRight);
 }
 
 /** The cutter's trigger: the beam on a cut, or despin pulses. */
 export function firingHeld(keys: Keyboard): boolean {
-  return keys.isHeld("Space");
+  return keys.isHeld(KEYS.fire);
 }

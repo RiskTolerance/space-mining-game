@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keyLabel, KEYS } from "../../input/key-map";
   import { controls, crewLabel, tugName } from "../../game/crew";
   import type {
     HudState,
@@ -81,9 +82,9 @@
 
   function onkeydown(e: KeyboardEvent) {
     const key = panelKey(e);
-    if (key === "KeyR") close();
+    if (key === KEYS.systems) close();
     else if (key === "KeyO") patch();
-    else if (key === "KeyC") toggleAuto();
+    else if (key === KEYS.autoCutter) toggleAuto();
     else if (key?.startsWith("Digit")) {
       const place = PLACES[Number(key.slice("Digit".length))];
       if (place !== undefined) pick(place);
@@ -122,7 +123,7 @@
           </button>
         {/if}
         <button type="button" class="cursor-pointer label text-dim hover:text-ink" onclick={close}>
-          <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">Esc</kbd> close
+          <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">{keyLabel("back")}</kbd> close
         </button>
       </div>
     </header>
@@ -243,7 +244,7 @@
       <div class="flex items-center gap-3">
         <span class="text-xs text-dim">Laser {cutting.firing ? "firing" : "off"}</span>
         {#if canCut}
-          <PanelButton key="C" onclick={toggleAuto}>
+          <PanelButton key={keyLabel("autoCutter")} onclick={toggleAuto}>
             {cutting.auto ? "Hold fire" : "Give the auto-cutter the beam"}
           </PanelButton>
         {:else}

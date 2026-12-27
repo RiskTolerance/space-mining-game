@@ -1,6 +1,7 @@
 import { voteCall } from "../game/board";
 import { dronesIdle } from "../game/harvest";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
+import { keyLabel } from "../input/key-map";
 import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
@@ -12,17 +13,23 @@ export interface Status {
   tone: Tone;
 }
 
+/** The keys that pick a block. */
+const BLOCKS = `${keyLabel("block1")}, ${keyLabel("block2")} or ${keyLabel("block3")}`;
+
 /** Where to look when one of the tug's systems wants a hand. */
 function repairOf({ s: { systems } }: CabData): Status | null {
   const worst = systemWarnings(systems)[0];
   if (systems?.hint) {
     const key = SYSTEMS.indexOf(hintSystem(systems.hint)) + 1;
-    return { text: `Take a look at ${hintText(systems.hint)} · R, then ${key}`, tone: "accent" };
+    return {
+      text: `Take a look at ${hintText(systems.hint)} · ${keyLabel("systems")}, then ${key}`,
+      tone: "accent",
+    };
   }
   if (!worst) return null;
   const name = SYSTEM_NAMES[worst.system];
   return {
-    text: `${name} trouble · R, then ${SYSTEMS.indexOf(worst.system) + 1}`,
+    text: `${name} trouble · ${keyLabel("systems")}, then ${SYSTEMS.indexOf(worst.system) + 1}`,
     tone: "caution",
   };
 }
@@ -44,12 +51,15 @@ export function statusOf(data: CabData, seat: Seat): Status {
     const call = s.mission && voteCall(s.mission, s.players, s.me?.id ?? null);
     if (call) return { text: call, tone: "accent" };
     if (phase === "shop") {
-      return { text: "Between stops · U for the shop and its vote", tone: "accent" };
+      return {
+        text: `Between stops · ${keyLabel("shop")} for the shop and its vote`,
+        tone: "accent",
+      };
     }
     return {
       text: pilot
-        ? "Docked · L to launch · B for the departure board"
-        : "Docked · your pilot launches · B for the departure board",
+        ? `Docked · ${keyLabel("launch")} to launch · ${keyLabel("board")} for the departure board`
+        : `Docked · your pilot launches · ${keyLabel("board")} for the departure board`,
       tone: "nominal",
     };
   }
@@ -75,13 +85,16 @@ export function statusOf(data: CabData, seat: Seat): Status {
     if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "caution" };
     if (!cutter) return { text: "Your cutter crazes the face · hold the tug here", tone: "ink" };
     if (c.progress >= (rules?.minLoose ?? 1)) {
-      return { text: "4 calls the face done · more loose, more water", tone: "nominal" };
+      return {
+        text: `${keyLabel("craze")} calls the face done · more loose, more water`,
+        tone: "nominal",
+      };
     }
     if (c.auto) return { text: "The auto-cutter crazes every other cell", tone: "ink" };
     return {
       text: c.firing
         ? "Heat every other cell · hot by cold cracks ice"
-        : "Hold Space to fire · heat every other cell",
+        : `Hold ${keyLabel("fire")} to fire · heat every other cell`,
       tone: "ink",
     };
   }
@@ -97,7 +110,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
     return {
       text: c.auto
         ? "The auto-cutter stops the block's spin"
-        : "Aim at the mark · Space fires a pulse",
+        : `Aim at the mark · ${keyLabel("fire")} fires a pulse`,
       tone: "ink",
     };
   }
@@ -109,7 +122,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
       outOfReach: `Bring the deck under the block · ${formatDistance(block.distance)} to go`,
       tooFast: `Match the block's drift · under ${rules?.catchSpeed ?? 0.5} m/s`,
       tumbling: cutter
-        ? "The block tumbles · G to stop its spin"
+        ? `The block tumbles · ${keyLabel("despin")} to stop its spin`
         : "The block tumbles · your cutter stops its spin",
     }[block.check];
     return { text, tone: block.check === "ready" ? "nominal" : "ink" };
@@ -128,10 +141,10 @@ export function statusOf(data: CabData, seat: Seat): Status {
         return { text: `${name} face scanned · ${picks}`, tone: "ink" };
       }
       const keys = !ice
-        ? "face scanned · 1, 2 or 3 cuts a block"
+        ? `face scanned · ${BLOCKS} cuts a block`
         : scan.blocks.length > 0
-          ? "· 1–3 cut blocks · 4 crazes the face"
-          : "· 4 crazes the face for the drones";
+          ? `· ${BLOCKS} cuts a block · ${keyLabel("craze")} crazes`
+          : `· ${keyLabel("craze")} crazes the face for the drones`;
       return { text: `${name} ${keys}`, tone: "nominal" };
     }
     if (c.crazeCheck) return { text: CRAZE_CHECK[c.crazeCheck], tone: "ink" };
@@ -140,13 +153,13 @@ export function statusOf(data: CabData, seat: Seat): Status {
     const name = RESOURCE_INFO[target.asteroid.resource].name;
     if (target.inRange && target.inArc) {
       return cutter
-        ? { text: `${name} in reach · F scans the face`, tone: "nominal" }
+        ? { text: `${name} in reach · ${keyLabel("scan")} scans the face`, tone: "nominal" }
         : { text: `${name} in reach · hold here while your cutter scans`, tone: "ink" };
     }
     if (target.inRange) {
       return {
         text: flies
-          ? `${name} is behind the beam's arc · look at the rock and tap W`
+          ? `${name} is behind the beam's arc · look at the rock and tap ${keyLabel("ahead")}`
           : `${name} is behind the beam's arc · your pilot turns the nose`,
         tone: "ink",
       };
@@ -161,7 +174,10 @@ export function statusOf(data: CabData, seat: Seat): Status {
     };
   }
   if (ship.dock === "alongside" && flies) {
-    return { text: "Alongside · look where you want to go and hold W", tone: "ink" };
+    return {
+      text: `Alongside · look where you want to go and hold ${keyLabel("ahead")}`,
+      tone: "ink",
+    };
   }
   if (data.harvest && dronesIdle(data.harvest)) {
     return { text: "The drones are idle · craze an ice face", tone: "ink" };

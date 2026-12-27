@@ -1,4 +1,5 @@
 import type { CabControl } from "../game/cab-controls";
+import type { KeyName } from "../input/key-map";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import { CATCH_NEAR } from "../ui/cutting";
@@ -18,7 +19,7 @@ const enoughLoose = (ship: ShipState) => (ship.cutting.craze?.water ?? 0) > 0;
 /** One of the four keys under a seat's Main screen. */
 export interface Softkey {
   /** The keyboard key that does the same now, for the label. */
-  key: (data: CabData) => string;
+  key: (data: CabData) => KeyName;
   /** What the key does now, in a word or two, on Main's bottom line over the key. */
   label: (data: CabData) => string;
   /** The key's lamp: `on` in progress or switched on, `off`, or `blocked` when the key does nothing now. */
@@ -30,7 +31,7 @@ export interface Softkey {
 export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
   pilot: [
     {
-      key: () => "L",
+      key: () => "launch",
       label: () => "LAUNCH",
       state: ({ ship }) => (ship.dock === "docked" ? "on" : "blocked"),
       control: {
@@ -40,7 +41,7 @@ export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
       },
     },
     {
-      key: () => "X",
+      key: () => "assist",
       label: () => "ASSIST",
       state: ({ ship }) => (ship.assist ? "on" : "off"),
       control: {
@@ -49,13 +50,13 @@ export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
       },
     },
     {
-      key: () => "V",
+      key: () => "camera",
       label: () => "CAMERA",
       state: () => "off",
       control: { label: "Next camera", press: () => ({ kind: "nextCamera" }) },
     },
     {
-      key: () => "N",
+      key: () => "lights",
       label: () => "LIGHTS",
       state: ({ cabinLights }) => (cabinLights ? "on" : "off"),
       control: { label: "Cabin lights", press: () => ({ kind: "cabinLights" }) },
@@ -63,7 +64,7 @@ export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
   ],
   cutter: [
     {
-      key: () => "C",
+      key: () => "autoCutter",
       label: () => "AUTO",
       state: ({ ship }) => (ship.cutting.auto ? "on" : "off"),
       control: {
@@ -74,7 +75,7 @@ export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
     },
     {
       // One softkey starts a job and stops it, so the way to stop is where the hand is.
-      key: ({ ship }) => (ship.cutting.mode === "idle" ? "F" : "BKSP"),
+      key: ({ ship }) => (ship.cutting.mode === "idle" ? "scan" : "stopCut"),
       label: ({ ship }) => (ship.cutting.mode === "idle" ? "SCAN" : "STOP"),
       state: ({ ship, target }) =>
         ship.cutting.mode !== "idle" ? "on" : target?.inRange && target.inArc ? "off" : "blocked",
@@ -87,7 +88,7 @@ export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
     },
     {
       // The third softkey also has the ice face: to craze it, then to call it done.
-      key: ({ ship }) => (thirdKey(ship) === "despin" ? "G" : "4"),
+      key: ({ ship }) => (thirdKey(ship) === "despin" ? "despin" : "craze"),
       label: ({ ship }) => ({ done: "DONE", craze: "CRAZE", despin: "DESPIN" })[thirdKey(ship)],
       state: ({ ship }) => {
         const does = thirdKey(ship);
@@ -115,7 +116,7 @@ export const SOFTKEYS: Record<Seat, readonly Softkey[]> = {
       },
     },
     {
-      key: () => "V",
+      key: () => "camera",
       label: () => "CAMERA",
       state: () => "off",
       control: { label: "Next camera", press: () => ({ kind: "nextCamera" }) },

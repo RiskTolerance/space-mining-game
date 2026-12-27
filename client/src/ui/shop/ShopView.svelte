@@ -1,5 +1,6 @@
 <script lang="ts">
   import { heldRepairs } from "../../game/shop";
+  import { keyLabel, KEYS } from "../../input/key-map";
   import Key from "../Key.svelte";
   import type {
     CampaignState,
@@ -86,7 +87,7 @@
     else if (e.repeat) return;
     else if (e.code === "KeyE") detail?.press();
     else if (e.code === "KeyG") vote?.press();
-    else if (e.code === "KeyU") onclose();
+    else if (e.code === KEYS.shop) onclose();
     else return;
     e.preventDefault();
   }
@@ -106,7 +107,7 @@
       {/if}
     </p>
     <button type="button" class="cursor-pointer label text-dim hover:text-ink" onclick={onclose}>
-      <Key label="U" /> close
+      <Key label={keyLabel("shop")} /> close
     </button>
   </header>
 

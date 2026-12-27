@@ -4,6 +4,7 @@ import { formatDays, LINE_INFO } from "../../game/board";
 import { dronesIdle, formatIce, looseIce } from "../../game/harvest";
 import { formatTonnes, RESOURCE_INFO } from "../../game/resources";
 import { atWork } from "../../game/session";
+import { keyLabel } from "../../input/key-map";
 import type { BoardLine } from "../../net/protocol/BoardLine";
 import type { Seat } from "../../net/protocol/Seat";
 import type { CrazeCheck } from "../../net/protocol/CrazeCheck";
@@ -62,7 +63,8 @@ export function drawMain(d: Drawing, data: CabData, seat: Seat, keys: readonly n
   const working = atWork(data.s);
   SOFTKEYS[seat].forEach((key, i) => {
     const state = working ? key.state(data) : "blocked";
-    softkey(d, `${key.label(data)}  ${key.key(data)}`, state, keys[i] ?? 0);
+    const printed = keyLabel(key.key(data)).toUpperCase();
+    softkey(d, `${key.label(data)}  ${printed}`, state, keys[i] ?? 0);
   });
 }
 
@@ -538,7 +540,7 @@ function despin(d: Drawing, { ship, s }: CabData): void {
   }
 }
 
-/** The blocks a scan offers, to be picked with 1, 2 and 3, and under them an ice face, with 4. */
+/** The blocks a scan offers, each with the key that picks it, and under them an ice face, with its own. */
 function blocks(d: Drawing, data: CabData): void {
   const { scan } = data.s;
   if (!scan) return;
@@ -574,7 +576,7 @@ function blocks(d: Drawing, data: CabData): void {
   }
   scan.blocks.slice(0, 3).forEach((block, i) => {
     const y = TOP + 30 + i * pitch;
-    keyBox(d, String(i + 1), y, tall, INK.dim);
+    keyBox(d, keyLabel(BLOCK_KEYS[i]!), y, tall, INK.dim);
     const amounts = [
       [formatTonnes(block.tonnes), "t"],
       [`×${block.grade.toFixed(2)}`, ""],
@@ -590,6 +592,9 @@ function blocks(d: Drawing, data: CabData): void {
   if (check) crazeRow(d, check, left, TOP + 30 + 3 * pitch);
 }
 
+/** The keys that pick each of the three blocks. */
+const BLOCK_KEYS = ["block1", "block2", "block3"] as const;
+
 /** The key that picks a row of the blocks' page, in a box `tall` high. */
 function keyBox(d: Drawing, key: string, y: number, tall: number, color: string): void {
   const box = [MARGIN, y, MARGIN + 36, y, MARGIN + 36, y + tall, MARGIN, y + tall];
@@ -603,7 +608,7 @@ function crazeRow(d: Drawing, check: CrazeCheck, left: number | null, y: number)
   const ready = check === "ready";
   const right = d.width - MARGIN;
   const { color } = RESOURCE_INFO.ice;
-  if (ready) keyBox(d, "4", y, 44, color);
+  if (ready) keyBox(d, keyLabel("craze"), y, 44, color);
   const text = ready ? "CRAZE FOR THE DRONES" : CRAZE_CHECK[check].toUpperCase();
   const base = y + 33;
   const drawn = left === null ? 0 : d.number(String(left), "left", right, base, FACES_LEFT);
@@ -656,7 +661,7 @@ function catching(d: Drawing, { ship, s }: CabData): void {
   });
 }
 
-/** Nothing on the beam: the rock in sight, against the beam's reach. */
+/** Nothing on the beam: the rock in sight, against the reach of the scanners. */
 function search(d: Drawing, { target, s }: CabData): void {
   const reach = target?.reach ?? s.rules?.beamRange ?? 100;
   if (!target) {

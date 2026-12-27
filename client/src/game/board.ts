@@ -1,3 +1,4 @@
+import { keyLabel } from "../input/key-map";
 import type { DepartureState } from "../net/protocol/DepartureState";
 import type { Hold } from "../net/protocol/Hold";
 import type { Line } from "../net/protocol/Line";
@@ -141,11 +142,14 @@ export function voteCall(
   const renew =
     votes.newExpedition.length > 0 && `${names(votes.newExpedition)} chose a new expedition`;
   const start = votes.start.length > 0 && `${names(votes.start)} voted to start`;
-  if ((wait || leave) && renew) return "Votes on the board and in the shop · B and U";
-  if (wait && leave) return "Votes to wait and to leave · B to vote";
-  if (wait || leave) return `${wait || leave} · B to vote`;
+  const [boardKey, shopKey] = [keyLabel("board"), keyLabel("shop")];
+  if ((wait || leave) && renew) {
+    return `Votes on the board and in the shop · ${boardKey} and ${shopKey}`;
+  }
+  if (wait && leave) return `Votes to wait and to leave · ${boardKey} to vote`;
+  if (wait || leave) return `${wait || leave} · ${boardKey} to vote`;
   // The shop shows both of its votes side by side.
-  if (renew || start) return `${renew || start} · U to vote`;
+  if (renew || start) return `${renew || start} · ${shopKey} to vote`;
   return null;
 }
 

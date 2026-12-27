@@ -1,3 +1,4 @@
+import { keyLabel } from "../input/key-map";
 import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
 import type { Regime } from "../net/protocol/Regime";
@@ -98,7 +99,7 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
           foot: c.blocked
             ? pausedWord(c)
             : enough
-              ? "4 · DONE"
+              ? `${keyLabel("craze")} · DONE`
               : `NEEDS ${Math.round(least * 100)} %`,
           tone: c.blocked ? "caution" : enough ? "nominal" : "ink",
         },
@@ -134,7 +135,7 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
         right: {
           label: "BLOCK",
           ...distance(c.standoff),
-          foot: move ? "MOVE ROUND" : c.auto ? "AUTO" : "AIM · SPACE",
+          foot: move ? "MOVE ROUND" : c.auto ? "AUTO" : `AIM · ${keyLabel("fire").toUpperCase()}`,
           tone: move ? "caution" : "ink",
         },
       };
@@ -173,7 +174,13 @@ function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
   const check = ship.cutting.crazeCheck;
   if (scan.blocks.length > 0 || !check) {
     const value = String(scan.blocks.length);
-    return { label: "BLOCKS", value, unit: "", foot: "KEYS 1 TO 3", tone: "ink" };
+    return {
+      label: "BLOCKS",
+      value,
+      unit: "",
+      foot: `KEYS ${keyLabel("block1")} TO ${keyLabel("block3")}`,
+      tone: "ink",
+    };
   }
   const left = rock?.asteroid.id === scan.rock ? String(rock.asteroid.facesLeft) : "–";
   const tone = check === "ready" ? "nominal" : "ink";
@@ -185,7 +192,7 @@ function crazeLine({ s, ship, tasks, seat }: CabData): Readouts["craze"] {
   const c = ship.cutting;
   const task = tasks[seat];
   if (task === "blocks" && s.scan?.blocks.length && c.crazeCheck === "ready") {
-    return { text: "4 CRAZES THE WHOLE FACE", tone: "nominal" };
+    return { text: `${keyLabel("craze")} CRAZES THE WHOLE FACE`, tone: "nominal" };
   }
   if (!c.craze || (task !== "craze" && task !== "station")) return null;
   const { water, bursts } = c.craze;

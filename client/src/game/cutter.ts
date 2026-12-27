@@ -1,5 +1,6 @@
 import { Vector3 } from "three";
 
+import { KEYS } from "../input/key-map";
 import type { Keyboard } from "../input/keyboard";
 import type { CutterLimits } from "../net/protocol/CutterLimits";
 import type { CrazeState } from "../net/protocol/CrazeState";
@@ -60,22 +61,22 @@ export class CutterInput {
   }
 
   /**
-   * Nudges the settings from held keys over `dt` seconds: W/S power, A/D
-   * sweep, Q/E spot (Q tighter), and `wheel` notches of focus (positive
-   * focuses further out).
+   * Nudges the power, the sweep and the spot from held keys over `dt` seconds,
+   * and the focus by `wheel` notches (positive focuses further out).
    */
   adjust(keys: Keyboard, dt: number, wheel: number, limits: CutterLimits): void {
     const clamp = (v: number, [lo, hi]: readonly [number, number]) => Math.min(Math.max(v, lo), hi);
-    this.power = clamp(this.power + keys.axis("KeyS", "KeyW") * POWER_RATE * limits.power * dt, [
-      0,
-      limits.power,
-    ]);
+    this.power = clamp(
+      this.power + keys.axis(KEYS.powerDown, KEYS.powerUp) * POWER_RATE * limits.power * dt,
+      [0, limits.power],
+    );
     this.sweep = clamp(
-      this.sweep * Math.exp(keys.axis("KeyA", "KeyD") * SWEEP_RATE * dt),
+      this.sweep * Math.exp(keys.axis(KEYS.sweepSlower, KEYS.sweepFaster) * SWEEP_RATE * dt),
       limits.sweep,
     );
     this.spot = clamp(
-      Math.max(this.spot, MIN_SPOT) * Math.exp(keys.axis("KeyQ", "KeyE") * SPOT_RATE * dt),
+      Math.max(this.spot, MIN_SPOT) *
+        Math.exp(keys.axis(KEYS.spotTighter, KEYS.spotWider) * SPOT_RATE * dt),
       [Math.max(limits.spot[0], MIN_SPOT), limits.spot[1]],
     );
     this.focus = clamp(this.focus + wheel * FOCUS_STEP, limits.focus);

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { screenSystem } from "../game/system-controls";
+  import { keyLabel, KEYS } from "../input/key-map";
   import { screenPanel } from "./screen-panels";
   import type { FocusView, Ui } from "./state.svelte";
   import { clickWithoutFocus, panelKey } from "./systems/keys";
@@ -22,7 +23,7 @@
   const refusal = $derived(system && ui.systems.refusal);
 
   function onkeydown(e: KeyboardEvent) {
-    if (front && system && panelKey(e) === "KeyR") ui.act({ kind: "openSystem", system });
+    if (front && system && panelKey(e) === KEYS.systems) ui.act({ kind: "openSystem", system });
   }
 </script>
 
@@ -67,7 +68,7 @@
         class="cursor-pointer px-2 py-1 label text-dim hover:text-ink"
         onclick={() => ui.act({ kind: "openSystem", system })}
       >
-        <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">R</kbd>
+        <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">{keyLabel("systems")}</kbd>
         everything on {SYSTEM_NAMES[system]}
       </button>
     {/if}
@@ -76,7 +77,8 @@
       class="cursor-pointer px-2 py-1 label text-dim hover:text-ink"
       onclick={() => ui.act({ kind: "leaveScreen" })}
     >
-      <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">Esc</kbd> back to your seat
+      <kbd class="mr-1 border border-faint px-1 font-mono text-[10px]">{keyLabel("back")}</kbd> back to
+      your seat
     </button>
   </div>
 {/if}

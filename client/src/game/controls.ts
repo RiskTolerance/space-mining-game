@@ -1,5 +1,6 @@
 import { Vector3 } from "three";
 
+import { KEYS } from "../input/key-map";
 import { boostHeld, firingHeld, type Keyboard, movementAxes } from "../input/keyboard";
 import type { Vec3 } from "../net/protocol/Vec3";
 import type { UiAction } from "../ui/actions";
@@ -29,26 +30,26 @@ export interface Intent {
  * beam's trigger and knobs) are read in `fly` and `cut`.
  */
 const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
-  Escape: { kind: "back" },
-  Backquote: { kind: "toggleDebug" },
-  Tab: { kind: "switchSeat" },
-  KeyT: { kind: "changeTug" },
-  KeyX: { kind: "assist" },
-  KeyL: { kind: "launch" },
-  KeyB: { kind: "openPanel", panel: "board" },
-  KeyU: { kind: "openPanel", panel: "shop" },
-  KeyF: { kind: "scan" },
-  Digit1: { kind: "cutBlock", block: 0 },
-  Digit2: { kind: "cutBlock", block: 1 },
-  Digit3: { kind: "cutBlock", block: 2 },
-  Digit4: { kind: "craze" },
-  KeyC: { kind: "autoCutter" },
-  Backspace: { kind: "stopCut" },
-  KeyG: { kind: "despin" },
-  KeyV: { kind: "nextCamera" },
-  KeyN: { kind: "cabinLights" },
-  KeyH: { kind: "help" },
-  KeyR: { kind: "openSystem", system: null },
+  [KEYS.back]: { kind: "back" },
+  [KEYS.debug]: { kind: "toggleDebug" },
+  [KEYS.switchSeat]: { kind: "switchSeat" },
+  [KEYS.changeTug]: { kind: "changeTug" },
+  [KEYS.assist]: { kind: "assist" },
+  [KEYS.launch]: { kind: "launch" },
+  [KEYS.board]: { kind: "openPanel", panel: "board" },
+  [KEYS.shop]: { kind: "openPanel", panel: "shop" },
+  [KEYS.scan]: { kind: "scan" },
+  [KEYS.block1]: { kind: "cutBlock", block: 0 },
+  [KEYS.block2]: { kind: "cutBlock", block: 1 },
+  [KEYS.block3]: { kind: "cutBlock", block: 2 },
+  [KEYS.craze]: { kind: "craze" },
+  [KEYS.autoCutter]: { kind: "autoCutter" },
+  [KEYS.stopCut]: { kind: "stopCut" },
+  [KEYS.despin]: { kind: "despin" },
+  [KEYS.camera]: { kind: "nextCamera" },
+  [KEYS.lights]: { kind: "cabinLights" },
+  [KEYS.help]: { kind: "help" },
+  [KEYS.systems]: { kind: "openSystem", system: null },
 };
 
 /**
@@ -124,7 +125,7 @@ export class Controls {
   fly(now: number, { me, flying, flies, canPilot, canCut }: Situation): void {
     const { thrust, aim } = this.intent;
     const fly = flying && flies;
-    // Thrust is relative to where you look, not to the tug: W burns toward
+    // Thrust is relative to where you look, not to the tug: ahead burns toward
     // your line of sight, and the nose swings round onto it. A look at the
     // cab's screens doesn't count (see Course).
     if (fly) movementAxes(this.keys, thrust).applyQuaternion(this.course.direction);

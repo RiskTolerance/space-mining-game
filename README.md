@@ -53,12 +53,15 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 | **Space**   | Fire the beam; on a freed block, despin pulses where you look (cutter)          |
 | **C**       | Auto-cutter on/off (on by default when you're alone in a tug)                   |
 | **G**       | Despin the free block nearest the deck (cutter)                                 |
-| **⌫**       | Stop the cut (cutter)                                                           |
+| **Bksp**    | Stop the cut (cutter)                                                           |
 | **W / S**   | In the cutter seat: beam power                                                  |
 | **A / D**   | In the cutter seat: sweep speed                                                 |
 | **Q / E**   | In the cutter seat: spot size (Q tighter)                                       |
 | Wheel       | In the cutter seat: focus distance                                              |
 | **R**       | The tug's systems: warnings, gauges and repairs (each panel shows its own keys) |
+| **H**       | The next camera on your Camera screen                                           |
+| **N**       | The cabin's lights up or down                                                   |
+| **K**       | Show or hide the list of keys                                                   |
 | **Tab**     | Switch seats in your tug (swaps with whoever sits there)                        |
 | **T**       | Change tug: take a free seat in the other one, at the Meridian                  |
 | `` ` ``     | Debug overlay                                                                   |

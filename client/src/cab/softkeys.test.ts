@@ -10,14 +10,14 @@ describe("the softkeys", () => {
   it("offer to scan, then to stop, with the key that does the same", () => {
     const looking = cab({ seat: "cutter", target: rock(50) });
     expect([job!.key(looking), job!.label(looking), job!.state(looking)]).toEqual([
-      "F",
+      "scan",
       "SCAN",
       "off",
     ]);
     expect(job!.control.press(looking.s)).toEqual({ kind: "scan" });
     const cutting = cab({ seat: "cutter", cutting: { mode: "kerf" } });
     expect([job!.key(cutting), job!.label(cutting), job!.state(cutting)]).toEqual([
-      "BKSP",
+      "stopCut",
       "STOP",
       "on",
     ]);
@@ -47,15 +47,25 @@ describe("the softkeys", () => {
       target: iceRock(48),
       cutting: { crazeCheck: "ready" },
     };
-    expect(shows(ready)).toEqual(["4", "CRAZE", "off", "craze"]);
+    expect(shows(ready)).toEqual(["craze", "CRAZE", "off", "craze"]);
     // A freed block near the deck comes first.
-    expect(shows({ ...ready, ship: { catch: BLOCK } })).toEqual(["G", "DESPIN", "off", "despin"]);
-    expect(shows({ cutting: { crazeCheck: "taken" } })).toEqual(["G", "DESPIN", "blocked", null]);
+    expect(shows({ ...ready, ship: { catch: BLOCK } })).toEqual([
+      "despin",
+      "DESPIN",
+      "off",
+      "despin",
+    ]);
+    expect(shows({ cutting: { crazeCheck: "taken" } })).toEqual([
+      "despin",
+      "DESPIN",
+      "blocked",
+      null,
+    ]);
     const crazing = (water: number): TugLike => ({
       cutting: { mode: "crazing", craze: { ...CRAZE, water } },
     });
-    expect(shows(crazing(0))).toEqual(["4", "DONE", "blocked", null]);
-    expect(shows(crazing(3500))).toEqual(["4", "DONE", "on", "craze"]);
+    expect(shows(crazing(0))).toEqual(["craze", "DONE", "blocked", null]);
+    expect(shows(crazing(3500))).toEqual(["craze", "DONE", "on", "craze"]);
   });
 
   it("move for whoever works them, on either tug", () => {

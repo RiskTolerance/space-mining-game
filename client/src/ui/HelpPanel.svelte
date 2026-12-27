@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keyLabel, keyLabels } from "../input/key-map";
   import Key from "./Key.svelte";
   import type { Seat } from "./state.svelte";
 
@@ -27,37 +28,40 @@
 
   const LOOK: Control[] = [{ keys: ["mouse"], action: "look around · click to take the mouse" }];
   const FLY: Control[] = [
-    { keys: ["W A S D", "Q E"], action: "thrust · toward where you look" },
-    { keys: ["Shift"], action: "burn" },
-    { keys: ["X"], action: "flight assist" },
+    {
+      keys: [keyLabels("ahead", "left", "astern", "right"), keyLabels("down", "up")],
+      action: "thrust · toward where you look",
+    },
+    { keys: [keyLabel("burn")], action: "burn" },
+    { keys: [keyLabel("assist")], action: "flight assist" },
   ];
   const CAB: Control[] = [
     { keys: ["click"], action: "work the switch or screen you look at" },
-    { keys: ["V"], action: "next camera" },
-    { keys: ["N"], action: "cabin lights" },
+    { keys: [keyLabel("camera")], action: "next camera" },
+    { keys: [keyLabel("lights")], action: "cabin lights" },
   ];
-  const LAUNCH: Control = { keys: ["L"], action: "launch from the bay" };
-  const BOARD: Control = { keys: ["B"], action: "departure board · wait or leave" };
-  const SHOP: Control = { keys: ["U"], action: "shop · research · spare parts" };
+  const LAUNCH: Control = { keys: [keyLabel("launch")], action: "launch from the bay" };
+  const BOARD: Control = { keys: [keyLabel("board")], action: "departure board · wait or leave" };
+  const SHOP: Control = { keys: [keyLabel("shop")], action: "shop · research · spare parts" };
   // The Beam screen lists the beam's own keys once the cutter works by hand.
   const CUT: Control[] = [
-    { keys: ["F"], action: "scan the rock you look at" },
-    { keys: ["1 2 3"], action: "cut a block" },
-    { keys: ["4"], action: "craze an ice face · call it done" },
-    { keys: ["Space"], action: "fire the beam · despin pulses" },
-    { keys: ["C"], action: "auto-cutter on or off" },
-    { keys: ["G"], action: "despin the nearest block" },
-    { keys: ["⌫"], action: "stop the cut" },
+    { keys: [keyLabel("scan")], action: "scan the rock you look at" },
+    { keys: [keyLabels("block1", "block2", "block3")], action: "cut a block" },
+    { keys: [keyLabel("craze")], action: "craze an ice face · call it done" },
+    { keys: [keyLabel("fire")], action: "fire the beam · despin pulses" },
+    { keys: [keyLabel("autoCutter")], action: "auto-cutter on or off" },
+    { keys: [keyLabel("despin")], action: "despin the nearest block" },
+    { keys: [keyLabel("stopCut")], action: "stop the cut" },
   ];
   const SWITCH: Record<Seat, Control> = {
-    pilot: { keys: ["Tab"], action: "switch seat · to cut" },
-    cutter: { keys: ["Tab"], action: "switch seat · to fly" },
+    pilot: { keys: [keyLabel("switchSeat")], action: "switch seat · to cut" },
+    cutter: { keys: [keyLabel("switchSeat")], action: "switch seat · to fly" },
   };
   const CREW: Control[] = [
-    { keys: ["R"], action: "tug systems · repairs" },
-    { keys: ["T"], action: "change tug · at the Meridian" },
-    { keys: ["Esc"], action: "free the mouse · settings" },
-    { keys: ["H"], action: "show or hide this list" },
+    { keys: [keyLabel("systems")], action: "tug systems · repairs" },
+    { keys: [keyLabel("changeTug")], action: "change tug · at the Meridian" },
+    { keys: [keyLabel("back")], action: "free the mouse · settings" },
+    { keys: [keyLabel("help")], action: "show or hide this list" },
   ];
 
   const list = $derived(

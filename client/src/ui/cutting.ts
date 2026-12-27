@@ -1,3 +1,4 @@
+import { keyLabel } from "../input/key-map";
 import type { Blocked, CrazeCheck, CutterState, Regime } from "./state.svelte";
 
 /** The catch readouts, and the bracket on a free block, show once a block is this close to the deck, m. */
@@ -17,7 +18,7 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
     cutter: "Spot out of reach · your pilot closes in",
   },
   outOfArc: {
-    pilot: "The face is behind the beam director · look at it and tap W",
+    pilot: `The face is behind the beam director · look at it and tap ${keyLabel("ahead")}`,
     cutter: "The face is behind the beam director · your pilot turns the nose",
   },
   rockSpent: { pilot: "Nothing left to cut here", cutter: "Nothing left to cut here" },
@@ -40,13 +41,13 @@ export const CRAZE_CHECK: Record<CrazeCheck, string> = {
   ready: "Craze the whole face · loose ice for the drones",
   noDrones: "The Meridian has no ice drones at this stop",
   noFacesLeft: "Every face of this rock is cracked",
-  alreadyCracked: "This face is cracked · F scans another side",
+  alreadyCracked: `This face is cracked · ${keyLabel("scan")} scans another side`,
   taken: "The other tug is crazing this face",
 };
 
 /** The same in a word or two, for the windscreen. */
 export const CRAZE_SHORT: Record<CrazeCheck, string> = {
-  ready: "4 CRAZES",
+  ready: `${keyLabel("craze")} CRAZES`,
   noDrones: "NO DRONES",
   noFacesLeft: "ALL CRACKED",
   alreadyCracked: "CRACKED",
@@ -55,7 +56,7 @@ export const CRAZE_SHORT: Record<CrazeCheck, string> = {
 
 /** What the beam is doing to the face: a word, and what to do about it. */
 export const REGIME: Record<Regime, { word: string; cue: string; tone: Tone }> = {
-  off: { word: "Beam off", cue: "Hold Space to fire", tone: "idle" },
+  off: { word: "Beam off", cue: `Hold ${keyLabel("fire")} to fire`, tone: "idle" },
   outOfRange: { word: "Out of range", cue: "The spot is past the beam's reach", tone: "caution" },
   soak: {
     word: "Soak",

@@ -5,6 +5,7 @@ import { formatTonnes, RESOURCE_INFO, RESOURCES } from "../../game/resources";
 import type { DronePhase } from "../../net/protocol/DronePhase";
 import type { Line } from "../../net/protocol/Line";
 import type { Resource } from "../../net/protocol/Resource";
+import { keyLabels } from "../../input/key-map";
 import type { ScanState } from "../../net/protocol/ScanState";
 import { formatPower, formatSize, formatSweep, formatWhole, logShare } from "../../ui/cutting";
 import type { CabData } from "../cab-data";
@@ -188,9 +189,14 @@ export function drawBeam(d: Drawing, { ship, s, seat }: CabData): void {
   const hands = !c.auto && seat === "cutter";
   const log = (value: number, [lo, hi]: readonly [number, number]) => logShare(value, lo, hi);
   const rows = [
-    ["POWER", "W S", formatPower(c.power), c.power / limits.power],
-    ["SWEEP", "A D", formatSweep(c.sweep), log(c.sweep, limits.sweep)],
-    ["SPOT", "Q E", formatSize(c.spot), log(c.spot, limits.spot)],
+    ["POWER", keyLabels("powerUp", "powerDown"), formatPower(c.power), c.power / limits.power],
+    [
+      "SWEEP",
+      keyLabels("sweepSlower", "sweepFaster"),
+      formatSweep(c.sweep),
+      log(c.sweep, limits.sweep),
+    ],
+    ["SPOT", keyLabels("spotTighter", "spotWider"), formatSize(c.spot), log(c.spot, limits.spot)],
     ["FOCUS", "WHEEL", `${c.focus.toFixed(0)} m`, log(c.focus, limits.focus)],
   ] as const;
   rows.forEach(([label, keys, value, share], i) => {
