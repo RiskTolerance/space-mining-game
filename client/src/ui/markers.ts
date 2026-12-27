@@ -250,18 +250,23 @@ function bracket(view: View, input: MarkerInput, onCab: OnCab): MarkerView["brac
   };
 }
 
-function block(view: View, { block: b }: MarkerInput): MarkerView["block"] {
+function block(view: View, input: MarkerInput): MarkerView["block"] {
+  const { block: b } = input;
   if (!b) return null;
   const p = view.project(b.position);
   if (p.behind) return null;
   const info = RESOURCE_INFO[b.resource];
+  const size = Math.max(view.projectedRadius(b.position, b.radius) * 2.2, 26);
+  const label = `${info.name} block · ${formatTonnes(b.mass)} t`;
+  const over = p.y - size / 2 - 6 - LINE;
   return {
     x: p.x,
     y: p.y,
-    size: Math.max(view.projectedRadius(b.position, b.radius) * 2.2, 26),
+    size,
     color: info.color,
     state: b.despinning ? "despin" : b.check === "ready" ? "ready" : "free",
-    label: `${info.name} block · ${formatTonnes(b.mass)} t`,
+    label,
+    top: placeWords(view, p.x, over, [label], kerfOn(input), besideReadouts),
   };
 }
 

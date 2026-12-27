@@ -42,7 +42,7 @@ export class Cab {
   }
 
   /**
-   * Once a frame, after `View.sync`: updates `ui.aimed` and `ui.focus`. The
+   * Once a frame, after `View.sync`: updates `ui.aimed`, `ui.aimedScreen` and `ui.focus`. The
    * reticle aims while the mouse is captured, and `cursor`, the free mouse
    * over the view, while the view is on a screen.
    */
@@ -60,6 +60,8 @@ export class Cab {
     if (this.view.canvas.style.cursor !== style) this.view.canvas.style.cursor = style;
     this.view.lightPart(aimed?.name ?? null, aimed?.blocked === null);
     if (!sameControl(aimed, this.ui.aimed)) this.ui.aimed = aimed;
+    const over = aimed && !onScreen && s.me ? this.view.screenOver(aimed.name, s.me.seat) : null;
+    if (over !== this.ui.aimedScreen) this.ui.aimedScreen = over;
   }
 
   /** A click on the view: works the control under the reticle or the mouse, if any. */

@@ -31,6 +31,7 @@ import type { CameraAnchor, Model } from "./models";
 import { chosenWorld, Planet } from "./planet";
 import { type LightingQuality, PostProcess } from "./post";
 import { createRockTextures } from "./rock-textures";
+import type { ScreenOver } from "./screen-plane";
 import { ShipRenderer } from "./ships";
 import { Sky } from "./sky";
 import type { Switches } from "./switches";
@@ -552,6 +553,12 @@ export class View {
    */
   aimedPart(cursor: THREE.Vector2 | null): string | null {
     return this.seated ? this.cab.aimedPart(cursor) : null;
+  }
+
+  /** Where the screen named `name` is over the view; null for any other part. */
+  screenOver(name: string, seat: Seat): ScreenOver | null {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    return this.seated ? this.cab.screenOver(name, seat, clientWidth, clientHeight) : null;
   }
 
   /** Lights the cab part named `name`, or none; `ready` is whether it can be used. */

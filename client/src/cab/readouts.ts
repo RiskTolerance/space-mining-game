@@ -38,8 +38,11 @@ export interface KerfStretch {
 export interface Readouts {
   left: Readout | null;
   right: Readout | null;
-  /** Where the berth's way in lies from the crosshair, m, and those numbers in words. */
-  alignment: { right: number; up: number; lined: boolean; text: string } | null;
+  /**
+   * Where the berth's way in lies from the crosshair, m, and those numbers in
+   * words, or what to turn toward the bay before they mean anything (`off` is null).
+   */
+  alignment: { off: { right: number; up: number } | null; lined: boolean; text: string } | null;
   kerf: { stretches: KerfStretch[]; at: number; text: string } | null;
   /** What crazing an ice face has come to, or that the scanned face can be crazed. */
   craze: { text: string; tone: Tone } | null;
@@ -131,7 +134,7 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
       return {
         left: {
           label: "SPIN",
-          value: c.spin.toFixed(2),
+          value: c.spin.toFixed(c.spin < 10 ? 2 : 1),
           unit: "rad/s",
           foot: `NEXT ${c.spinAfterPulse.toFixed(2)}`,
           tone: c.spinAfterPulse < c.spin - 1e-3 ? "nominal" : "caution",
@@ -318,19 +321,31 @@ function target({ s, target: rock, approach }: CabData): Readout | null {
   };
 }
 
+/**
+ * Which way to move, and how many whole metres, from `metres` off the spot
+ * into the band `lo` to `hi`; null inside the band. The windscreen, Main and
+ * the status line all take the move from here, so they agree.
+ */
+export function moveInto(
+  [lo, hi]: readonly [number, number],
+  metres: number,
+): { way: "back" | "close"; metres: string } | null {
+  if (metres < lo) return { way: "back", metres: Math.max(lo - metres, 1).toFixed(0) };
+  if (metres > hi) return { way: "close", metres: Math.max(metres - hi, 1).toFixed(0) };
+  return null;
+}
+
 /** The distance to a face against the band the cut needs held. */
-function standoff(label: string, metres: number, [lo, hi]: readonly [number, number]): Readout {
-  const foot =
-    metres < lo
-      ? `BACK ${Math.max(lo - metres, 1).toFixed(0)} m`
-      : metres > hi
-        ? `CLOSE ${Math.max(metres - hi, 1).toFixed(0)} m`
-        : `HOLD ${lo.toFixed(0)}–${hi.toFixed(0)}`;
+function standoff(label: string, metres: number, band: readonly [number, number]): Readout {
+  const move = moveInto(band, metres);
+  const [lo, hi] = band;
   return {
     label,
     ...distance(metres),
-    foot,
-    tone: metres < lo || metres > hi ? "caution" : "nominal",
+    foot: move
+      ? `${move.way === "back" ? "BACK" : "CLOSE"} ${move.metres} m`
+      : `HOLD ${lo.toFixed(0)}–${hi.toFixed(0)}`,
+    tone: move ? "caution" : "nominal",
   };
 }
 
@@ -342,7 +357,14 @@ export function holdBand(c: CutterState): [number, number] {
   return tight ? c.focalBand : c.band;
 }
 
-function alignment({ right, up }: Approach): Readouts["alignment"] {
+/** What a pilot does first about a nose or a view that lies across the way in, in two short lines. */
+export const TURN_IN: Record<NonNullable<Approach["across"]>, readonly [string, string]> = {
+  nose: ["POINT THE NOSE", "UP THE BAY"],
+  view: ["LOOK", "UP THE BAY"],
+};
+
+function alignment({ right, up, across: astray }: Approach): Readouts["alignment"] {
+  if (astray) return { off: null, lined: false, text: TURN_IN[astray].join(" ") };
   const across = Math.abs(right);
   const along = Math.abs(up);
   const metres = (m: number) => (m < 10 ? m.toFixed(1) : m.toFixed(0));
@@ -351,8 +373,7 @@ function alignment({ right, up }: Approach): Readouts["alignment"] {
     along >= 0.5 && `${metres(along)} m ${up > 0 ? "UP" : "DOWN"}`,
   ].filter(Boolean);
   return {
-    right,
-    up,
+    off: { right, up },
     lined: Math.hypot(right, up) <= LINED_UP,
     text: words.length > 0 ? words.join(" · ") : "LINED UP",
   };

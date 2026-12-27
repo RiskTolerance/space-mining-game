@@ -3,7 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Blocked } from "../net/protocol/Blocked";
 import { BLOCKED } from "../ui/cutting";
 import { statusOf } from "./status";
-import { cab, inbound, rock, SCAN, type TugLike } from "./testing";
+import { readoutsOf } from "./readouts";
+import { cab, inbound, rock, SCAN, situation, type TugLike } from "./testing";
 
 const REASONS = Object.keys(BLOCKED) as Blocked[];
 
@@ -35,6 +36,34 @@ describe("the line on Main", () => {
       expect(line(roll, 9).text).toMatch(/the berth catches under 5 m\/s$/);
     }
     expect(line(2).text).toMatch(/the berth catches under 5 m\/s$/);
+  });
+
+  it("has a pilot under the bay point the nose up it before anything else", () => {
+    const { ownShip } = situation();
+    ownShip!.position.set(4.4, -57, 0);
+    const level = statusOf(cab({ s: { load: 40, ownShip } }), "pilot");
+    expect(level.text).toBe("Point the nose up the bay · look up it, hold Z");
+  });
+
+  it("moves a spot out of focus the way the windscreen says, by as much", () => {
+    const at = (standoff: number, seat: "pilot" | "cutter", regime: "dross" | "soak" = "dross") => {
+      const cutting = { mode: "kerf", auto: false, firing: true, regime, standoff } as const;
+      const data = cab({
+        seat,
+        target: rock(standoff),
+        cutting: { ...cutting, focalBand: [33, 37], band: [20, 43] },
+      });
+      return [statusOf(data, seat).text, readoutsOf(data).right?.foot];
+    };
+    expect(at(32, "cutter")).toEqual(["Melt refreezes · focus nearer or back off 1 m", "BACK 1 m"]);
+    expect(at(32, "pilot")).toEqual(["Melt refreezes · back off 1 m", "BACK 1 m"]);
+    expect(at(41, "cutter", "soak")).toEqual([
+      "Too cold · focus further or close in 4 m",
+      "CLOSE 4 m",
+    ]);
+    // No focus is tight enough from past the metal's own band.
+    expect(at(55, "cutter")).toEqual(["Melt refreezes · close in 18 m", "CLOSE 18 m"]);
+    expect(at(35, "cutter")).toEqual(["▲ The melt refreezes · tighten the spot", "HOLD 33–37"]);
   });
 
   it("says how close to come to cut a face that a lidar scanned from far off", () => {

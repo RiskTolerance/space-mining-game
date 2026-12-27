@@ -5,6 +5,20 @@ import { KERF_TEXT, NUMBERS, SCALE, SCALE_TEXT, visorScale, WARNINGS } from "../
 import type { View } from "../render/view";
 import { buildMarkers, type MarkerInput, onGlass } from "./markers";
 
+const NOTHING: MarkerInput = {
+  target: null,
+  scanned: null,
+  cut: null,
+  block: null,
+  capture: null,
+  spot: null,
+  despinAim: null,
+  dock: null,
+  dockUrgent: false,
+  faces: [],
+  tugs: [],
+};
+
 describe("a mark's words", () => {
   it("leave out every line that would lie across part of the cab", () => {
     // A screen's hood fills the view from 540 down, and a post stands at 700 to 720.
@@ -38,19 +52,8 @@ describe("the words of the way home", () => {
           camera: { fov },
           cameraWorld: () => new Vector3(),
         } as unknown as View;
-        const input = {
-          target: null,
-          scanned: null,
-          cut: null,
-          block: null,
-          capture: null,
-          spot: null,
-          despinAim: null,
-          dock: { phase: "alongside", position: new Vector3(), distance: 40 },
-          dockUrgent: false,
-          faces: [],
-          tugs: [],
-        } satisfies MarkerInput;
+        const dock = { phase: "alongside", position: new Vector3(), distance: 40 } as const;
+        const input = { ...NOTHING, dock };
         const { waypoint } = buildMarkers(view, input, () => false);
         const top = waypoint!.y + waypoint!.words;
         expect(top, `${w}×${h} drawn ${drawn} tall`).toBeGreaterThanOrEqual(bottom);
@@ -79,19 +82,7 @@ describe("the tag on the other tug", () => {
       cameraWorld: () => new Vector3(0, 0, 5),
     } as unknown as View;
     const other = { tug: 1, position: new Vector3(0, 0, 22), pilot: "P2", distance: 22, ...tug };
-    const input = {
-      target: null,
-      scanned: null,
-      cut,
-      block: null,
-      capture: null,
-      spot: null,
-      despinAim: null,
-      dock: null,
-      dockUrgent: false,
-      faces: [],
-      tugs: [other],
-    } satisfies MarkerInput;
+    const input = { ...NOTHING, cut, tugs: [other] };
     return buildMarkers(view, input, () => false).tags[0]!;
   };
 
@@ -121,5 +112,39 @@ describe("the tag on the other tug", () => {
       }
     }
     expect(tag(300, 40).y).toBe(450 + 40 - 26);
+  });
+});
+
+describe("the label of a freed block", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps clear of the readouts and the warnings, however large the block looks", () => {
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 720 });
+    const scale = visorScale(720, 70);
+    const block = {
+      position: new Vector3(),
+      radius: 2,
+      resource: "iron",
+      mass: 31,
+      check: null,
+      despinning: true,
+    } as const;
+    for (let radius = 10; radius <= 120; radius += 5) {
+      const view = {
+        project: () => ({ x: 640, y: 360, behind: false }),
+        projectedRadius: () => radius,
+        renderSize: { width: 1280, height: 720 },
+        camera: { fov: 70 },
+        cameraWorld: () => new Vector3(),
+      } as unknown as View;
+      const { label, top } = buildMarkers(view, { ...NOTHING, block }, () => false).block!;
+      const half = (label.length * 6.6) / 2 / scale;
+      const at = (top - 360) / scale;
+      for (const box of [NUMBERS.left, NUMBERS.right, ...WARNINGS, SCALE, SCALE_TEXT]) {
+        const across = half > box.x && -half < box.x + box.width;
+        const over = at + 16 / scale > box.y && at < box.y + box.height;
+        expect(across && over, `${radius} px`).toBe(false);
+      }
+    }
   });
 });

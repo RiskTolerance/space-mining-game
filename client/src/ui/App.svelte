@@ -46,7 +46,7 @@
       <Markers markers={ui.markers} />
     {/if}
     {#if me && ui.panels.length === 0}
-      <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
+      <Reticle locked={ui.pointerLocked} aimed={ui.aimed} screen={ui.aimedScreen} />
     {/if}
 
     {#if showKeys}

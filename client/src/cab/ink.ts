@@ -87,7 +87,7 @@ export interface TextStyle {
   align?: Align;
   /** Extra space between letters. */
   spacing?: number;
-  /** Text wider than this is drawn smaller, down to three quarters, then squeezed. */
+  /** Text or a number wider than this is drawn smaller, down to three quarters, then squeezed. */
   maxWidth?: number;
 }
 
@@ -186,15 +186,20 @@ export class Ink implements Drawing {
    * or with `align` "right" the right edge. Returns the width of both.
    */
   number(value: string, unit: string, x: number, y: number, style: TextStyle = {}): number {
-    const { cap = 24, color, align = "left" } = style;
+    const { cap = 24, color, align = "left", maxWidth = Infinity } = style;
     const unitCap = unitCapOf(cap);
-    const gap = unit ? cap * 0.22 : 0;
-    const small: TextStyle = { cap: unitCap, font: "text", color: INK.dim };
     const unitWidth = unit ? this.measure(unit, unitCap) : 0;
-    const width = this.measure(value, cap, "number") + gap + unitWidth;
+    const full = this.measure(value, cap, "number") + (unit ? cap * 0.22 : 0) + unitWidth;
+    const fit = Math.min(maxWidth / full, 1);
+    const width = full * fit;
     const left = align === "left" ? x : align === "right" ? x - width : x - width / 2;
-    this.text(value, left, y, { cap, font: "number", color });
-    if (unit) this.text(unit, left + width - unitWidth, y, small);
+    const { ctx } = this;
+    ctx.save();
+    ctx.translate(left, y);
+    ctx.scale(fit, Math.max(fit, 0.75));
+    this.text(value, 0, 0, { cap, font: "number", color });
+    if (unit) this.text(unit, full - unitWidth, 0, { cap: unitCap, color: INK.dim });
+    ctx.restore();
     return width;
   }
 
@@ -351,9 +356,9 @@ export class Sketch implements Drawing {
 
   number(...args: Parameters<Ink["number"]>): number {
     this.add("number", args);
-    const [value, unit, , , { cap = 24 } = {}] = args;
+    const [value, unit, , , { cap = 24, maxWidth = Infinity } = {}] = args;
     const small = unit ? cap * 0.22 + this.measure(unit, unitCapOf(cap)) : 0;
-    return this.measure(value, cap, "number") + small;
+    return Math.min(this.measure(value, cap, "number") + small, maxWidth);
   }
 
   measure(body: string, cap: number, font: Font = "text", spacing = 0): number {

@@ -71,7 +71,7 @@ export const REGIME: Record<Regime, { word: string; cue: string; tone: Tone }> =
   },
   dross: {
     word: "Dross",
-    cue: "▲ The melt refreezes · tighten the spot or close in",
+    cue: "▲ The melt refreezes · tighten the spot",
     tone: "caution",
   },
   window: { word: "In the window", cue: "Hold it here", tone: "ok" },

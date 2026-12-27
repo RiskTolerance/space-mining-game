@@ -30,6 +30,12 @@ export interface Rect {
   height: number;
 }
 
+/** Where a screen is over the view from the seat, and whether it hangs over the seat's eye. */
+export interface ScreenOver {
+  rect: Rect;
+  overhead: boolean;
+}
+
 interface Face {
   /** Sum of the triangles' normals, each as long as twice its area. */
   normal: THREE.Vector3;

@@ -28,6 +28,12 @@ export interface Approach {
   /** How squarely the nose points into the bay: 1 is straight in, -1 straight out. */
   noseIn: number;
   /**
+   * What lies across the way in, the nose or else the view. Until neither
+   * does, `right` and `up` leave out most of what there is to fly, because
+   * the thrust keys push the way the pilot looks.
+   */
+  across: "nose" | "view" | null;
+  /**
    * How far the tug would roll to the right for its roof to lie the way its
    * berth holds it, rad; below 0 to the left. The berth's roof is this far
    * round from the tug's own, clockwise from the seats. Null while the tug
@@ -36,7 +42,7 @@ export interface Approach {
   roll: number | null;
 }
 
-/** An end of the tug that points within 60° of the way in points into the bay: the cosine. */
+/** An end of the tug, or a view, that points within 60° of the way in lies along it: the cosine. */
 export const POINTS_IN = 0.5;
 
 /** Below this closing speed there's no useful time to go, m/s. */
@@ -61,6 +67,8 @@ export function approachOf(
   const up = _axis.set(0, 1, 0).applyQuaternion(view);
   const [asideUp, driftUp] = [aside.dot(up), drift.dot(up)];
   const noseIn = -_axis.set(0, 0, -1).applyQuaternion(ownShip.orientation).dot(out);
+  const viewIn = -_axis.set(0, 0, -1).applyQuaternion(view).dot(out);
+  const along = Math.abs(noseIn) >= POINTS_IN;
   return {
     distance,
     closing,
@@ -70,10 +78,8 @@ export function approachOf(
     driftRight,
     driftUp,
     noseIn,
-    roll:
-      Math.abs(noseIn) < POINTS_IN
-        ? null
-        : rollToBerth(ownShip.orientation, mothership.orientation),
+    across: !along ? "nose" : Math.abs(viewIn) < POINTS_IN ? "view" : null,
+    roll: along ? rollToBerth(ownShip.orientation, mothership.orientation) : null,
   };
 }
 

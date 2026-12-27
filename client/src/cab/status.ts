@@ -3,11 +3,13 @@ import { dronesIdle } from "../game/harvest";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import { keyLabel } from "../input/key-map";
 import type { Blocked } from "../net/protocol/Blocked";
+import type { CutterState } from "../net/protocol/CutterState";
 import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
+import { POINTS_IN } from "./approach";
 import type { CabData } from "./cab-data";
-import { inBeam, onScanned, ROOF_LINED_UP, type Tone } from "./readouts";
+import { holdBand, inBeam, moveInto, onScanned, ROOF_LINED_UP, type Tone } from "./readouts";
 
 export interface Status {
   text: string;
@@ -40,6 +42,22 @@ function blockedText(blocked: Blocked, flies: boolean, alone: boolean): string {
   const words = BLOCKED[blocked];
   if (flies) return words.pilot;
   return alone ? (words.alone ?? words.cutter) : words.cutter;
+}
+
+/**
+ * What to do about a beam that is too weak because its spot is out of focus:
+ * the tug moves the way the windscreen says, or a hand in the cutter's seat
+ * (`focuses`) brings the focus to the tug. Null while the standoff is right.
+ */
+function refocus(c: CutterState, focuses: boolean): string | null {
+  const move = moveInto(holdBand(c), c.standoff);
+  if (!move || (c.regime !== "dross" && c.regime !== "soak")) return null;
+  const wrong = c.regime === "dross" ? "Melt refreezes" : "Too cold";
+  const [way, focus] =
+    move.way === "back" ? ["back off", "focus nearer"] : ["close in", "focus further"];
+  // Past the material's own band no focus is tight enough.
+  const either = focuses && moveInto(c.band, c.standoff) === null;
+  return `${wrong} · ${either ? `${focus} or ` : ""}${way} ${move.metres} m`;
 }
 
 /** The one line on `seat`'s Main screen that tells its crew what to do next. */
@@ -78,7 +96,11 @@ export function statusOf(data: CabData, seat: Seat): Status {
   }
   if (tasks[seat] === "docking" && approach) {
     const limit = rules?.berthSpeed ?? 5;
-    const { closing, roll } = approach;
+    const { closing, noseIn, roll } = approach;
+    if (noseIn < POINTS_IN) {
+      const text = `Point the nose up the bay · look up it, hold ${keyLabel("turn")}`;
+      return { text, tone: "ink" };
+    }
     // The berth takes a tug at any roll, so its speed comes first.
     if (closing <= limit && roll !== null && Math.abs(roll) > ROOF_LINED_UP) {
       const keys = `${keyLabel("rollLeft")} or ${keyLabel("rollRight")}`;
@@ -92,8 +114,9 @@ export function statusOf(data: CabData, seat: Seat): Status {
   if (c.mode === "kerf") {
     if (c.blocked) return { text: blockedText(c.blocked, flies, alone), tone: "caution" };
     if (!cutter) return { text: "Your cutter is cutting · hold the tug here", tone: "ink" };
-    const auto = c.auto ? "The auto-cutter holds the window" : REGIME[c.regime].cue;
-    return { text: auto, tone: c.regime === "window" ? "ink" : "caution" };
+    const cue = refocus(c, !flies) ?? REGIME[c.regime].cue;
+    const text = c.auto ? "The auto-cutter holds the window" : cue;
+    return { text, tone: c.regime === "window" ? "ink" : "caution" };
   }
   if (c.mode === "crazing") {
     if (c.blocked) return { text: blockedText(c.blocked, flies, alone), tone: "caution" };

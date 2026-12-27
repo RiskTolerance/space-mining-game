@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Quaternion, Vector3 } from "three";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type Readout, readoutsOf, timeToGo } from "./readouts";
@@ -10,12 +10,18 @@ const sides = (like: TugLike) => {
 };
 const words = (r: Readout | null | undefined) => r && [r.label, r.value, r.unit, r.foot, r.tone];
 
-/** On the way in, `metres` below the berth and `aside` metres off the line, at `speed`. */
+const UP_THE_BAY = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+
+/**
+ * On the way in, `metres` below the berth and `aside` metres off the line, at
+ * `speed`. The nose and the pilot's view point up the bay.
+ */
 function homeward(metres: number, speed: number, aside = 0): TugLike {
   const { ownShip } = situation();
   ownShip!.position.copy(new Vector3(aside, -metres, 0));
   ownShip!.velocity.set(0, speed, 0);
-  return { s: { ownShip } };
+  ownShip!.orientation.copy(UP_THE_BAY);
+  return { s: { ownShip }, view: UP_THE_BAY };
 }
 
 describe("the windscreen's readouts", () => {
@@ -34,6 +40,21 @@ describe("the windscreen's readouts", () => {
       lined: true,
       text: "LINED UP",
     });
+  });
+
+  it("hold the offsets back until the nose and then the view point up the bay", () => {
+    const like = homeward(57, 0.4, 4.4);
+    const level = new Quaternion();
+    like.s!.ownShip!.orientation.copy(level);
+    const seen = (view: Quaternion) => {
+      const { alignment } = readoutsOf(cab({ ...like, view, s: { ...like.s, load: 40 } }));
+      return [alignment!.off === null, alignment!.lined, alignment!.text];
+    };
+    expect(seen(level)).toEqual([true, false, "POINT THE NOSE UP THE BAY"]);
+    expect(seen(UP_THE_BAY)).toEqual([true, false, "POINT THE NOSE UP THE BAY"]);
+    like.s!.ownShip!.orientation.copy(UP_THE_BAY);
+    expect(seen(level)).toEqual([true, false, "LOOK UP THE BAY"]);
+    expect(seen(UP_THE_BAY)).toEqual([false, false, "4.4 m LEFT"]);
   });
 
   it("give a pilot elsewhere the speed and the rock's distance", () => {

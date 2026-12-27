@@ -15,6 +15,7 @@ import {
   inbound,
   rock,
   SCAN,
+  situation,
   type TugLike,
 } from "../testing";
 import { drawLights } from "./lights";
@@ -126,6 +127,19 @@ const IDLE_DRONES = {
   drones: HARVEST.drones.map((drone) => ({ ...drone, phase: "idle" as const })),
 };
 
+/** On the way into the berth as `inbound` says, with the pilot looking along the nose. */
+function homeward(...way: Parameters<typeof inbound>): TugLike {
+  const s = { load: 40, ...inbound(...way) };
+  return { s, view: s.ownShip!.orientation, target: null, ship: { dock: "out" } };
+}
+
+/** Our tug level, 57 m under its berth. */
+function under(): Partial<Situation> {
+  const { ownShip } = situation();
+  ownShip!.position.set(4.4, -57, 0);
+  return { ownShip };
+}
+
 /** One of everything a tug does, and a bad day. */
 const SCENES: Record<string, TugLike> = {
   docked: { ship: { dock: "docked" }, s: { mission: BOARD } },
@@ -158,14 +172,15 @@ const SCENES: Record<string, TugLike> = {
   ...Object.fromEntries(
     [0, 4, 38, -90, 178, -178].map((roll) => [
       `coming into the berth with the roof ${roll}° off the berth's`,
-      { s: { load: 40, ...inbound(roll) }, target: null, ship: { dock: "out" } } satisfies TugLike,
+      homeward(roll),
     ]),
   ),
   "coming into the berth too fast": {
-    s: { load: 40, ...inbound(-120, 240, 14) },
-    target: null,
+    ...homeward(-120, 240, 14),
     ship: { dock: "alongside" },
   },
+  "level under the bay": { s: { load: 40, ...under() } },
+  "going up the bay with a look aside": { ...homeward(38), view: undefined },
   flying: { target: rock(1240) },
   "flying without assist": { ship: { assist: false, speedLimit: null } },
   "over a scanned face": { s: { scan: SCAN }, target: rock(48) },
@@ -229,6 +244,28 @@ const SCENES: Record<string, TugLike> = {
       lineEnergy: 1.4e5,
     },
   },
+  ...Object.fromEntries(
+    [12, 55].flatMap((standoff) =>
+      (["dross", "soak"] as const).map((regime) => [
+        `a ${regime} beam by hand, ${standoff} m from the spot`,
+        {
+          s: { scan: SCAN },
+          target: rock(standoff),
+          cutting: {
+            mode: "kerf",
+            auto: false,
+            firing: true,
+            block: 0,
+            target: 5,
+            regime,
+            standoff,
+            focalBand: [33, 37],
+            band: [10, 60],
+          },
+        } satisfies TugLike,
+      ]),
+    ),
+  ),
   "paused by a turned face": { cutting: { mode: "kerf", blocked: "faceTurnedAway" } },
   "stopped by the other tug's crazing": { cutting: { mode: "kerf", blocked: "faceCracked" } },
   "docked with the drones out": {

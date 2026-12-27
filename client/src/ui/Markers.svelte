@@ -44,7 +44,7 @@
   </svg>
 {/snippet}
 
-<!-- Words under a mark, or over it, `gap` pixels from its middle. -->
+<!-- Words that start `gap` pixels under the middle of a mark. -->
 {#snippet words(
   at: { x: number; y: number },
   gap: number,
@@ -58,10 +58,7 @@
     style:transform="translate({at.x}px, {at.y + gap}px)"
   >
     <div
-      class={[
-        "-translate-x-1/2 text-center font-readout text-xs whitespace-nowrap text-shadow-mark",
-        gap < 0 && "-translate-y-full",
-      ]}
+      class="-translate-x-1/2 text-center font-readout text-xs whitespace-nowrap text-shadow-mark"
     >
       <div style:color>{label}</div>
       {#if hint}<div style:color={hintColor}>{hint}</div>{/if}
@@ -79,7 +76,7 @@
   {@const b = markers.block}
   <!-- A freed block: tighter corners than a rock's. -->
   {@render mark(b, corners(b.size, 8), BLOCK_COLOR[b.state], 1.5)}
-  {@render words(b, -b.size / 2 - 6, b.label, b.color)}
+  {@render words({ x: b.x, y: b.top }, 0, b.label, b.color)}
 {/if}
 
 {#if markers.capture}

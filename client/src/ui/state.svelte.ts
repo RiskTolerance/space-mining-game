@@ -1,7 +1,7 @@
 import type { DroneView, FaceView, HarvestView } from "../game/harvest";
 import type { Outlook } from "../game/session";
 import type { FrameStats } from "../render/frame-timer";
-import type { Rect } from "../render/screen-plane";
+import type { Rect, ScreenOver } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
 import type { CampaignState } from "../net/protocol/CampaignState";
 import type { Catalogue } from "../net/protocol/Catalogue";
@@ -86,6 +86,7 @@ export type {
   Rect,
   Rules,
   ScanState,
+  ScreenOver,
   Seat,
   ShipState,
   WaitRecord,
@@ -123,6 +124,8 @@ export class Ui {
   pointerLocked = $state(false);
   /** The cab control or screen under the reticle. */
   aimed = $state.raw<AimedControl | null>(null);
+  /** Where the aimed part is over the view, if it's a screen, so its label can stay off the page. Refreshed every frame. */
+  aimedScreen = $state.raw<ScreenOver | null>(null);
   /** The cab screen the view is on, for the panel drawn over that screen. Refreshed every frame. */
   focus = $state.raw<FocusView | null>(null);
   /** What this player knows of the tugs' systems. Refreshed with `hud`. */
@@ -258,6 +261,8 @@ export interface MarkerView {
     /** Drifting free, being despun, or calm and close enough to catch. */
     state: "free" | "despin" | "ready";
     label: string;
+    /** Where the label's upper edge goes over the view, px. */
+    top: number;
   } | null;
   /** The deck's catch point while a block is near; pinned to the screen edge when off screen. */
   capture: { x: number; y: number; ready: boolean } | null;

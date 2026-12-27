@@ -23,6 +23,8 @@ export interface TugLike {
   /** The rock of the scan in `s`, where that isn't the target. */
   scanned?: Target | null;
   harvest?: HarvestView | null;
+  /** Which way the pilot means to go; along the axes of the world if left out. */
+  view?: Quaternion;
   was?: CabData | null;
 }
 
@@ -270,9 +272,9 @@ export function inbound(roll: number, below = 60, closing = 3): Partial<Situatio
 }
 
 export function cab(like: TugLike = {}): CabData {
-  const { target = null, harvest = null, was = null } = like;
+  const { target = null, harvest = null, view = new Quaternion(), was = null } = like;
   const s = situation(like);
   const inSight = target !== null && target.asteroid.id === s.scan?.rock;
   const scanned = inSight ? target : (like.scanned ?? null);
-  return cabDataOf(s, { target, scanned }, harvest, new Quaternion(), true, was)!;
+  return cabDataOf(s, { target, scanned }, harvest, view, true, was)!;
 }
