@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { DepartureState } from "../net/protocol/DepartureState";
+import type { Line } from "../net/protocol/Line";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
+import type { WaitChange } from "../net/protocol/WaitChange";
 import type { WaitPreview } from "../net/protocol/WaitPreview";
 import {
   ballot,
+  changedByWait,
   consequences,
   dayCount,
   formatAboard,
@@ -16,6 +19,8 @@ import {
   presetWaits,
   standing,
   voteCall,
+  waitChange,
+  waitUses,
   wouldDecide,
 } from "./board";
 
@@ -123,6 +128,41 @@ describe("the votes", () => {
       "P3 chose a new expedition · U to vote",
     );
     expect(voteCall(votes([], [], []), PLAYERS, 11)).toBe(null);
+  });
+});
+
+describe("the tonnes a wait changed", () => {
+  const change = (line: Line, gained: number, used = 0, targetRise = 0): WaitChange => ({
+    line,
+    gained,
+    used,
+    targetRise,
+  });
+
+  it("carry one sign, for a line that rose and a line that fell", () => {
+    expect(waitChange(change("water", 1240.4)).aboard).toBe("+1240 t aboard");
+    expect(waitChange(change("water", -0.6, 0.6, 27.3))).toEqual({
+      aboard: "−0.6 t aboard",
+      target: "target +27.3 t",
+    });
+  });
+
+  it("say so in words when a figure stayed the same", () => {
+    expect(waitChange(change("water", -0.01, 0, 5)).aboard).toBe("no change aboard");
+    expect(waitChange(change("nickelIron", -5, 5)).target).toBe("same target");
+  });
+
+  it("show for a line that only fell", () => {
+    expect(changedByWait(change("nickelIron", -4, 4))).toBe(true);
+    expect(changedByWait(change("nickelIron", 0))).toBe(false);
+  });
+
+  it("come with where the tonnes went that the tugs used", () => {
+    const lines = [change("water", -0.6, 0.6), change("nickelIron", 6, 4), change("pgmOre", 2)];
+    expect(waitUses(lines)).toEqual([
+      "The tugs' tanks took 0.6 t of the water as propellant",
+      "Repairs on the tugs took 4.0 t of nickel-iron",
+    ]);
   });
 });
 

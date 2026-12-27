@@ -7,6 +7,7 @@ import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { Standing } from "../net/protocol/Standing";
+import type { WaitChange } from "../net/protocol/WaitChange";
 import type { WaitPreview } from "../net/protocol/WaitPreview";
 import { crewLabel, holder, SEATS, tugName } from "./crew";
 import { RESOURCE_INFO } from "./resources";
@@ -32,6 +33,12 @@ const SLACK = 1e-6;
 /** Tonnes aboard, rounded down: the figure never claims more than there is. */
 export function formatAboard(t: number): string {
   return tenths(Math.floor(t * 10 + SLACK) / 10, Math.floor(t + SLACK));
+}
+
+/** A change in tonnes with its sign, "+2.4" or "−0.6"; null for none worth showing. */
+function formatChange(t: number): string | null {
+  const size = Math.round(Math.abs(t) * 10) / 10;
+  return size === 0 ? null : (t < 0 ? "−" : "+") + tenths(size, Math.round(size));
 }
 
 /** Tonnes needed, rounded up: bringing the figure shown is always enough. */
@@ -170,6 +177,32 @@ export function nearestWait(waits: readonly WaitPreview[], days: number = FIRST_
 /** The waits that get a button: the presets the window has room for, then the one to the close. */
 export function presetWaits(waits: readonly WaitPreview[]): WaitPreview[] {
   return waits.filter((w) => w.forcesBurn || PRESETS.includes(w.days));
+}
+
+/** What a wait did to one line: what came aboard or went, and what the target rose by. */
+export function waitChange({ gained, targetRise }: WaitChange): { aboard: string; target: string } {
+  const change = formatChange(gained);
+  return {
+    aboard: change === null ? "no change aboard" : `${change} t aboard`,
+    target: targetRise > 0.05 ? `target +${formatNeeded(targetRise)} t` : "same target",
+  };
+}
+
+/** Whether a wait did anything to the line that shows. */
+export function changedByWait({ gained, used, targetRise }: WaitChange): boolean {
+  return Math.abs(gained) > 0.05 || used > 0.05 || targetRise > 0.05;
+}
+
+/** Where the tonnes went that the tugs used during a wait: the reason a line can fall. */
+export function waitUses(lines: readonly WaitChange[]): string[] {
+  return lines
+    .filter(({ used }) => used > 0.05)
+    .map(({ line, used }) => {
+      const tonnes = `${tenths(Math.round(used * 10) / 10, Math.round(used))} t`;
+      return line === "water"
+        ? `The tugs' tanks took ${tonnes} of the water as propellant`
+        : `Repairs on the tugs took ${tonnes} of ${LINE_INFO[line].name.toLowerCase()}`;
+    });
 }
 
 export interface Consequence {
