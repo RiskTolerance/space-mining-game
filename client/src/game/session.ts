@@ -73,6 +73,8 @@ export interface Situation {
   /** Tonnes in our tug's hold, and whether the hold is full. */
   load: number;
   hauling: boolean;
+  /** The player tried to launch, and the other tug is still being drawn in across their way out. */
+  launchHeld: boolean;
 }
 
 /** We're connected and aboard a tug, at a stop that's still on. */
@@ -133,6 +135,8 @@ export class Session {
   skipped: WaitRecord | null = null;
   /** Our last vote to wait, if the server refused it because the proposal had changed. */
   missedVote: { days: number; now: number } | null = null;
+  /** The tug that kept ours docked when we last tried to launch, while its berth still draws it in. */
+  launchHeldBy: EntityId | null = null;
   /** Set while the server speaks a different protocol version; we don't play then. */
   mismatch: { server: number; client: number } | null = null;
 
@@ -229,6 +233,7 @@ export class Session {
       systems: systems?.ship === myShip?.id ? systems : null,
       load,
       hauling: rules !== null && load >= rules.cargoCapacity - 1e-6,
+      launchHeld: this.launchHeldBy !== null,
     };
   }
 
@@ -262,6 +267,7 @@ export class Session {
         this.harvest = null;
         this.skipped = null;
         this.missedVote = null;
+        this.launchHeldBy = null;
         this.lastWaitTick = undefined;
         this.onWelcome(msg.rules);
         break;
@@ -294,12 +300,19 @@ export class Session {
       case "snapshot":
         this.noteWait(msg.mission.lastWait);
         if (msg.mission.board.wait === null) this.missedVote = null;
+        if (this.launchHeldBy !== null) {
+          const holder = msg.ships.find((ship) => ship.id === this.launchHeldBy);
+          if (holder?.dock !== "berthing") this.launchHeldBy = null;
+        }
         this.field.update(msg.asteroids, msg.tick);
         for (const block of msg.blocks) this.blockResources.set(block.id, block.resource);
         this.snapshots.push(msg, this.harvest, performance.now());
         break;
       case "waitVoteRefused":
         this.missedVote = { days: msg.days, now: msg.now };
+        break;
+      case "launchRefused":
+        this.launchHeldBy = msg.by;
         break;
       case "systems":
       case "systemEvent":

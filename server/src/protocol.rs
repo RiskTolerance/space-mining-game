@@ -105,8 +105,9 @@ pub enum ClientMsg {
     TakeSeat { ship: EntityId, seat: Seat },
     /// Leave the berth: the Meridian releases a docked tug with a gentle push
     /// out of the bay. Only counts from whoever works the pilot's controls,
-    /// and not once the Meridian is departing. A launch ends any vote at the
-    /// departure board.
+    /// and not once the Meridian is departing. While the other tug is being
+    /// drawn in across the way out, the answer is [`ServerMsg::LaunchRefused`].
+    /// A launch ends any vote at the departure board.
     Launch,
     /// Put a wait of `days` on the departure board, which is also a vote for
     /// it. A different number from the one on the board clears the votes for
@@ -265,6 +266,11 @@ pub enum ServerMsg {
     WaitVoteRefused {
         days: f64,
         now: f64,
+    },
+    /// This player's tug stays docked: the Meridian is drawing the tug `by`
+    /// into its berth across this one's way out. Sent only to that player.
+    LaunchRefused {
+        by: EntityId,
     },
 }
 
@@ -473,8 +479,8 @@ pub struct ShipState {
     /// The pilot has rolled the tug since its launch. A tug that hasn't been
     /// rolled levels its roof toward world up as it turns; this one doesn't.
     pub rolled: bool,
-    /// The hull met something that stopped the tug turning or rolling this
-    /// tick, whatever the pilot asks.
+    /// The hull met something that stopped or slowed the tug's turn or roll
+    /// this tick, whatever the pilot asks.
     pub turn_blocked: bool,
     /// The flight computer's speed limit right now, m/s: what full thrust can
     /// stop in a couple of seconds, so a heavier tug is slower. `None` with
