@@ -44,6 +44,9 @@ function cab() {
     mouse,
     sent,
     hold: (...codes: string[]) => codes.forEach((code) => key("keydown", code)),
+    /** What the browser sends while a key stays down. */
+    repeat: (code: string) =>
+      page.dispatchEvent(Object.assign(new Event("keydown"), { code, key: code, repeat: true })),
     lift: (...codes: string[]) => codes.forEach((code) => key("keyup", code)),
     rightButton: (down: boolean) =>
       down ? mouse(view, "mousedown", 2, 2) : mouse(page, "mouseup", 2, 0),
@@ -141,6 +144,79 @@ describe("the pilot's keys", () => {
     // Nor does the view hear the button while the panel is open.
     rightButton(true);
     expect(frame()).toBeNull();
+  });
+});
+
+describe("a key held across a seat change", () => {
+  const seated = (seat: "pilot" | "cutter", ship = 1) => {
+    const pilot = seat === "pilot";
+    const me = { id: 11, slot: 0, ship, seat, idle: false, head: [0, 0] };
+    return at({ me, flies: pilot, canPilot: pilot, canCut: !pilot } as Partial<Situation>);
+  };
+
+  /** The beam's settings after a second with the cutter's keys. */
+  function beamAfterASecond(c: ReturnType<typeof cab>) {
+    const cutting = {
+      auto: false,
+      mode: "idle",
+      craze: null,
+      power: 5,
+      sweep: 1,
+      spotSetting: 0.05,
+      focus: 50,
+    };
+    const cutter = { power: 10, sweep: [0.2, 5], spot: [0.02, 0.2], focus: [20, 100] };
+    const s = {
+      ...seated("cutter"),
+      myShip: { cutting },
+      rules: { cutter },
+    } as unknown as Situation;
+    c.sent.length = 0;
+    for (let i = 1; i <= 10; i++) c.controls.cut(10_000 + i * 100, 0.1, 0, s, new Vector3());
+    return c.sent.at(-1) as Extract<ClientMsg, { type: "cutter" }>;
+  }
+
+  it("does nothing in the new seat, even while the key repeats", () => {
+    const c = cab();
+    c.hold("KeyW", "Space");
+    expect(c.frame(seated("pilot"))).toMatchObject({ thrust: [0, 0, -1] });
+    c.frame(seated("cutter"));
+    c.repeat("KeyW");
+    expect(beamAfterASecond(c)).toMatchObject({ power: 5, firing: false });
+
+    // Pressed again, each key is the new seat's.
+    c.lift("KeyW", "Space");
+    c.hold("KeyW", "Space");
+    const beam = beamAfterASecond(c);
+    expect(beam.power).toBeGreaterThan(5);
+    expect(beam.firing).toBe(true);
+  });
+
+  it("does nothing for a cutter whose crewmate hands them the pilot's seat", () => {
+    const c = cab();
+    c.hold("KeyW", "KeyE");
+    c.rightButton(true);
+    c.frame(seated("cutter"));
+    expect(c.frame(seated("pilot"))).toMatchObject({ thrust: [0, 0, 0], turn: false, roll: 0 });
+    c.repeat("KeyE");
+    expect(c.frame(seated("pilot"))).toBeNull();
+    c.rightButton(false);
+    c.rightButton(true);
+    expect(c.frame(seated("pilot"))).toMatchObject({ turn: true, roll: 0 });
+  });
+
+  it("does nothing after a lost connection ends in another seat, and flies on in the same one", () => {
+    for (const [ship, thrust] of [
+      [2, [0, 0, 0]],
+      [1, [0, 0, -1]],
+    ] as const) {
+      const c = cab();
+      c.hold("KeyW");
+      c.frame(seated("pilot"));
+      c.frame(at({ flying: false }));
+      c.controls.reset();
+      expect(c.frame(seated("pilot", ship))).toMatchObject({ thrust });
+    }
   });
 });
 

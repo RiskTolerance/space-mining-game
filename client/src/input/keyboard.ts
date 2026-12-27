@@ -9,6 +9,8 @@ import { KEYS, RIGHT_BUTTON } from "./key-map";
  */
 export class Keyboard {
   private readonly held = new Set<string>();
+  /** Held keys that do nothing until the player presses them again. */
+  private readonly spent = new Set<string>();
   private pressed: string[] = [];
   private readonly target: Window;
   private readonly hears: (code: string) => boolean;
@@ -22,12 +24,16 @@ export class Keyboard {
       // Keys that compose a character are the text field's, Esc included.
       if (e.metaKey || e.isComposing || !hears(e.code)) return;
       if (GAME_KEYS.has(e.code)) e.preventDefault(); // no page scroll on Space, no focus jump on Tab
-      if (!e.repeat) this.pressed.push(e.code);
+      if (!e.repeat) {
+        this.pressed.push(e.code);
+        this.spent.delete(e.code);
+      }
       this.held.add(e.code);
     });
     target.addEventListener("keyup", (e) => {
       if (e.key === "Meta") this.releaseAll(); // see above
       else this.held.delete(e.code);
+      this.spent.delete(e.code);
     });
     // Keyup never arrives if focus leaves mid-press; avoid stuck keys.
     target.addEventListener("blur", () => this.releaseAll());
@@ -41,13 +47,24 @@ export class Keyboard {
   watchRightButton(view: EventTarget): void {
     view.addEventListener("contextmenu", (e) => e.preventDefault());
     view.addEventListener("mousedown", (e) => {
-      if ((e as MouseEvent).button === 2 && this.hears(RIGHT_BUTTON)) this.held.add(RIGHT_BUTTON);
+      if ((e as MouseEvent).button !== 2 || !this.hears(RIGHT_BUTTON)) return;
+      this.spent.delete(RIGHT_BUTTON);
+      this.held.add(RIGHT_BUTTON);
     });
     for (const type of ["mouseup", "mousemove"] as const) {
       this.target.addEventListener(type, (e) => {
         if ((e.buttons & 2) === 0) this.held.delete(RIGHT_BUTTON);
       });
     }
+  }
+
+  /**
+   * Keeps every key that's down now from counting until the player presses it
+   * again. Unlike a key let go by `releaseAll`, a spent one stays dead while
+   * the browser repeats its keydown.
+   */
+  spendHeld(): void {
+    for (const code of this.held) this.spent.add(code);
   }
 
   /** Lets go of every key, as if all were released. */
@@ -57,7 +74,7 @@ export class Keyboard {
   }
 
   isHeld(...codes: string[]): boolean {
-    return codes.some((c) => this.held.has(c));
+    return codes.some((c) => this.held.has(c) && !this.spent.has(c));
   }
 
   /** The keys pressed since the last call, oldest first: each physical press counts once. */

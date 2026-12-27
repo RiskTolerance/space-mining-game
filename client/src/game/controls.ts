@@ -88,6 +88,8 @@ export class Controls {
   private lastInputAt = -Infinity;
   /** Changes whenever the seat or what it controls does. */
   private lastSeatKey = "";
+  /** The tug and seat we last sat in; empty until our first. */
+  private seat = "";
   private lastCutter: CutterSettings | null = null;
   private lastCutterAt = -Infinity;
 
@@ -140,10 +142,14 @@ export class Controls {
    * Sends the control state when it changes, at most once per tick. Only the
    * parts this seat controls are filled in; the server ignores the rest anyway.
    * A seat change makes the server drop what that seat was doing, so the new
-   * state goes out straight away.
+   * state goes out straight away. A key held through the change was meant for
+   * the old seat, so the key does nothing in the new one until it's pressed again.
    */
   fly(now: number, { me, flying, flies, canPilot, canCut }: Situation): void {
     const { thrust, aim } = this.intent;
+    const seat = me ? `${me.ship}:${me.seat}` : this.seat;
+    if (this.seat !== "" && seat !== this.seat) this.keys.spendHeld();
+    this.seat = seat;
     const fly = flying && flies;
     this.intent.turn = fly && turnHeld(this.keys);
     this.intent.roll = fly ? rollAxis(this.keys) : 0;
