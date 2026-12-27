@@ -3,6 +3,7 @@
 
 use glam::{DQuat, DVec3};
 
+use super::contact::depth_over;
 use super::docking::Dock;
 use super::flight::look_rotation;
 use super::mining::CUTTING_HEAD;
@@ -37,6 +38,11 @@ pub fn ship_mut(world: &mut World, player: PlayerId) -> &mut Ship {
 /// Where `player`'s tug is with the mothership.
 pub fn dock_phase(world: &World, player: PlayerId) -> DockPhase {
     world.mothership.dock_phase(ship(world, player))
+}
+
+/// How far `player`'s tug is into the margin round the Meridian's hull, m.
+pub fn margin_cut(world: &World, player: PlayerId) -> f64 {
+    depth_over(0.0, world.mothership.local(ship(world, player)))
 }
 
 /// The tug `player` isn't aboard.

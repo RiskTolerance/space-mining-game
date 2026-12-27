@@ -90,16 +90,24 @@ The build also writes what the server needs, in the game's frame (nose -Z, up +Y
 - **Orientation:** the ship rides upright on the belt's plane with its nose at -Z, as the whitebox did. The belt lies to starboard (+X), so a returning tug comes in under the keel and up into the zone.
 - **Docked tugs** ride in their berths. Crews start each level docked, an empty tug left alongside docks by itself, and every tug is docked for the departure. A tug counts as aboard for the recall anywhere in the delivery zone.
 - **Berth catch (`world/docking.rs`):**
-  - A berth catches its own crewed tug within 13 m of the berth and slower than 5 m/s relative to the Meridian. The bay's mouth is about 15 m from the berths, so a tug has to come inside. The berth takes a tug at any attitude.
-  - The berth lays the tug's belly to its floor while it spins the tug about the floor's normal until the nose points out. A tug that comes in nose up with its belly to the floor turns flat, end for end, and clears the walls and the other berth.
-  - Berthing takes 3 s, and a second more for each 60° the tug has to turn: about 6 s for a tug that comes in nose up. The way in starts at the tug's own velocity and ends at rest.
-  - The berth checks the way in against the hull's distance field first. If the straight way cuts more than 0.8 m into the field's 1.1 m margin, the berth tries lifting the tug off the floor and then swinging it out towards the mouth to turn, at a second for each 5 m. A tug rolled crosswise in the bay can still clip a wall, by up to about 0.6 m in tests, because no way tried clears it.
-- **Launching:** the berth pushes the tug straight out at 4 m/s, nose first. The flight computer holds that speed until the pilot thrusts, and otherwise stops the tug 46 m from its berth, its tail past the guide booms, so it can turn any way. If the pilot turns sooner and the tail meets a wall or a boom, the tug flies on without turning until its tail is clear. The berth leaves the tug alone until it's out of the 13 m range.
+  - A berth catches its own crewed tug at any attitude once the tug is slower than 5 m/s relative to the Meridian and at least partly in the bay: within 13 m of the berth, or with its nose or tail inside the mouth in front of either berth.
+  - The guide booms hold up a tug that lies across the berth's own attitude, because its lower side meets the bar at their far end, about 40 m from the berth. A berth also takes a tug whose nose or tail is over the booms, but only while the tug touches the hull and its pilot thrusts inwards.
+  - A berth never catches a tug whose pilot thrusts out of the bay, or one that passes the mouth faster than 5 m/s. A tug that hovers over the booms or in the delivery zone is left alone.
+  - The marker that leads a pilot home (`dockPoint` in `client/src/game/hud.ts`) sits on the tug's berth only while the tug is within 30° of straight in front of the bay. From anywhere else alongside, the marker sits at the delivery zone's centre and leads the tug round the bay's walls first.
+- **The way in (`world/berthing.rs`):**
+  - The berth lays the tug's belly to its floor while it spins the tug about the floor's normal until the nose points out. The way in starts at the tug's own velocity and ends at rest.
+  - The berth plans the whole way before it takes the tug. It tries the straight way first, then ways that lift the tug off the floor and swing it out towards the mouth to turn, and last ways that back the tug out of the mouth, turn it there and bring it in. The berth takes the first way that goes no deeper than 1 m into the 1.1 m margin round the hull, so the hulls never meet.
+  - The way in takes 3 s, up to 3 s more for the turn, and a second for each 5 m past the first 13. A tug that has to back out of the mouth first takes 15 to 20 s.
+  - The plan also keeps 0.6 m from the other tug, wherever it's docked, being drawn in or flying. If the other tug is in every way in, the berth waits. Two tugs that each stop right in front of the other's berth both wait until one of them moves.
+- **Launching:** the berth pushes the tug straight out at 4 m/s, nose first. The flight computer holds that speed until the pilot thrusts, and otherwise stops the tug 46 m from its berth, its tail past the guide booms, so it can turn any way. If the pilot turns sooner and the tail meets a wall or a boom, the tug flies on without turning until its tail is clear. The berth leaves a launched tug alone, hovering or not, until the tug is out of the bay or its pilot thrusts back in.
 - **Launch slack:** a docked tug's belly is about 0.13 m inside the hull field's margin, which would push a launched tug sideways. A launched tug may therefore sit 0.8 m into the margin until its hull is clear of the field.
-- **Hull collisions (`meridian.rs`):**
-  - A tug's hull box is tested against the distance field at points no more than 2 m apart over its surface.
-  - The deepest point inside the field pushes the tug out along its slope, up to four times a step, so a tug keeps about 1.1 m off the hull even in a corner.
-  - Near the Meridian a tug moves and turns together, in steps that carry no part of its hull more than 1 m. Neither flying at boost nor swinging its nose round takes it past a radiator panel's 2 m slab. A step that would leave the tug deeper in the hull is undone.
+- **Hull collisions (`world/contact.rs`):**
+  - A tug's hull box is tested against the distance field at points no more than 0.5 m apart over its surface.
+  - The deepest point inside the field pushes the tug out, against the faces of the box that the point is on, until the hull is clear. A tug keeps about 1.1 m off the hull even in a corner.
+  - Each push takes the speed into the surface off the tug and leaves the rest, so a tug that thrusts at a slant slides along the hull. A tug that meets the hull faster than 3.5 m/s bounces, and a slower one leans on it.
+  - A tug pressed squarely on something narrow, such as the end of a guide boom, slips off towards the nearer edge of its own hull. The slip only turns speed that the surface took, so it never adds any. A tug pressed squarely on a broad wall stays there until its pilot thrusts another way.
+  - Near the Meridian a tug moves and turns together, in steps that carry no part of its hull more than 1 m. Neither flying at boost nor swinging its nose round takes it past a radiator panel's 2 m slab. A step that would leave the tug deeper in the hull goes ahead without its turn, then along the surface, and is undone only if neither works.
+  - A tug that rubs in a gap it only just fits gets up to 0.8 m of the margin as slack, like a launched one, so the field's unevenness can't jam it there.
   - Freed blocks are pushed out by their bounding radius.
 - **Running lights** go at the hull's extremities, so the side lights sit on the radiator tips.
 
@@ -107,7 +115,7 @@ The build also writes what the server needs, in the game's frame (nose -Z, up +Y
 
 - **Lighting:** under level 1's sun, which comes mostly from behind the stern, the habitat's starboard flank is lit only at a grazing angle and sits in the radiator wings' shadow. Lighting it from the belt means turning the ship or the sun. That's an art-direction call ([belt-rendering.md](belt-rendering.md) sets the sun).
 - **Dark consoles in the berth:** the tug's roof keeps the floodlights off most of the pilot's console, which is charcoal, so a docked pilot sees the console mostly as a silhouette.
-- **Collisions:** holding thrust into the hull bounces the tug off it (`BOUNCE`) and burns propellant.
+- **Collisions:** holding thrust into the hull burns propellant, and a tug under the bay's sill that's flown straight up at the marker can still stop against the underside of the guide booms. Thrusting any way but up frees it.
 - **Under a docked tug:** the server doesn't collide with the cradles, so a tug pushed down in its berth sinks into the pads by up to 0.15 m before the deck's margin stops it.
 - **The radiator wings:** two wings stand 2.9 m and 6.1 m off the hull. Their booms now cross those openings, but the openings stay open between the booms.
 - **Download size:** the model is 5.3 MB uncompressed; meshopt or Draco compression would shrink it.

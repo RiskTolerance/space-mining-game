@@ -46,7 +46,7 @@ export interface MarkerInput {
   despinAim: Vector3 | null;
   /**
    * Where to go to dock (world): the delivery zone's centre, or our tug's own
-   * berth once it's alongside. `distance` is to the zone's edge, m.
+   * berth once it's in front of the bay. `distance` is to the zone's edge, m.
    */
   dock: { phase: DockPhase; position: Vector3; distance: number } | null;
   /** Make the dock marker loud: hold full, or the crew is recalled. */
