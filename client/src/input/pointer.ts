@@ -15,10 +15,13 @@ export class Pointer {
   /** Where the free mouse is over the view, -1 to 1 right and up; null while it's elsewhere. */
   cursor: { x: number; y: number } | null = null;
 
-  /** `onClick` hears the clicks on the view that don't take the mouse. */
+  /** `onClick` hears the main button's clicks on the view that don't take the mouse. */
   constructor(element: HTMLElement, canTake: () => boolean, onClick: () => void) {
     this.element = element;
-    element.addEventListener("click", () => {
+    element.addEventListener("click", (e) => {
+      // While the page has the mouse, Chrome sends a click for the right button
+      // too, and that button turns the tug.
+      if (e.button !== 0) return;
       if (!this.locked && canTake()) void this.lock();
       else onClick();
     });
