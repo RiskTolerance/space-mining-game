@@ -1,13 +1,17 @@
-import type { Blocked, CatchCheck, CrazeCheck, CutterState, Regime } from "./state.svelte";
+import { keyLabel } from "../input/key-map";
+import type { Blocked, CrazeCheck, CutterState, Regime } from "./state.svelte";
 
-/** The catch cue, and the bracket on a free block, show once it is this close to the deck, m. */
+/** The catch readouts, and the bracket on a free block, show once a block is this close to the deck, m. */
 export const CATCH_NEAR = 40;
 
 /** How a readout should look: fine, needs a hand soon, or nothing to say. */
 export type Tone = "ok" | "caution" | "idle";
 
-/** Why the beam is off its spot, as the seat that can fix it should hear it. */
-export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
+/**
+ * Why the beam is off its spot, as the seat that can fix it should hear it. `alone` is for a player in
+ * the cutter's seat with nobody in the pilot's, where the cutter's words don't fit.
+ */
+export const BLOCKED: Record<Blocked, { pilot: string; cutter: string; alone?: string }> = {
   faceTurnedAway: {
     pilot: "The face has turned away · follow it round",
     cutter: "The face has turned away · it comes round again",
@@ -15,23 +19,26 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
   outOfRange: {
     pilot: "Spot out of reach · close in",
     cutter: "Spot out of reach · your pilot closes in",
+    alone: `Spot out of reach · ${keyLabel("switchSeat")} to fly closer`,
   },
   outOfArc: {
-    pilot: "The face is behind the beam director · look at it and tap W",
+    pilot: `The face is behind the beam director · look at it and hold ${keyLabel("turn")}`,
     cutter: "The face is behind the beam director · your pilot turns the nose",
+    alone: `The face is behind the beam director · ${keyLabel("switchSeat")} to fly`,
   },
   rockSpent: { pilot: "Nothing left to cut here", cutter: "Nothing left to cut here" },
   faceCracked: {
-    pilot: "The other tug cracked this face · find a fresh one",
-    cutter: "The other tug cracked this face · stop, and scan a fresh one",
+    pilot: "The other tug cracked this face · find another",
+    cutter: "The other tug cracked this face · scan another",
   },
   unsteady: {
     pilot: "Boosting · the beam is paused",
     cutter: "Your pilot is boosting · the beam is paused",
+    alone: "Boosting · the beam is paused",
   },
   cooling: {
-    pilot: "Heat sink hot · the auto-cutter waits until it cools",
-    cutter: "Heat sink hot · the auto-cutter waits until it cools",
+    pilot: "Heat sink hot · the auto-cutter waits",
+    cutter: "Heat sink hot · the auto-cutter waits",
   },
 };
 
@@ -40,13 +47,22 @@ export const CRAZE_CHECK: Record<CrazeCheck, string> = {
   ready: "Craze the whole face · loose ice for the drones",
   noDrones: "The Meridian has no ice drones at this stop",
   noFacesLeft: "Every face of this rock is cracked",
-  alreadyCracked: "This face is cracked already",
+  alreadyCracked: `This face is cracked · ${keyLabel("scan")} scans another side`,
   taken: "The other tug is crazing this face",
+};
+
+/** The same in a word or two, for the windscreen. */
+export const CRAZE_SHORT: Record<CrazeCheck, string> = {
+  ready: `${keyLabel("craze")} CRAZES`,
+  noDrones: "NO DRONES",
+  noFacesLeft: "ALL CRACKED",
+  alreadyCracked: "CRACKED",
+  taken: "TAKEN",
 };
 
 /** What the beam is doing to the face: a word, and what to do about it. */
 export const REGIME: Record<Regime, { word: string; cue: string; tone: Tone }> = {
-  off: { word: "Beam off", cue: "Hold Space to fire", tone: "idle" },
+  off: { word: "Beam off", cue: `Hold ${keyLabel("fire")} to fire`, tone: "idle" },
   outOfRange: { word: "Out of range", cue: "The spot is past the beam's reach", tone: "caution" },
   soak: {
     word: "Soak",
@@ -62,15 +78,6 @@ export const REGIME: Record<Regime, { word: string; cue: string; tone: Tone }> =
   glaze: { word: "Glaze", cue: "▼ Too hot · less power or a faster sweep", tone: "caution" },
   spatter: { word: "Spatter", cue: "▼ Too hot · less power or a faster sweep", tone: "caution" },
   steam: { word: "Boiling", cue: "▼ Too hot · less power or a faster sweep", tone: "caution" },
-};
-
-/** Why a block can't be caught yet, and what the pilot does about it. */
-export const CATCH: Record<CatchCheck, { text: string; tone: Tone }> = {
-  ready: { text: "Catching", tone: "ok" },
-  noRoom: { text: "Hold too full for it", tone: "caution" },
-  outOfReach: { text: "Bring the deck under it", tone: "idle" },
-  tooFast: { text: "Match its drift", tone: "caution" },
-  tumbling: { text: "Tumbling · G to despin", tone: "caution" },
 };
 
 /** Despin: past this share of the spin along the line of sight, pulses hardly help. */
@@ -97,6 +104,11 @@ export function formatSize(m: number): string {
   if (m < 0.01) return `${(m * 1000).toFixed(1)} mm`;
   if (m < 1) return `${(m * 100).toFixed(m < 0.1 ? 1 : 0)} cm`;
   return `${m.toFixed(1)} m`;
+}
+
+/** How fast the beam sweeps along the cut, given in m/s. */
+export function formatSweep(mps: number): string {
+  return `${mps < 10 ? mps.toPrecision(2) : whole.format(mps)} m/s`;
 }
 
 /** Line energy, given in J/m. */

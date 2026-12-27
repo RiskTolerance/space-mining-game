@@ -27,12 +27,13 @@ import { createOutskirts, type OutskirtRock, planOutskirts } from "./outskirts";
 import { LandmarkRenderer } from "./landmarks";
 import { MothershipRenderer } from "./mothership";
 import { Particles } from "./particles";
-import type { Model } from "./models";
+import type { CameraAnchor, Model } from "./models";
 import { chosenWorld, Planet } from "./planet";
 import { type LightingQuality, PostProcess } from "./post";
 import { createRockTextures } from "./rock-textures";
 import { ShipRenderer } from "./ships";
 import { Sky } from "./sky";
+import type { Switches } from "./switches";
 
 /**
  * Horizontal field of view, the way first-person games quote it. The
@@ -101,6 +102,20 @@ export interface DrawnRock {
   surface(from: THREE.Vector3): THREE.Vector3 | undefined;
 }
 
+/** A picture for the cab's Camera screens: what a camera on a tug or the Meridian sees. */
+export interface Shot {
+  /** The camera's anchor in the model (`Cam…`). */
+  anchor: string;
+  on: "tug" | "meridian";
+  /** How wide the picture is, in degrees, and its width ÷ height. */
+  width: number;
+  aspect: number;
+  /** How far the picture is turned up from where the anchor points, in degrees. */
+  tilt: number;
+  /** Where the picture goes, in linear light. */
+  target: THREE.WebGLRenderTarget;
+}
+
 export interface ScreenPoint {
   x: number;
   y: number;
@@ -129,7 +144,8 @@ export class View {
   private readonly post: PostProcess;
   private readonly frameTimer: FrameTimer;
   private readonly scene = new THREE.Scene();
-  private readonly cockpit: Cockpit;
+  /** The local player's own cab: its screens, switches and light. */
+  readonly cab: Cockpit;
   /** Whether the own tug is drawn this frame: the local player is aboard it. */
   private seated = false;
   /** Where the local player looks from, in scene coordinates: their seat, wherever the camera is. */
@@ -164,6 +180,16 @@ export class View {
   /** The field layout the dust was gathered for. */
   private dustGeneration = -1;
   private maxRenderPixels = DEFAULT_RENDER_PIXELS;
+  /** The shot to take after this frame. */
+  private shot: Shot | null = null;
+  private readonly shotCamera = new THREE.PerspectiveCamera(60, 1, 0.1, 200_000);
+  /** The cameras each model carries. */
+  private tugCameras: Model["cameras"] = new Map();
+  private meridianCameras: Model["cameras"] = new Map();
+  /** This frame's tugs, the local player's own and the Meridian. */
+  private tugs: readonly EntityFrame[] = [];
+  private ownTug: EntityFrame | undefined;
+  private meridian: EntityFrame | undefined;
 
   constructor(container: HTMLElement) {
     // The world is antialiased in the post-process's multisampled scene
@@ -204,7 +230,7 @@ export class View {
 
     const rockTextures = createRockTextures(this.renderer);
     this.post = new PostProcess(this.renderer, sun, rockTextures.noise);
-    this.cockpit = new Cockpit(environment, SUN_COLOR, SUN_INTENSITY, this.post.glare, this.bay);
+    this.cab = new Cockpit(environment, SUN_COLOR, SUN_INTENSITY, this.post.glare, this.bay);
 
     this.sunLight = sun;
     this.sky = new Sky(rockTextures.noise);
@@ -214,7 +240,7 @@ export class View {
 
     this.asteroids = new AsteroidRenderer(rockTextures);
     this.blocks = new BlockRenderer(this.asteroids, this.bay);
-    this.decks = new DeckRenderer(this.asteroids, this.blocks, this.cockpit, this.bay);
+    this.decks = new DeckRenderer(this.asteroids, this.blocks, this.cab, this.bay);
     this.gravel = new GravelRenderer(rockTextures);
     this.landmarks = new LandmarkRenderer(rockTextures);
     this.ships = new ShipRenderer(this.particles);
@@ -277,8 +303,10 @@ export class View {
         this.camera,
         this.origin,
         now / 1000,
-        this.seated ? this.cockpit : null,
+        this.seated ? this.cab : null,
       );
+      if (this.shot) this.takeShot(this.shot);
+      this.shot = null;
       this.frameTimer.endGpu();
       this.frameTimer.endFrame();
     });
@@ -312,7 +340,7 @@ export class View {
   /** Whether blows to the hull shake the cab. */
   setShake(on: boolean): void {
     this.shakes = on;
-    if (!on) this.cockpit.shake.still();
+    if (!on) this.cab.shake.still();
   }
 
   /** Shadow resolution and the light shafts' detail. */
@@ -352,7 +380,15 @@ export class View {
     this.bay.light(model.scene);
     this.bay.setTugModel(model);
     this.ships.setModel(model);
-    this.cockpit.setModel(model);
+    this.tugCameras = model.cameras;
+    this.cab.setModel(model);
+  }
+
+  /** The figure strapped into every seat that's taken. */
+  setCrewModel(model: Model): void {
+    this.bay.light(model.scene);
+    this.ships.setCrewModel(model);
+    this.cab.setCrewModel(model);
   }
 
   /** The EEV Meridian. */
@@ -360,6 +396,7 @@ export class View {
     this.bay.light(model.scene);
     this.bay.setMeridianModel(model);
     this.mothership.setModel(model);
+    this.meridianCameras = model.cameras;
   }
 
   /** The Clamshell, the Meridian's harvester drone. */
@@ -384,6 +421,9 @@ export class View {
     }
 
     const own = ships.find((e) => e.id === state.ownShip);
+    this.tugs = ships;
+    this.ownTug = own;
+    this.meridian = mothership;
     if (own) this.origin.copy(own.position);
     else if (mothership) this.origin.copy(mothership.position).add(this.mothership.dockOffset);
     this.world.position.copy(this.origin).negate();
@@ -394,14 +434,16 @@ export class View {
     this.ownShip = state.ownShip;
     if (this.seated && state.seat && own) {
       const { seat, head, attitude } = state.seat;
-      this.cockpit.setTug(states.get(own.id)?.tug ?? 0);
-      this.cockpit.update(seat, head, attitude, SUN_DIRECTION, dt);
-      this.cockpit.placeWorldCamera(this.camera, attitude);
-      this.eye.copy(this.cockpit.eye(seat)).applyQuaternion(attitude);
+      const ship = states.get(own.id);
+      this.cab.setTug(ship?.tug ?? 0);
+      if (ship) this.cab.syncCrew(ship, frame?.players ?? [], seat, dt);
+      this.cab.update(seat, head, attitude, SUN_DIRECTION, dt);
+      this.cab.placeWorldCamera(this.camera, attitude);
+      this.eye.copy(this.cab.eye(seat)).applyQuaternion(attitude);
       this.attitude.copy(attitude);
     } else {
-      this.cockpit.leaveScreen(true);
-      this.cockpit.shake.still();
+      this.cab.leaveScreen(true);
+      this.cab.shake.still();
       this.camera.position.set(0, 0, 0);
       this.camera.quaternion.copy(state.gaze);
       this.camera.updateMatrixWorld();
@@ -444,6 +486,7 @@ export class View {
     this.ships.sync(
       ships,
       states,
+      frame?.players ?? [],
       (id) => {
         const rock = this.rock(id);
         if (rock) return rock;
@@ -507,33 +550,97 @@ export class View {
    * The cab's interactive part under the reticle and within reach, by its name
    * in the tug model. Casts a ray, so call it once a frame, after `sync`.
    */
-  aimedPart(): string | null {
-    return this.seated ? this.cockpit.aimedPart() : null;
+  aimedPart(cursor: THREE.Vector2 | null): string | null {
+    return this.seated ? this.cab.aimedPart(cursor) : null;
   }
 
   /** Lights the cab part named `name`, or none; `ready` is whether it can be used. */
   lightPart(name: string | null, ready = true): void {
-    this.cockpit.parts.light(name, ready);
+    this.cab.parts.light(name, ready);
   }
 
   /**
    * Eases the camera square onto a cab screen, by its name in the tug model,
-   * until the screen fills most of the view. False if there's no such screen
+   * until the screen and the switches round it fill most of the view. False if there's no such screen
    * or the player isn't in a seat. The player's gaze doesn't move.
    */
   focusScreen(name: string): boolean {
-    return this.seated && this.cockpit.focusScreen(name);
+    return this.seated && this.cab.focusScreen(name);
   }
 
   /** Eases the camera back to the seat. */
   leaveScreen(): void {
-    this.cockpit.leaveScreen();
+    this.cab.leaveScreen();
   }
 
   /** The screen `focusScreen` put the camera on, and where the screen is over the view. */
   focusedScreen(): FocusedScreen | null {
     const { clientWidth, clientHeight } = this.renderer.domElement;
-    return this.cockpit.focusedScreen(clientWidth, clientHeight);
+    return this.cab.focusedScreen(clientWidth, clientHeight);
+  }
+
+  /** The keys, levers and knobs of tug `ship`: in the player's own cab, and as the world draws them. */
+  switches(ship: EntityId): Switches[] {
+    const own = ship === this.ownTug?.id ? this.cab.switches : null;
+    const seen = this.ships.switches(ship);
+    return [own, seen].filter((s) => s !== null && s !== undefined);
+  }
+
+  /**
+   * Takes `shot` once this frame is drawn. False if there's no such camera
+   * now, such as one on a Meridian that has left.
+   */
+  film(shot: Shot): boolean {
+    if (!this.cameraOf(shot)) return false;
+    this.shot = shot;
+    return true;
+  }
+
+  private cameraOf({ on, anchor }: Shot): { from: EntityFrame; at: CameraAnchor } | null {
+    const from = on === "tug" ? this.ownTug : this.meridian;
+    const at = (on === "tug" ? this.tugCameras : this.meridianCameras).get(anchor);
+    return from && at ? { from, at } : null;
+  }
+
+  /**
+   * Draws the world as a camera on a tug or the Meridian sees it. The picture
+   * makes do with the sun's shadows as drawn for the player's own view, and
+   * goes without the drifting dust, which is made for the player's eye.
+   */
+  private takeShot(shot: Shot): void {
+    const found = this.cameraOf(shot);
+    if (!found) return;
+    const { from, at } = found;
+    const camera = this.shotCamera;
+    camera.aspect = shot.aspect;
+    const half = Math.tan(THREE.MathUtils.degToRad(shot.width) / 2);
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half / shot.aspect));
+    camera.updateProjectionMatrix();
+    camera.position.copy(at.position).applyQuaternion(from.orientation);
+    camera.position.add(from.position).sub(this.origin);
+    camera.quaternion.copy(from.orientation).multiply(at.quaternion);
+    camera.rotateX(THREE.MathUtils.degToRad(shot.tilt));
+    camera.updateMatrixWorld();
+
+    const body = this.ownTug && this.ships.body(this.ownTug.id);
+    const hidden = body && !body.visible;
+    if (hidden) body.visible = true;
+    this.decks.film(this.ownTug ?? null);
+    this.dust.points.visible = false;
+    const { shadow } = this.sunLight;
+    shadow.autoUpdate = false;
+    this.scene.matrixWorldAutoUpdate = false;
+    this.bay.sync(this.meridian, this.tugs, camera, this.origin);
+
+    this.renderer.setRenderTarget(shot.target);
+    this.renderer.render(this.scene, camera);
+    this.renderer.setRenderTarget(null);
+
+    this.scene.matrixWorldAutoUpdate = true;
+    shadow.autoUpdate = true;
+    this.dust.points.visible = true;
+    if (hidden) body.visible = false;
+    this.decks.film(null);
   }
 
   /** A drawn rock: where it is, how big it is, and where its surface is. */
@@ -657,7 +764,7 @@ export class View {
     }
     if (this.shakes && this.seated && impact.ship === this.ownShip) {
       push.applyQuaternion(this.attitude.clone().invert());
-      this.cockpit.shake.hit(push, strength);
+      this.cab.shake.hit(push, strength);
     }
   }
 
@@ -676,7 +783,7 @@ export class View {
     );
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    this.cockpit.setProjection(this.camera.fov, aspect);
+    this.cab.setProjection(this.camera.fov, aspect);
     this.renderer.setSize(width, height);
     this.post.setSize(width, height, pixelRatio);
     this.particles.setViewport(height * pixelRatio, this.camera.fov);

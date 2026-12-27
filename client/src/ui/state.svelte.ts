@@ -1,6 +1,5 @@
 import type { DroneView, FaceView, HarvestView } from "../game/harvest";
 import type { Outlook } from "../game/session";
-import type { Target } from "../game/targeting";
 import type { FrameStats } from "../render/frame-timer";
 import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
@@ -16,6 +15,7 @@ import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { WaitRecord } from "../net/protocol/WaitRecord";
 import { ActionQueue, type PanelName, type UiAction } from "./actions";
+import { KeysList } from "./keys-list";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 import { NO_SYSTEMS, type SystemsView } from "./systems/view";
 
@@ -110,6 +110,13 @@ export class Ui {
   /** Screen-space markers over the 3D view. Refreshed every frame. */
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
+  /** Decides whether the list of keys is up; `showHelp` follows it for the components. */
+  readonly keysList = new KeysList();
+  showHelp = $state(this.keysList.shown);
+  /** The player looks at part of the cab, so marks on the world make way for it. */
+  onCab = $state(false);
+  /** The player looks at their seat's repair panels, which the list of keys would cover. */
+  onRepair = $state(false);
   /** The open panels that take the keyboard and mouse, the one in front last. */
   panels = $state.raw<readonly PanelName[]>([]);
   /** Whether the mouse is captured for looking around (a click on the view takes it). */
@@ -174,6 +181,8 @@ export interface FocusView {
   screen: string;
   /** Where the screen is over the view, in CSS pixels. */
   rect: Rect;
+  /** The same for the screen and the switches that go with it. */
+  frame: Rect;
   /** The view has arrived: the screen is square on and keeps still. */
   settled: boolean;
 }
@@ -199,8 +208,6 @@ export interface HudState {
   outlook: Outlook | null;
   /** The player's vote for a wait of `days`, which came after the wait on the table had changed to `now` days. */
   missedVote: { days: number; now: number } | null;
-  /** The player tried to launch, and the other tug is still being drawn in across their way out. */
-  launchHeld: boolean;
   /** What the shop sells and the lab teaches; null until the server first says. */
   catalogue: Catalogue | null;
   /** What the expedition owns, holds and researches; null until the server first says. */
@@ -210,15 +217,8 @@ export interface HudState {
    * first says. Everything the UI shows of the harvest comes from here.
    */
   harvest: HarvestView | null;
-  /** Speed of the tug we're aboard, m/s. */
-  speed: number;
-  target: Target | null;
   /** The seat the local player sits in, if aboard. */
   seat: Seat | null;
-  /** Our tug's last scan. */
-  scan: ScanState | null;
-  /** Metres from our tug to the delivery zone's edge (0 inside). */
-  dockDistance: number | null;
   /** The 3D view as rendered, and the screen's own resolution, in device pixels. */
   renderSize: Size;
   nativeSize: Size;
@@ -243,7 +243,10 @@ export interface MarkerView {
     /** Out of reach, in reach, scanned and ready to cut, or being cut. */
     state: "far" | "ready" | "scanned" | "cutting";
     label: string;
+    /** What to do about the rock, or empty. */
     hint: string;
+    /** How far under the middle of the mark its words start, px. */
+    words: number;
   } | null;
   /** Bracket on the free block nearest the deck, or the one being despun. */
   block: {
@@ -255,7 +258,6 @@ export interface MarkerView {
     /** Drifting free, being despun, or calm and close enough to catch. */
     state: "free" | "despin" | "ready";
     label: string;
-    hint: string;
   } | null;
   /** The deck's catch point while a block is near; pinned to the screen edge when off screen. */
   capture: { x: number; y: number; ready: boolean } | null;
@@ -269,6 +271,8 @@ export interface MarkerView {
     y: number;
     urgent: boolean;
     label: string;
+    /** How far under the middle of the mark its words start, px. */
+    words: number;
   } | null;
   /** The cracked ice faces with ice left on them. */
   faces: {
@@ -278,8 +282,10 @@ export interface MarkerView {
     /** The face looks away from the player: its rock is in between. */
     hidden: boolean;
     label: string;
-    /** How the face is doing, for one near the middle of the view. */
-    detail: string | null;
+    /** How the face is doing, for one near the middle of the view, or empty. */
+    detail: string;
+    /** How far under the middle of the mark its words start, px. */
+    words: number;
   }[];
   /** Name tags on the other tug. */
   tags: { tug: number; x: number; y: number; label: string }[];
@@ -296,15 +302,10 @@ const EMPTY_HUD: HudState = {
   mission: null,
   outlook: null,
   missedVote: null,
-  launchHeld: false,
   catalogue: null,
   campaign: null,
   harvest: null,
-  speed: 0,
-  target: null,
   seat: null,
-  scan: null,
-  dockDistance: null,
   renderSize: { width: 0, height: 0 },
   nativeSize: { width: 0, height: 0 },
   debug: {

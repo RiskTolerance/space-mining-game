@@ -6,6 +6,7 @@ import { Keyboard } from "../input/keyboard";
 import type { ClientMsg } from "../net/protocol/ClientMsg";
 import type { Vec3 } from "../net/protocol/Vec3";
 import { Controls } from "./controls";
+import { Course } from "./course";
 import { Look } from "./look";
 import type { Session, Situation } from "./session";
 
@@ -27,7 +28,8 @@ function cab() {
   const keys = new Keyboard(page as Window, (code) => gameHears(state.focus, code));
   keys.watchRightButton(view);
   const look = new Look();
-  const controls = new Controls(keys, look, session);
+  const course = new Course();
+  const controls = new Controls(keys, course, session);
   const key = (type: string, code: string) =>
     page.dispatchEvent(Object.assign(new Event(type), { code, key: code }));
   const mouse = (on: EventTarget, type: string, button: number, buttons: number) =>
@@ -48,6 +50,7 @@ function cab() {
     /** The input that a frame sends, or null if it's what the server already has. */
     frame: (s = at()): Input | null => {
       sent.length = 0;
+      course.reset(look.gaze);
       controls.fly((now += 100), s);
       return (sent.at(-1) as Input | undefined) ?? null;
     },
@@ -142,15 +145,19 @@ describe("the pilot's keys", () => {
 });
 
 describe("a key press", () => {
-  it("scans with V and opens the systems with M, and nothing with the flight keys", () => {
+  it("scans with V, opens the systems with M and turns to the next camera with H", () => {
     const { hold, controls } = cab();
-    hold("KeyV", "KeyM");
+    hold("KeyV", "KeyM", "KeyH");
     expect(controls.takeActions()).toEqual([
       { kind: "scan" },
       { kind: "openSystem", system: null },
+      { kind: "nextCamera" },
     ]);
-    // H is kept free for the cab's camera.
-    hold("KeyR", "KeyF", "KeyQ", "KeyE", "KeyZ", "KeyH");
+  });
+
+  it("asks for nothing with the flight keys, which are held", () => {
+    const { hold, controls } = cab();
+    hold("KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyF", "KeyQ", "KeyE", "KeyZ");
     expect(controls.takeActions()).toEqual([]);
   });
 });

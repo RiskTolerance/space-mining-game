@@ -21,7 +21,7 @@ const IN_FRONT_OF_BAY = Math.cos(Math.PI / 6);
 /**
  * Where our tug goes to dock (world): the delivery zone's centre, or the
  * tug's own berth once it's alongside and in front of the bay. `distance` is
- * to the zone's edge, m (0 inside).
+ * to the berth, m, as the cab's readouts give it.
  */
 export interface DockPoint {
   phase: DockPhase;
@@ -34,17 +34,17 @@ export function dockPoint({ mothership, rules, myShip, ownShip }: Situation): Do
   const inWorld = (local: Vec3) =>
     new Vector3().fromArray(local).applyQuaternion(mothership.orientation).add(mothership.position);
   const zone = inWorld(rules.dockOffset);
-  const berth = rules.berths[myShip.tug];
-  const goal = berth ? inWorld(berth) : zone;
+  const local = rules.berths[myShip.tug];
+  const berth = local ? inWorld(local) : zone;
   const inFront = () => {
-    const [out, tug] = [zone.clone().sub(goal), ownShip.position.clone().sub(goal)];
+    const [out, tug] = [zone.clone().sub(berth), ownShip.position.clone().sub(berth)];
     return tug.dot(out) > IN_FRONT_OF_BAY * tug.length() * out.length();
   };
   const toBerth = held(myShip.dock) || (myShip.dock === "alongside" && inFront());
   return {
     phase: myShip.dock,
-    position: toBerth ? goal : zone,
-    distance: Math.max(zone.distanceTo(ownShip.position) - rules.dockRange, 0),
+    position: toBerth ? berth : zone,
+    distance: berth.distanceTo(ownShip.position),
   };
 }
 
@@ -102,8 +102,6 @@ export function markerInput(
             radius: Math.hypot(...blockState.halfExtents),
             resource: blockState.resource,
             mass: blockState.mass,
-            speed: blockEntity.velocity.distanceTo(ownShip.velocity),
-            distance: watched?.distance ?? null,
             check: watched?.check ?? null,
             despinning: cutting?.mode === "despin",
           }
@@ -142,14 +140,8 @@ export function markerInput(
   };
 }
 
-/** The panels' numbers. */
-export function hudState(
-  s: Situation,
-  session: Session,
-  view: View,
-  target: Target | null,
-  dock: DockPoint | null,
-): HudState {
+/** What the page's menus and messages show. */
+export function hudState(s: Situation, session: Session, view: View): HudState {
   return {
     status: session.status,
     full: session.full,
@@ -171,12 +163,7 @@ export function hudState(
         )
       : null,
     missedVote: session.missedVote,
-    launchHeld: session.launchHeldBy !== null,
-    speed: s.ownShip?.velocity.length() ?? 0,
-    target,
     seat: s.me?.seat ?? null,
-    scan: s.scan,
-    dockDistance: dock?.distance ?? null,
     renderSize: view.renderSize,
     nativeSize: view.nativeSize,
     debug: {

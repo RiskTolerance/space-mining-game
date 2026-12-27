@@ -110,10 +110,17 @@ describe("the votes", () => {
         votes: { start: [], newExpedition, countHeld: null },
       }) as unknown as MissionState;
     expect(voteCall(votes([12], [11], []), PLAYERS, 11)).toBe(
-      "P2 voted to wait 10 days · You voted to leave · B to vote",
+      "Votes to wait and to leave · B to vote",
+    );
+    expect(voteCall(votes([12], [], []), PLAYERS, 11)).toBe("P2 voted to wait 10 days · B to vote");
+    expect(voteCall(votes([], [11, 12], []), PLAYERS, 11)).toBe(
+      "You, P2 voted to leave · B to vote",
+    );
+    expect(voteCall(votes([], [11], [13]), PLAYERS, 11)).toBe(
+      "Votes on the board and in the shop · B and U",
     );
     expect(voteCall(votes([], [], [13]), PLAYERS, 11)).toBe(
-      "P3 voted for a new expedition · U to vote",
+      "P3 chose a new expedition · U to vote",
     );
     expect(voteCall(votes([], [], []), PLAYERS, 11)).toBe(null);
   });

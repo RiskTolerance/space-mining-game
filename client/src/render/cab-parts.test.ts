@@ -72,4 +72,15 @@ describe("CabParts", () => {
     parts.light(null);
     expect(light.geometry).not.toBe(mesh.geometry);
   });
+
+  it("turns the light with a lever that is thrown under the reticle", () => {
+    const parts = new CabParts();
+    const lever = named(box(1), "Control · A · Lever");
+    parts.setModel(new THREE.Group().add(lever));
+    parts.light("Control · A · Lever");
+    lever.rotation.z = 1;
+    lever.updateMatrixWorld(true);
+    parts.light("Control · A · Lever");
+    expect(parts.highlight.children[0]!.matrix.equals(lever.matrixWorld)).toBe(true);
+  });
 });

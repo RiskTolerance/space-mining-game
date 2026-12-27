@@ -73,6 +73,8 @@ export interface Situation {
   /** Tonnes in our tug's hold, and whether the hold is full. */
   load: number;
   hauling: boolean;
+  /** The player tried to launch, and the other tug is still being drawn in across their way out. */
+  launchHeld: boolean;
 }
 
 /** We're connected and aboard a tug, at a stop that's still on. */
@@ -231,6 +233,7 @@ export class Session {
       systems: systems?.ship === myShip?.id ? systems : null,
       load,
       hauling: rules !== null && load >= rules.cargoCapacity - 1e-6,
+      launchHeld: this.launchHeldBy !== null,
     };
   }
 

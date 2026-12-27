@@ -1,166 +1,132 @@
 <script lang="ts">
-  import { RESOURCE_INFO, tugColor } from "../game/resources";
+  import { RESOURCE_INFO } from "../game/resources";
+  import { FACE, URGENT, WAYPOINT } from "./marks";
   import type { MarkerView } from "./state.svelte";
 
   let { markers }: { markers: MarkerView } = $props();
 
   const BRACKET_COLOR = {
     far: "var(--color-dim)",
-    ready: "var(--color-ok)",
-    scanned: "var(--color-ok)",
-    cutting: "var(--color-laser)",
+    ready: "var(--color-nominal)",
+    scanned: "var(--color-nominal)",
+    cutting: "var(--color-accent)",
   } as const;
   const BLOCK_COLOR = {
     free: "var(--color-ink)",
-    despin: "var(--color-laser)",
-    ready: "var(--color-ok)",
+    despin: "var(--color-accent)",
+    ready: "var(--color-nominal)",
   } as const;
+
+  /** The four corners of a box `size` wide round the origin, with arms `arm` long. */
+  function corners(size: number, arm: number): string {
+    const r = size / 2;
+    return [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ]
+      .map(([x, y]) => `M${x! * (r - arm)} ${y! * r}H${x! * r}V${y! * (r - arm)}`)
+      .join("");
+  }
 </script>
+
+<!-- A mark over the world: every stroke has a dark edge, so it reads over sunlit rock and bright rings. -->
+{#snippet mark(at: { x: number; y: number }, d: string, color: string, width = 2, dash = "")}
+  <svg
+    class="absolute top-0 left-0 overflow-visible fill-none will-change-transform"
+    width="1"
+    height="1"
+    style:transform="translate({at.x}px, {at.y}px)"
+  >
+    <path {d} stroke="var(--color-ground)" stroke-opacity="0.75" stroke-width={width + 3} />
+    <path {d} stroke={color} stroke-width={width} stroke-dasharray={dash} />
+  </svg>
+{/snippet}
+
+<!-- Words under a mark, or over it, `gap` pixels from its middle. -->
+{#snippet words(
+  at: { x: number; y: number },
+  gap: number,
+  label: string,
+  color: string,
+  hint = "",
+  hintColor = "var(--color-ink)",
+)}
+  <div
+    class="absolute top-0 left-0 will-change-transform"
+    style:transform="translate({at.x}px, {at.y + gap}px)"
+  >
+    <div
+      class={[
+        "-translate-x-1/2 text-center font-readout text-xs whitespace-nowrap text-shadow-mark",
+        gap < 0 && "-translate-y-full",
+      ]}
+    >
+      <div style:color>{label}</div>
+      {#if hint}<div style:color={hintColor}>{hint}</div>{/if}
+    </div>
+  </div>
+{/snippet}
 
 {#if markers.bracket}
   {@const b = markers.bracket}
-  <div
-    class="absolute top-0 left-0 will-change-transform"
-    style:transform="translate({b.x - b.size / 2}px, {b.y - b.size / 2}px)"
-    style:width="{b.size}px"
-    style:height="{b.size}px"
-    style:--c={BRACKET_COLOR[b.state]}
-    style:--res={b.color}
-  >
-    <i class="absolute top-0 left-0 size-3 border-t-2 border-l-2 border-(--c)"></i>
-    <i class="absolute top-0 right-0 size-3 border-t-2 border-r-2 border-(--c)"></i>
-    <i class="absolute bottom-0 left-0 size-3 border-b-2 border-l-2 border-(--c)"></i>
-    <i class="absolute right-0 bottom-0 size-3 border-r-2 border-b-2 border-(--c)"></i>
-    <div
-      class="absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2 text-center whitespace-nowrap"
-    >
-      <div class="text-xs tracking-[0.08em] text-(--res)">{b.label}</div>
-      <div class="font-mono text-[11px] text-(--c)">{b.hint}</div>
-    </div>
-  </div>
+  {@render mark(b, corners(b.size, 12), BRACKET_COLOR[b.state])}
+  {@render words(b, b.words, b.label, b.color, b.hint, BRACKET_COLOR[b.state])}
 {/if}
 
 {#if markers.block}
   {@const b = markers.block}
-  <!-- A freed block: tighter corners than a rock's, with its drift and distance. -->
-  <div
-    class="absolute top-0 left-0 will-change-transform"
-    style:transform="translate({b.x - b.size / 2}px, {b.y - b.size / 2}px)"
-    style:width="{b.size}px"
-    style:height="{b.size}px"
-    style:--c={BLOCK_COLOR[b.state]}
-    style:--res={b.color}
-  >
-    <i class="absolute top-0 left-0 size-2 border-t-[1.5px] border-l-[1.5px] border-(--c)"></i>
-    <i class="absolute top-0 right-0 size-2 border-t-[1.5px] border-r-[1.5px] border-(--c)"></i>
-    <i class="absolute bottom-0 left-0 size-2 border-b-[1.5px] border-l-[1.5px] border-(--c)"></i>
-    <i class="absolute right-0 bottom-0 size-2 border-r-[1.5px] border-b-[1.5px] border-(--c)"></i>
-    <div
-      class="absolute bottom-[calc(100%+4px)] left-1/2 -translate-x-1/2 text-center whitespace-nowrap"
-    >
-      <div class="text-[11px] tracking-[0.08em] text-(--res)">{b.label}</div>
-      <div class="font-mono text-[10px] text-(--c)">{b.hint}</div>
-    </div>
-  </div>
+  <!-- A freed block: tighter corners than a rock's. -->
+  {@render mark(b, corners(b.size, 8), BLOCK_COLOR[b.state], 1.5)}
+  {@render words(b, -b.size / 2 - 6, b.label, b.color)}
 {/if}
 
 {#if markers.capture}
   {@const c = markers.capture}
+  {@const color = c.ready ? "var(--color-nominal)" : "var(--color-ink)"}
   <!-- The deck's catch point: bring the block here. -->
-  <div
-    class="absolute top-0 left-0 will-change-transform"
-    style:transform="translate({c.x}px, {c.y}px)"
-    style:--c={c.ready ? "var(--color-ok)" : "var(--color-ink)"}
-  >
-    <div class="absolute -top-2 -left-2 size-4 border-[1.5px] border-dashed border-(--c)"></div>
-    <div class="absolute -top-px -left-[3px] h-0.5 w-1.5 bg-(--c)"></div>
-    <div
-      class="absolute top-3 left-0 -translate-x-1/2 text-[10px] tracking-[0.1em] whitespace-nowrap text-(--c) uppercase"
-    >
-      Deck
-    </div>
-  </div>
+  {@render mark(c, "M-8 -8H8V8H-8ZM-4 0H4", color, 1.5, "4 3")}
+  {@render words(c, 12, "DECK", color)}
 {/if}
 
 {#if markers.spot}
-  {@const s = markers.spot}
+  {@const color = markers.spot.live ? "var(--color-accent)" : "var(--color-dim)"}
   <!-- The aiming dot: the laser is invisible, so this is where it lands. -->
-  <div
-    class={[
-      "absolute -top-1.5 -left-1.5 size-3 rounded-full border-[1.5px] will-change-transform",
-      s.live ? "border-laser shadow-[0_0_8px_var(--color-laser)]" : "border-dim",
-    ]}
-    style:transform="translate({s.x}px, {s.y}px)"
-  ></div>
+  {@render mark(markers.spot, "M-6 0A6 6 0 1 0 6 0A6 6 0 1 0 -6 0", color)}
 {/if}
 
 {#if markers.despinAim}
-  {@const a = markers.despinAim}
   <!-- Where despin pulses should land: put the sight here. -->
-  <div
-    class="absolute top-0 left-0 will-change-transform"
-    style:transform="translate({a.x}px, {a.y}px)"
-  >
-    <div
-      class="absolute -top-[9px] -left-[9px] size-[18px] rounded-full border-[1.5px] border-laser"
-    ></div>
-    <i class="absolute -top-3.5 -left-px h-2 w-0.5 bg-laser"></i>
-    <i class="absolute top-1.5 -left-px h-2 w-0.5 bg-laser"></i>
-    <i class="absolute -top-px -left-3.5 h-0.5 w-2 bg-laser"></i>
-    <i class="absolute -top-px left-1.5 h-0.5 w-2 bg-laser"></i>
-  </div>
+  {@render mark(
+    markers.despinAim,
+    "M-9 0A9 9 0 1 0 9 0A9 9 0 1 0 -9 0M0 -15V-7M0 7V15M-15 0H-7M7 0H15",
+    "var(--color-accent)",
+  )}
 {/if}
 
 {#if markers.waypoint}
   {@const w = markers.waypoint}
-  <div
-    class="absolute top-0 left-0 will-change-transform"
-    style:transform="translate({w.x}px, {w.y}px)"
-    style:--c={w.urgent
-      ? "var(--color-dock)"
-      : "color-mix(in srgb, var(--color-dock) 55%, transparent)"}
-  >
-    <div
-      class={[
-        "absolute -top-[7px] -left-[7px] size-3 rotate-45 border-[1.5px] border-(--c)",
-        w.urgent && "bg-dock/25 shadow-[0_0_12px_var(--c)]",
-      ]}
-    ></div>
-    <div
-      class="absolute top-3 left-0 -translate-x-1/2 text-[11px] tracking-[0.1em] whitespace-nowrap text-(--c) uppercase"
-    >
-      {w.label}
-    </div>
-  </div>
+  <!-- The Meridian's bay: larger once the crew should head there. -->
+  {@const r = w.urgent ? URGENT : WAYPOINT}
+  {@render mark(w, `M0 ${-r}L${r} 0L0 ${r}L${-r} 0Z`, "var(--color-nominal)", w.urgent ? 3 : 2)}
+  {@render words(w, w.words, w.label, "var(--color-nominal)")}
 {/if}
 
 {#each markers.faces as face (face.number)}
-  <!-- A cracked ice face: how much ice is left, and more of it in the middle of the view. -->
-  <div
-    class={["absolute top-0 left-0 will-change-transform", face.hidden && "opacity-45"]}
-    style:transform="translate({face.x}px, {face.y}px)"
-    style:--res={RESOURCE_INFO.ice.color}
-  >
-    <div
-      class="absolute -top-[5px] -left-[5px] grid size-2.5 grid-cols-2 gap-px"
-      aria-hidden="true"
-    >
-      <i class="bg-(--res)"></i><i class="border border-(--res)"></i>
-      <i class="border border-(--res)"></i><i class="bg-(--res)"></i>
-    </div>
-    <div class="absolute top-2.5 left-0 -translate-x-1/2 text-center font-mono whitespace-nowrap">
-      <div class="text-[11px] text-(--res)">{face.label}</div>
-      {#if face.detail}<div class="text-[10px] text-dim">{face.detail}</div>{/if}
-    </div>
+  {@const color = RESOURCE_INFO.ice.color}
+  <!-- A cracked ice face, as a square of the crazing grid; faint while its rock is in the way. -->
+  <div class={[face.hidden && "opacity-45"]}>
+    {@render mark(
+      face,
+      `M${-FACE} ${-FACE}H${FACE}V${FACE}H${-FACE}ZM${-FACE} 0H${FACE}M0 ${-FACE}V${FACE}`,
+      color,
+      1.5,
+    )}
+    {@render words(face, face.words, face.label, color, face.detail)}
   </div>
 {/each}
 
 {#each markers.tags as tag (tag.tug)}
-  <div
-    class="absolute top-0 left-0 -ml-[30px] w-[60px] text-center font-mono text-[10px] text-(--tug) will-change-transform"
-    style:transform="translate({tag.x}px, {tag.y}px)"
-    style:--tug={tugColor(tag.tug)}
-  >
-    {tag.label}
-  </div>
+  {@render words(tag, 0, tag.label, "var(--color-crew)")}
 {/each}

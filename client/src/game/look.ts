@@ -35,7 +35,7 @@ export class Look {
     this.gaze.copy(attitude);
   }
 
-  /** Keeps the head still in its seat while the Meridian turns the tug, so the gaze turns too. */
+  /** Keeps the head still in its seat while the tug turns to `attitude`, so the gaze turns too. */
   ride(attitude: Quaternion): void {
     this.gaze.copy(attitude).multiply(this.head);
   }

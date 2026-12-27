@@ -121,9 +121,9 @@ A system joins a stop through four functions in `server/src/game/world/window.rs
 
 ### Client
 
-- **The board** is `BoardView.svelte`, which fills whatever holds it. `BoardPanel.svelte` puts it over the view; a cab screen can hold it later through `SCREEN_PANELS`. The board opens with B or a click on the Meridian panel, takes the keyboard, and closes with B, Esc or a launch.
+- **The board** is `BoardView.svelte`, which fills whatever holds it. `BoardPanel.svelte` puts it over the view; a cab screen can hold it later through `SCREEN_PANELS`. The board opens with B, takes the keyboard, and closes with B, Esc or a launch.
 - **The board's keys:** ← and → turn the days (with Shift, five at a time), T turns them to the wait on the table, V votes to wait, G votes to leave, and L launches. A vote that would settle things at once asks for a second press within four seconds.
-- **In flight** the Meridian panel (`WindowPanel.svelte`) shows only the lines and the days left. A docked crew sees above the launch prompt who has voted for what.
+- **In the cab** the Main screens give the days left and what the Meridian still needs while the tug is in its berth. In flight, the Right screens' page for the hold gives what's needed of each resource.
 - **Skipped time** is covered by `TimeSkip.svelte`, set off by a `lastWait` with a new tick. A player who joins later doesn't see the transition.
 - The words and the rounding are in `client/src/game/board.ts`: what's aboard rounds down and what's needed rounds up.
 

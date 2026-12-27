@@ -62,6 +62,12 @@ export type UiAction =
   | { kind: "stopCut" }
   /** Despin the free block nearest the deck. */
   | { kind: "despin" }
+  /** Put the next camera on the cab's Camera screen. */
+  | { kind: "nextCamera" }
+  /** The cabin's lights up or down. */
+  | { kind: "cabinLights" }
+  /** Show or hide the list of keys. */
+  | { kind: "help" }
   /** Open the panel of one of the tug's systems; null opens the overview of all five. */
   | { kind: "openSystem"; system: TugSystem | null }
   /** Work a switch, valve or tool of our tug's systems. */

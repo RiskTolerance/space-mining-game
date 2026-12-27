@@ -85,6 +85,11 @@ export class Upkeep {
     }
   }
 
+  /** The system whose panel the server knows we have open. */
+  get opened(): TugSystem | null {
+    return this.view.open;
+  }
+
   /** The player opened the panel of `system`, or the overview with null. */
   open(system: TugSystem | null): void {
     this.change({ open: system, refusal: null, currents: [] });

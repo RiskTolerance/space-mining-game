@@ -41,8 +41,10 @@ Neutrals are `ground` `#080b0e`, `panel` `#0e1419`, `ink` `#e3edf1`, `ink-dim` `
 | Face                       | Use                                                        |
 | -------------------------- | ---------------------------------------------------------- |
 | B612                       | screen text; drawn by Airbus and ENAC for cockpit displays |
-| B612 Mono                  | every number                                               |
+| B612 Bold                  | every number                                               |
 | Sofia Sans Extra Condensed | markings, titles and placards                              |
+
+Every digit of B612 is equally wide (0.65 em, as wide as B612 Mono's), so a number holds still while its digits change. Only B612 Mono's point is wider, which leaves a gap in a number such as 18.0, so the cab does without B612 Mono.
 
 Screen text is at least 0.4° of visual angle at the eye, doubled for a game screen. No Eurostile-style faces.
 
@@ -95,14 +97,14 @@ Placard wording follows Simplified Technical English.
 
 This lands with the cockpit (build order step 3), since the HUD moves onto the visor and the MFDs then anyway.
 
-| Where                                   | Now                                                                 | Change to                                                                                                                                                        |
-| --------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client/src/style.css`                  | `signal`, `ok`, `warn`, `cut`, `dock`, `prop`; Apple-only fonts     | The system's tokens (`ground` … `crew`). B612, B612 Mono and Sofia Sans Extra Condensed self-hosted through Fontsource, loaded before the first canvas MFD draw. |
-| `client/src/game/resources.ts`          | four `TUG_COLORS` (tug 2 is the old warning hex); iron `#d9925b`    | No per-tug colours: your tug is `accent`, the other is `crew`. Iron becomes `#b39a74`.                                                                           |
-| `client/src/ui/Markers.svelte`          | hard-coded `#ffb070` and the dock colour at 55%                     | Tokens only (also flagged by the code audit).                                                                                                                    |
-| `client/src/render/view.ts`             | done for the mid belt: fill 0.12, sun `#fff3ea` at 3.5 with shadows | Per stage, from the table under **Light**.                                                                                                                       |
-| `client/src/render/ships.ts`, `glow.ts` | a visible orange beam                                               | Spot, plume and aiming dot; the beam only on the laser camera.                                                                                                   |
-| `client/src/render/mothership.ts`       | a glowing green dock shell                                          | Docking-target markings and floods; a ◇ marker in `nominal` on the HUD.                                                                                          |
+| Where                                   | Now                                                                 | Change to                                                                                                                                             |
+| --------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client/src/style.css`                  | `signal`, `ok`, `warn`, `cut`, `dock`, `prop`; Apple-only fonts     | The system's tokens (`ground` … `crew`). B612 and Sofia Sans Extra Condensed self-hosted through Fontsource, loaded before the first canvas MFD draw. |
+| `client/src/game/resources.ts`          | four `TUG_COLORS` (tug 2 is the old warning hex); iron `#d9925b`    | No per-tug colours: your tug is `accent`, the other is `crew`. Iron becomes `#b39a74`.                                                                |
+| `client/src/ui/Markers.svelte`          | hard-coded `#ffb070` and the dock colour at 55%                     | Tokens only (also flagged by the code audit).                                                                                                         |
+| `client/src/render/view.ts`             | done for the mid belt: fill 0.12, sun `#fff3ea` at 3.5 with shadows | Per stage, from the table under **Light**.                                                                                                            |
+| `client/src/render/ships.ts`, `glow.ts` | a visible orange beam                                               | Spot, plume and aiming dot; the beam only on the laser camera.                                                                                        |
+| `client/src/render/mothership.ts`       | a glowing green dock shell                                          | Docking-target markings and floods; a ◇ marker in `nominal` on the HUD.                                                                               |
 
 ## Not needed yet
 

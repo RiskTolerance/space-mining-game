@@ -12,14 +12,27 @@ export class Pointer {
   /** `suspend` freed the mouse, so `resume` takes it again. */
   private suspended = false;
   private readonly element: HTMLElement;
+  /** Where the free mouse is over the view, -1 to 1 right and up; null while it's elsewhere. */
+  cursor: { x: number; y: number } | null = null;
 
-  /** `onClick` hears the clicks made while the mouse is captured. */
+  /** `onClick` hears the main button's clicks on the view that don't take the mouse. */
   constructor(element: HTMLElement, canTake: () => boolean, onClick: () => void) {
     this.element = element;
-    element.addEventListener("click", () => {
-      if (this.locked) onClick();
-      else if (canTake()) void this.lock();
+    element.addEventListener("click", (e) => {
+      // While the page has the mouse, Chrome sends a click for the right button
+      // too, and that button turns the tug.
+      if (e.button !== 0) return;
+      if (!this.locked && canTake()) void this.lock();
+      else onClick();
     });
+    element.addEventListener("mousemove", (e) => {
+      const { clientWidth, clientHeight } = element;
+      this.cursor = {
+        x: (e.offsetX / clientWidth) * 2 - 1,
+        y: 1 - (e.offsetY / clientHeight) * 2,
+      };
+    });
+    element.addEventListener("mouseleave", () => (this.cursor = null));
     element.addEventListener(
       "wheel",
       (e) => {

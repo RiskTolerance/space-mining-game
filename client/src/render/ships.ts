@@ -7,24 +7,29 @@ import type { EntityId } from "../net/protocol/EntityId";
 import type { CutterState } from "../net/protocol/CutterState";
 import type { Regime } from "../net/protocol/Regime";
 import type { Resource } from "../net/protocol/Resource";
+import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
 import { glowSprite, type GlowMaterial, plumeGeometry, plumeMaterial } from "./glow";
+import { Crew } from "./crew";
 import { driveAnchors, type Model, showTugNumber } from "./models";
 import type { Particles } from "./particles";
+import { Switches } from "./switches";
 
 /**
  * Beyond this, another tug's cabin can't be made out through its glass, so
  * its interior meshes (about 40% of the model) aren't drawn.
  */
 const INTERIOR_RANGE = 300; // m
-/** The model's cabin meshes: its rooms and the screens in them. */
-const INTERIOR_PARTS = /^(Interior|Screen)/;
+/** The model's cabin meshes: its rooms, and the screens and the seats' harnesses in them. */
+const INTERIOR_PARTS = /^(Interior|Screen|Harness)/;
 /**
  * Beyond this a tug's switches, a few centimetres each, aren't drawn. Each
  * switch is its own mesh, so together they'd cost about 100 draw calls.
  */
 const CONTROL_RANGE = 40; // m
 const CONTROL_PARTS = /^Control/;
+/** Beyond this the crew are the plain figure in one mesh. */
+const CREW_RANGE = 25; // m
 const PLUME_RADIUS = 0.9; // m at the nozzle
 const PLUME_LENGTH = 20; // m at throttle 1
 /** Plume particles per second off the spot, in the window. */
@@ -77,6 +82,9 @@ interface ShipVisual {
   /** The body's cabin meshes, drawn only up close. */
   interior: THREE.Object3D[];
   controls: THREE.Object3D[];
+  switches: Switches;
+  /** Null until both the tug and the crew models load. */
+  crew: Crew | null;
   /** One plume and glow per nozzle; the plumes share a material. */
   plumes: THREE.Mesh[];
   nozzleGlows: THREE.Sprite[];
@@ -100,6 +108,7 @@ export class ShipRenderer {
   private readonly visuals = new Map<EntityId, ShipVisual>();
   /** Null until the tug model loads: the tugs draw only their plumes and spots. */
   private model: Model | null = null;
+  private crewModel: Model | null = null;
   private readonly particles: Particles;
 
   constructor(particles: Particles) {
@@ -111,9 +120,26 @@ export class ShipRenderer {
     for (const visual of this.visuals.values()) this.setBody(visual);
   }
 
+  /** The figure in each tug's taken seats. */
+  setCrewModel(model: Model): void {
+    this.crewModel = model;
+    for (const visual of this.visuals.values()) this.setBody(visual);
+  }
+
+  /** The hull of tug `ship` as the world draws it, which is hidden while the local player sits in that tug. */
+  body(ship: EntityId): THREE.Object3D | undefined {
+    return this.visuals.get(ship)?.body;
+  }
+
+  /** The keys, levers and knobs in tug `ship`, as seen from outside. */
+  switches(ship: EntityId): Switches | undefined {
+    return this.visuals.get(ship)?.switches;
+  }
+
   sync(
     ships: readonly EntityFrame[],
     states: ReadonlyMap<EntityId, ShipState>,
+    players: readonly PlayerState[],
     targets: TargetLookup,
     time: number,
     dt: number,
@@ -144,6 +170,11 @@ export class ShipRenderer {
       const range = ship.position.distanceTo(viewer);
       for (const part of visual.interior) part.visible = range < INTERIOR_RANGE;
       for (const part of visual.controls) part.visible = range < CONTROL_RANGE;
+      visual.switches.update(dt);
+      if (visual.crew && state) {
+        visual.crew.group.visible = range < INTERIOR_RANGE;
+        visual.crew.sync(state, players, range < CREW_RANGE, null, dt);
+      }
 
       this.updatePlume(visual, off ? 0 : ship.throttle, time);
       this.updateSpot(visual, off ? null : (state?.cutting ?? null), targets, dt);
@@ -175,6 +206,8 @@ export class ShipRenderer {
       body: new THREE.Group(),
       interior: [],
       controls: [],
+      switches: new Switches(root),
+      crew: null,
       tug: -1,
       sparkDebt: 0,
     };
@@ -196,7 +229,17 @@ export class ShipRenderer {
     visual.body = body;
     visual.interior = body.children.filter((child) => INTERIOR_PARTS.test(child.name));
     visual.controls = body.children.filter((child) => CONTROL_PARTS.test(child.name));
+    visual.switches = new Switches(body);
     visual.root.add(body);
+    visual.crew = null;
+    const [pilot, cutter] = [
+      this.model?.anchors.get("EyePilot"),
+      this.model?.anchors.get("EyeCutter"),
+    ];
+    if (this.crewModel && pilot && cutter) {
+      visual.crew = new Crew(this.crewModel.scene, body, { pilot, cutter });
+      body.add(visual.crew.group); // hidden with the hull of the player's own tug
+    }
 
     for (const glow of visual.nozzleGlows) glow.material.dispose();
     const drives = this.model ? driveAnchors(this.model) : [new THREE.Vector3(0, 0, 10)];

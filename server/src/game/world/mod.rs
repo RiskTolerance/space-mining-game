@@ -345,7 +345,14 @@ impl World {
         let players = self
             .players
             .iter()
-            .map(|(&id, p)| PlayerState { id, slot: p.slot, ship: p.ship, seat: p.seat, idle: p.is_idle() })
+            .map(|(&id, p)| PlayerState {
+                id,
+                slot: p.slot,
+                ship: p.ship,
+                seat: p.seat,
+                idle: p.is_idle(),
+                head: p.head,
+            })
             .collect();
         let dock = self.mothership.dock_centre();
         let ships = self

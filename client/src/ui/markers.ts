@@ -1,5 +1,6 @@
 import type { Vector3 } from "three";
 
+import { clearOfReadouts, visorScale } from "../cab/visor-layout";
 import { tugName } from "../game/crew";
 import { dockReadout } from "../game/dock";
 import { droneName, type FaceView, formatIce } from "../game/harvest";
@@ -9,6 +10,7 @@ import type { DockPhase } from "../net/protocol/DockPhase";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
 import type { ScreenPoint, View } from "../render/view";
+import { FACE, URGENT, WAYPOINT } from "./marks";
 import type { CatchCheck, MarkerView } from "./state.svelte";
 
 /** A cracked ice face to mark: its middle, and the middle of its rock (world). */
@@ -31,10 +33,7 @@ export interface MarkerInput {
     radius: number;
     resource: Resource;
     mass: number;
-    /** Relative to our tug, m/s. */
-    speed: number;
-    /** From the deck's catch point, m, and whether it would be caught. */
-    distance: number | null;
+    /** Whether the deck would catch the block. */
     check: CatchCheck | null;
     despinning: boolean;
   } | null;
@@ -46,7 +45,7 @@ export interface MarkerInput {
   despinAim: Vector3 | null;
   /**
    * Where to go to dock (world): the delivery zone's centre, or our tug's own
-   * berth once it's in front of the bay. `distance` is to the zone's edge, m.
+   * berth once it's in front of the bay. `distance` is to the berth, m.
    */
   dock: { phase: DockPhase; position: Vector3; distance: number } | null;
   /** Make the dock marker loud: hold full, or the crew is recalled. */
@@ -62,6 +61,15 @@ const FACE_DETAIL = 130;
 /** Keep edge-pinned markers this far in, leaving room for their labels. */
 const EDGE_MARGIN_X = 96;
 const EDGE_MARGIN_Y = 48;
+/** Marks slid off the cab stop this far from its edge, px. */
+const GLASS_MARGIN = 20;
+/** A mark's words reach this far under it, px. */
+const WORDS = 34;
+/** The size of a mark's words, px: a letter's width on average, and a line's height. */
+const LETTER = 6.6;
+const LINE = 16;
+/** The bracket goes once it's this share of the view's height. */
+const BRACKET_MOST = 0.45;
 
 /**
  * Projects the markers into screen space for the Markers component: the
@@ -69,68 +77,144 @@ const EDGE_MARGIN_Y = 48;
  * the deck's catch point, the despin aim), the waypoint to the mothership's
  * cargo bay and tags on the other tug.
  */
-export function buildMarkers(view: View, input: MarkerInput): MarkerView {
-  const { innerWidth: w, innerHeight: h } = window;
+export function buildMarkers(view: View, input: MarkerInput, onCab: OnCab): MarkerView {
+  const pin = (at: Vector3) =>
+    ontoGlass(clampToEdge(view.project(at), window.innerWidth, window.innerHeight), onCab);
   return {
-    bracket: bracket(view, input),
+    bracket: bracket(view, input, onCab),
     block: block(view, input),
-    capture: input.capture
-      ? { ...clampToEdge(view.project(input.capture.position), w, h), ready: input.capture.ready }
-      : null,
+    capture: input.capture ? { ...pin(input.capture.position), ready: input.capture.ready } : null,
     spot: spot(view, input),
     despinAim: onScreen(view, input.despinAim),
     waypoint: input.dock
-      ? {
-          ...clampToEdge(view.project(input.dock.position), w, h),
-          urgent: input.dockUrgent,
-          label:
-            input.dock.phase === "out"
-              ? `Meridian bay · ${formatDistance(input.dock.distance)}`
-              : `Meridian · ${dockReadout(input.dock.phase, null)}`,
-        }
+      ? waypoint(view, input.dock, input.dockUrgent, pin, onCab, kerfOn(input))
       : null,
-    faces: faces(view, input, w, h),
-    tags: tags(view, input),
+    faces: faces(view, input, onCab),
+    tags: tags(view, input, onCab),
   };
 }
 
-function faces(view: View, input: MarkerInput, w: number, h: number): MarkerView["faces"] {
+function waypoint(
+  view: View,
+  dock: NonNullable<MarkerInput["dock"]>,
+  urgent: boolean,
+  pin: (at: Vector3) => { x: number; y: number },
+  onCab: OnCab,
+  kerf: boolean,
+): MarkerView["waypoint"] {
+  const at = pin(dock.position);
+  const label =
+    dock.phase === "out"
+      ? `Meridian bay · ${formatDistance(dock.distance)}`
+      : `Meridian · ${dockReadout(dock.phase, null)}`;
+  const words = wordsUnder(view, at, (urgent ? URGENT : WAYPOINT) + 6, [label], kerf);
+  return { ...at, urgent, label: onGlass(onCab, at.x, at.y + words, [label])[0] ?? "", words };
+}
+
+/** Whether a kerf is under way, so its outline is round the crosshair. */
+function kerfOn({ cut }: MarkerInput): boolean {
+  return cut !== null && !cut.crazing;
+}
+
+/**
+ * How far under a mark `at` its `lines` start, px: `gap`, or enough to clear
+ * the readouts by the crosshair, with the kerf's among them or not.
+ */
+function wordsUnder(
+  view: View,
+  at: { x: number; y: number },
+  gap: number,
+  lines: readonly string[],
+  kerf: boolean,
+): number {
+  const scale = visorScale(window.innerHeight, view.camera.fov);
+  const middle = window.innerHeight / 2;
+  const width = Math.max(...lines.map((line) => line.length)) * LETTER;
+  const top = clearOfReadouts(
+    (at.x - window.innerWidth / 2) / scale,
+    (at.y + gap - middle) / scale,
+    width / scale,
+    (lines.length * LINE) / scale,
+    kerf,
+  );
+  return top * scale + middle - at.y;
+}
+
+/**
+ * The first of a mark's `lines` that stand clear of the cab, with their top at
+ * `top` and their middle at `x`. Words across a screen would spoil both, and
+ * Main says what a mark does.
+ */
+export function onGlass(
+  onCab: OnCab,
+  x: number,
+  top: number,
+  lines: readonly string[],
+): readonly string[] {
+  const covers = (line: string, i: number) =>
+    [-0.5, 0, 0.5].some((share) => onCab(x + share * line.length * LETTER, top + (i + 1) * LINE));
+  const first = lines.findIndex(covers);
+  return first < 0 ? lines : lines.slice(0, first);
+}
+
+/** The cracked ice faces, but for the ones behind part of the cab, whose words would cover a screen. */
+function faces(view: View, input: MarkerInput, onCab: OnCab): MarkerView["faces"] {
   const camera = view.cameraWorld();
+  const [w, h] = [window.innerWidth, window.innerHeight];
   return input.faces.flatMap(({ face, position, rock }) => {
     const p = view.project(position);
-    if (p.behind || p.x < 0 || p.y < 0 || p.x > w || p.y > h) return [];
+    if (p.behind || p.x < 0 || p.y < 0 || p.x > w || p.y > h || onCab(p.x, p.y)) return [];
     const out = position.clone().sub(rock);
     const near = Math.hypot(p.x - w / 2, p.y - h / 2) < FACE_DETAIL;
-    const drones = face.drones.length > 0 ? face.drones.map(droneName).join(" ") : "no drones";
+    const drones = dronesOn(face);
+    const label = `F${face.number} · ${formatIce(face.left)}`;
+    const detail = near ? `${Math.round(face.loose * 100)}% loose · ${drones}` : "";
+    const lines = detail ? [label, detail] : [label];
+    const words = wordsUnder(view, p, FACE + 6, lines, kerfOn(input));
+    const [shown = "", more = ""] = onGlass(onCab, p.x, p.y + words, lines);
     return [
       {
         number: face.number,
         x: p.x,
         y: p.y,
         hidden: camera.clone().sub(position).dot(out) < 0,
-        label: `F${face.number} · ${formatIce(face.left)}`,
-        detail: near ? `${Math.round(face.loose * 100)}% loose · ${drones}` : null,
+        label: shown,
+        detail: more,
+        words,
       },
     ];
   });
 }
 
-function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView["bracket"] {
+/** The drones at work on a face: by name while the names fit on one short line. */
+function dronesOn({ drones }: FaceView): string {
+  if (drones.length === 0) return "no drones";
+  return drones.length > 4 ? `${drones.length} drones` : drones.map(droneName).join(" ");
+}
+
+function bracket(view: View, input: MarkerInput, onCab: OnCab): MarkerView["bracket"] {
+  const { target, scanned, cut } = input;
   if (!target) return null;
   const rock = view.rock(target.asteroid.id);
   if (!rock) return null;
   const p = view.project(rock.position);
   if (p.behind) return null;
+  const size = Math.max(view.projectedRadius(rock.position, rock.radius) * 2.3, 34);
+  // Up close the rock is all there is to see, and its corners are behind the cab.
+  if (size > window.innerHeight * BRACKET_MOST) return null;
   const info = RESOURCE_INFO[target.asteroid.resource];
   const cutting = cut?.rock === target.asteroid.id;
   const ready = target.inRange && target.inArc;
-  const where = target.inRange
-    ? `${formatDistance(target.distance)} · ${target.inArc ? "in range" : "turn to cut"}`
-    : formatDistance(target.distance);
+  const label = `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`;
+  // The distance is by the crosshair, with the other numbers.
+  const hint = !cutting && ready && scanned === target.asteroid.id ? "scanned" : "";
+  const lines = hint ? [label, hint] : [label];
+  const words = wordsUnder(view, p, size / 2 + 8, lines, kerfOn(input));
+  const [shown = "", more = ""] = onGlass(onCab, p.x, p.y + words, lines);
   return {
     x: p.x,
     y: p.y,
-    size: Math.max(view.projectedRadius(rock.position, rock.radius) * 2.3, 34),
+    size,
     color: info.color,
     state: cutting
       ? "cutting"
@@ -139,12 +223,9 @@ function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView[
           ? "scanned"
           : "ready"
         : "far",
-    label: `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`,
-    hint: cutting
-      ? `${cut.crazing ? "crazing" : "cutting"} · ${Math.round(cut.progress * 100)}%`
-      : ready && scanned === target.asteroid.id
-        ? `${formatDistance(target.distance)} · scanned`
-        : where,
+    label: shown,
+    hint: more,
+    words,
   };
 }
 
@@ -160,10 +241,6 @@ function block(view: View, { block: b }: MarkerInput): MarkerView["block"] {
     color: info.color,
     state: b.despinning ? "despin" : b.check === "ready" ? "ready" : "free",
     label: `${info.name} block · ${formatTonnes(b.mass)} t`,
-    hint:
-      b.distance === null
-        ? `${b.speed.toFixed(2)} m/s`
-        : `${b.speed.toFixed(2)} m/s · ${formatDistance(b.distance)}`,
   };
 }
 
@@ -188,20 +265,37 @@ function onScreen(view: View, world: Vector3 | null): { x: number; y: number } |
   return p.behind ? null : { x: p.x, y: p.y };
 }
 
-function tags(view: View, { tugs }: MarkerInput): MarkerView["tags"] {
+/** The other tugs' tags, but for the ones across the cab. */
+function tags(view: View, { tugs }: MarkerInput, onCab: OnCab): MarkerView["tags"] {
   const camera = view.cameraWorld();
   return tugs.flatMap((t) => {
     const p = view.project(t.position);
     if (p.behind) return [];
-    return [
-      {
-        tug: t.tug,
-        x: p.x,
-        y: p.y - 26,
-        label: `${tugName(t.tug)} · ${formatDistance(camera.distanceTo(t.position))}`,
-      },
-    ];
+    const label = `${tugName(t.tug)} · ${formatDistance(camera.distanceTo(t.position))}`;
+    const y = p.y - 26;
+    if (onGlass(onCab, p.x, y, [label]).length === 0) return [];
+    return [{ tug: t.tug, x: p.x, y, label }];
   });
+}
+
+/** Whether a point of the view, in CSS pixels, is on part of the cab. */
+export type OnCab = (x: number, y: number) => boolean;
+
+/** Slides a mark that would cover the cab's screens toward the middle of the view, onto the glass. */
+function ontoGlass({ x, y }: { x: number; y: number }, onCab: OnCab): { x: number; y: number } {
+  const [cx, cy] = [window.innerWidth / 2, window.innerHeight / 2];
+  const at = (share: number) => ({ x: cx + (x - cx) * share, y: cy + (y - cy) * share });
+  let [out, clear] = [1, 0];
+  const covers = (p: { x: number; y: number }) => onCab(p.x, p.y) || onCab(p.x, p.y + WORDS);
+  if (!covers({ x, y })) return { x, y };
+  // The cab's edge along the way, to a pixel or so.
+  for (let i = 0; i < 10; i++) {
+    const middle = (out + clear) / 2;
+    if (covers(at(middle))) out = middle;
+    else clear = middle;
+  }
+  const edge = Math.hypot(x - cx, y - cy) * clear;
+  return at(edge > GLASS_MARGIN ? (clear * (edge - GLASS_MARGIN)) / edge : 0);
 }
 
 /** Keeps an off-screen (or behind-camera) point on the screen edge, pointing the right way. */

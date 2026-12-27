@@ -1,9 +1,12 @@
 import "./style.css";
 
 import { mount } from "svelte";
+import { Vector3 } from "three";
 
 import { hear } from "./audio/heard";
 import { ShipAudio } from "./audio/ship-audio";
+import { CabDisplay } from "./cab/display";
+import { switchesPressed } from "./cab/softkeys";
 import { Actions } from "./game/actions";
 import { Cab } from "./game/cab";
 import { ControlRegistry } from "./game/cab-controls";
@@ -12,12 +15,15 @@ import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./game/hud";
 import { JetWorks } from "./game/jets";
+import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
 import { findTarget } from "./game/targeting";
 import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
+import type { EntityId } from "./net/protocol/EntityId";
+import type { ShipState } from "./net/protocol/ShipState";
 import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
@@ -60,7 +66,8 @@ const keys = new Keyboard(window, (code) => gameHears(focus.state, code));
 keys.watchRightButton(view.canvas);
 const cabControls = new ControlRegistry();
 registerCabControls(cabControls);
-const cab = new Cab(view, ui, focus, cabControls);
+const audio = new ShipAudio();
+const cab = new Cab(view, audio, ui, focus, cabControls);
 const pointer = new Pointer(
   view.canvas,
   () => focus.state === "flying",
@@ -72,11 +79,13 @@ const session = new Session(serverUrl(), (rules) => {
   view.setRules(rules);
   controls.reset();
   head.reset();
+  lookReport.reset();
 });
-const controls = new Controls(keys, head.look, session);
+const lookReport = new LookReport((head) => session.send({ type: "look", head }));
+const controls = new Controls(keys, head.course, session);
+const display = new CabDisplay(view);
 const jets = new JetWorks();
-const audio = new ShipAudio();
-const actions = new Actions(session, ui, focus, pointer, cab);
+const actions = new Actions(session, ui, focus, pointer, cab, display);
 session.connect();
 
 // Until they load, tugs show only their plumes and beams, and the Meridian
@@ -88,8 +97,12 @@ loadModel("tug")
       addDemoCab(model, cabControls);
     }
     view.setTugModel(model);
+    display.setModel();
   })
   .catch((err: unknown) => console.error("Couldn't load the tug model", err));
+loadModel("crew")
+  .then((model) => view.setCrewModel(model))
+  .catch((err: unknown) => console.error("Couldn't load the crew model", err));
 loadModel("meridian")
   .then((model) => view.setMeridianModel(model))
   .catch((err: unknown) => console.error("Couldn't load the Meridian model", err));
@@ -107,7 +120,7 @@ document.addEventListener("visibilitychange", () => {
 // Dev-only handle for poking at state from the console.
 if (import.meta.env.DEV) {
   const { field, snapshots } = session;
-  const { look, attitude } = head;
+  const { look, attitude, course } = head;
   Object.assign(window, {
     game: {
       view,
@@ -120,6 +133,8 @@ if (import.meta.env.DEV) {
       ui,
       focus,
       pointer,
+      course,
+      display,
       audio,
       jets,
     },
@@ -127,6 +142,9 @@ if (import.meta.env.DEV) {
 }
 
 let lastHudAt = -Infinity;
+/** Each tug as of the last frame, to see which of its switches somebody has worked. */
+const lastShips = new Map<EntityId, ShipState>();
+const _sight = new Vector3();
 
 view.start((dt, now) => {
   syncTyping(focus);
@@ -141,9 +159,17 @@ view.start((dt, now) => {
   audio.setVolume(ui.settings.muted ? 0 : ui.settings.volume);
 
   const s = session.situation(now);
+  if (pointer.locked) ui.keysList.play(dt);
+  if (ui.showHelp !== ui.keysList.shown) ui.showHelp = ui.keysList.shown;
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
-  head.update(dt, s, session, controls.intent, pointer.take());
+  const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);
+  head.update(dt, s, session, controls.intent, pointer.take(), meetsCab);
+  display.look(me?.seat ?? null, _sight.set(0, 0, -1).applyQuaternion(head.look.head));
+  if (ui.onCab !== display.onCab) ui.onCab = display.onCab;
+  if (ui.onRepair !== display.onRepair) ui.onRepair = display.onRepair;
+
+  if (me) lookReport.update(now, head.look.head);
   jets.update(s.ships, dt);
 
   view.sync(
@@ -164,9 +190,9 @@ view.start((dt, now) => {
     dt,
     now,
   );
-  cab.update(s, pointer.locked);
+  cab.update(s, pointer.locked, pointer.cursor);
 
-  const target = findTarget(s, session.field, head.look, (rock, from) =>
+  const target = findTarget(s, session.field, head.course, (rock, from) =>
     view.rock(rock)?.surface(from),
   );
   for (const action of [...controls.takeActions(), ...ui.takeActions()]) {
@@ -177,15 +203,26 @@ view.start((dt, now) => {
   const notches = pointer.takeNotches();
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
+  display.update(s, target, ui.hud.harvest, head.course.direction, dt, now);
+  for (const ship of s.ships) {
+    for (const key of switchesPressed(lastShips.get(ship.id), ship)) {
+      cab.pushKey(ship.id, key, ship.id === s.myShip?.id);
+    }
+    lastShips.set(ship.id, ship);
+  }
+
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);
   const ownJets = s.myShip ? jets.of(s.myShip.id) : undefined;
   audio.update(hear(s, ownJets, head.look.yaw, target, session.upkeep.at(now)), events, dt);
 
   const dock = dockPoint(s);
-  ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)));
+  ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)), (x, y) => {
+    const { innerWidth: w, innerHeight: h } = window;
+    return meetsCab(view.cab.sight((x / w) * 2 - 1, 1 - (y / h) * 2, _sight));
+  });
   if (now - lastHudAt < HUD_REFRESH_MS) return;
   lastHudAt = now;
-  ui.hud = hudState(s, session, view, target, dock);
+  ui.hud = hudState(s, session, view);
   ui.systems = session.upkeep.at(now);
 });

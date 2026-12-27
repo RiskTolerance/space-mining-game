@@ -14,6 +14,7 @@
     wouldDecide,
   } from "../game/board";
   import { controls } from "../game/crew";
+  import { keyLabel, KEYS } from "../input/key-map";
   import FaceTable from "./FaceTable.svelte";
   import { researchList } from "../game/shop";
   import Key from "./Key.svelte";
@@ -164,9 +165,9 @@
     else if (e.code === "KeyV") voteWait();
     else if (e.code === "KeyG") voteLeave();
     else if (e.code === "KeyT" && board.wait !== null) showTable();
-    else if (e.code === "KeyL" && pilot) ui.act({ kind: "launch" });
-    else if (e.code === "KeyU") openShop();
-    else if (e.code === "KeyB") onclose();
+    else if (e.code === KEYS.launch && pilot) ui.act({ kind: "launch" });
+    else if (e.code === KEYS.shop) openShop();
+    else if (e.code === KEYS.board) onclose();
     else return;
     e.preventDefault();
   }
@@ -182,14 +183,15 @@
         <button
           type="button"
           class="cursor-pointer label text-ink hover:text-accent"
-          onclick={() => ui.act({ kind: "launch" })}><Key label="L" /> launch</button
+          onclick={() => ui.act({ kind: "launch" })}
+          ><Key label={keyLabel("launch")} /> launch</button
         >
       {/if}
       <button type="button" class="cursor-pointer label text-dim hover:text-ink" onclick={openShop}
-        ><Key label="U" /> research · spare parts</button
+        ><Key label={keyLabel("shop")} /> research · spare parts</button
       >
       <button type="button" class="cursor-pointer label text-dim hover:text-ink" onclick={onclose}>
-        <Key label="B" /> close
+        <Key label={keyLabel("board")} /> close
       </button>
     </div>
   </header>

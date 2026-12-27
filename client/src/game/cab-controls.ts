@@ -2,7 +2,7 @@ import type { Seat } from "../net/protocol/Seat";
 import type { UiAction } from "../ui/actions";
 import type { AimedControl } from "../ui/state.svelte";
 import { SEAT_NAMES } from "./crew";
-import type { Situation } from "./session";
+import { atWork, type Situation } from "./session";
 
 /** What a named part of the cab does when it's clicked, and when it can be. */
 export interface CabControl {
@@ -20,6 +20,7 @@ export interface CabControl {
  * What the cab's switches and screens do, by their name in the tug model. A
  * feature registers its parts once, at start-up; a part nobody registered
  * can't be clicked, and a registered part the model lacks is never aimed at.
+ * No part works once the stop is over.
  */
 export class ControlRegistry {
   private readonly controls = new Map<string, CabControl>();
@@ -57,6 +58,7 @@ export class ControlRegistry {
   private whyBlocked({ seats, blocked }: CabControl, s: Situation): string | null {
     const seat = s.me?.seat;
     if (!seat) return "Nobody aboard";
+    if (!atWork(s)) return "The stop is over";
     if (seats && !seats.includes(seat)) {
       return `${seats.map((x) => SEAT_NAMES[x]).join(" or ")} seat only`;
     }

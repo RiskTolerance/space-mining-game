@@ -55,12 +55,15 @@ Then open http://localhost:5173. Open more tabs for more crew (up to four; a fif
 | **Space**   | Fire the beam; on a freed block, despin pulses where you look (cutter)          |
 | **C**       | Auto-cutter on/off (on by default when you're alone in a tug)                   |
 | **G**       | Despin the free block nearest the deck (cutter)                                 |
-| **⌫**       | Stop the cut (cutter)                                                           |
+| **Bksp**    | Stop the cut (cutter)                                                           |
 | **W / S**   | In the cutter seat: beam power                                                  |
 | **A / D**   | In the cutter seat: sweep speed                                                 |
 | **Q / E**   | In the cutter seat: spot size (Q tighter)                                       |
 | Wheel       | In the cutter seat: focus distance                                              |
 | **M**       | The tug's systems: warnings, gauges and repairs (each panel shows its own keys) |
+| **H**       | The next camera on your Camera screen                                           |
+| **N**       | The cabin's lights up or down                                                   |
+| **K**       | Show or hide the list of keys                                                   |
 | **Tab**     | Switch seats in your tug (swaps with whoever sits there)                        |
 | **T**       | Change tug: take a free seat in the other one, at the Meridian                  |
 | `` ` ``     | Debug overlay                                                                   |
@@ -186,16 +189,17 @@ Client: `VITE_SERVER_URL` overrides the WebSocket URL (default: same origin, `/w
 
 Modelled in Blender and exported as glTF binary to `client/public/models/`: metres, nose toward -Z, +Y up (Blender: nose +Y, up +Z; the exporter converts). Each model's build script is its source; the `.blend` beside it is what the script last saved.
 
-- **Tug: the Sidecar** (`assets/tug/build.py` → `tug.glb`, about 25k triangles), picked from the concept rounds in `docs/design/craft-concepts.md`; see `docs/design/sidecar-tug.md`. A crew module along the port side with the cab at its nose, an open cargo deck to starboard on the thrust axis, and twin drives under a radiator housing. Rebuild it in the live Blender (MCP) with `import runpy; runpy.run_path("<repo>/assets/tug/build.py", run_name="tug")["main"]()`, or headless with `Blender -b --factory-startup --python assets/tug/build.py`. Its materials are flat colours until the model is final.
+- **Tug: the Sidecar** (`assets/tug/build.py` → `tug.glb`, about 55k triangles), picked from the concept rounds in `docs/design/craft-concepts.md`; see `docs/design/sidecar-tug.md`. A crew module along the port side with the cab at its nose, an open cargo deck to starboard on the thrust axis, and twin drives under a radiator housing. Rebuild it in the live Blender (MCP) with `import runpy; runpy.run_path("<repo>/assets/tug/build.py", run_name="tug")["main"]()`, or headless with `Blender -b --factory-startup --python assets/tug/build.py`. Its materials are flat colours until the model is final.
 - **Meridian: the Foundry layout** (`assets/meridian/build.py` → `meridian.glb`, about 121k triangles in 23 meshes), picked from the Meridian layout studies; see `docs/design/meridian.md`. 437 m long and 176 m across its radiators: the habitat and lander shoulders forward, the tank rig and radiators amidships, the drive aft, and the flight deck hung under the thrust axis, where the tugs berth nose down in a bay that opens downward. The build takes its geometry from the study's scene (`assets/concepts/meridian-layouts/meridian-layouts.blend`), so it needs that file; it runs headless only: `Blender -b --factory-startup --python assets/meridian/build.py`. Its materials are the study's flat colours.
+- **Tug crew:** `crew.glb`, one seated crew member for the tug's seats, built by `assets/crew/build.py` (`docs/design/sidecar-tug.md`, "The crew figure"). The client seats one for every player aboard (`client/src/render/crew.ts`).
 - **Harvester drone:** `clamshell.glb`, built by `assets/clamshell/build.py` ([docs/design/clamshell.md](docs/design/clamshell.md)). The client draws every drone from one copy of the model (`client/src/render/drones.ts`).
 
 The client relies on these names:
 
-| Model          | Named empties                                                                                                                           | Named meshes and materials                                                                        |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `tug.glb`      | `DrivePort`, `DriveStarboard` (nozzle exits, a plume each), `Laser` (cutting head), `EyePilot`, `EyeCutter` (seated eyes), `CabinLight` | `Numeral01`, `Numeral02` (one shows per tug); transparent materials are glass; emission is capped |
-| `meridian.glb` | `Drive` (the nozzle exit: the departure plume)                                                                                          | none; running lights go at the hull's extremities                                                 |
+| Model          | Named empties                                                                                                                           | Named meshes and materials                                                                                                                                                |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tug.glb`      | `DrivePort`, `DriveStarboard` (nozzle exits, a plume each), `Laser` (cutting head), `EyePilot`, `EyeCutter` (seated eyes), `CabinLight` | `Numeral01`, `Numeral02` (one shows per tug); `Harness · Pilot`, `Harness · Cutter` (hidden while the seat is taken); transparent materials are glass; emission is capped |
+| `meridian.glb` | `Drive` (the nozzle exit: the departure plume)                                                                                          | none; running lights go at the hull's extremities                                                                                                                         |
 
 The tug also carries `Drive`, `Dock`, `Capture` (the server's `CATCH_POINT`), `StowAft` and `StowForward` for later. The local player's own tug is drawn whole in the cockpit pass (`render/cockpit.ts`), so its interior is part of the model.
 
