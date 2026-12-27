@@ -445,7 +445,11 @@ impl World {
     fn preview_wait(&self, days: f64, harvest: &HarvestProjection) -> WaitPreview {
         let preview = self.mission.window.preview_wait(days);
         let harvest = harvest.after(preview.days);
-        let held = (self.held() + self.wait_brings(harvest)).positive();
+        let mut held = (self.held() + self.wait_brings(harvest)).positive();
+        if preview.forces_burn {
+            // The burn straight after the wait calls the drones in with their bags.
+            held.water += harvest.in_hand;
+        }
         WaitPreview {
             days: preview.days,
             days_left: preview.days_left,

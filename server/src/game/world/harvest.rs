@@ -550,6 +550,40 @@ mod tests {
         }
     }
 
+    /// The burn that follows a wait to the close calls the drones in, so the
+    /// board counts their bags and the bunker for that wait too.
+    #[test]
+    fn the_wait_to_the_close_counts_what_the_burn_brings_in() {
+        let mut world = world();
+        join(&mut world, P1);
+        // Enough ice that the drones are still busy at the close.
+        for _ in 0..14 {
+            let fresh = world
+                .rocks
+                .parents()
+                .find(|(_, r)| r.resource == Some(Resource::Ice) && r.faces_cracked == 0 && r.faces_total() > 0);
+            let rock = fresh.unwrap().0;
+            hold_still(&mut world, rock);
+            face_rock(&mut world, P1, rock, 50.0);
+            crack_face(&mut world, P1, rock);
+        }
+        ship_mut(&mut world, P1).dock = Dock::Docked;
+        world.step(DT);
+        let promised = world.wait_previews(&world.project_harvest()).pop().unwrap();
+        assert!(promised.forces_burn);
+        world.propose_wait(P1, promised.days);
+        world.step(DT);
+        let (tanks, in_hand) = (world.harvest.water(), world.harvest.in_hand());
+        assert!(in_hand > 0.05, "the drones are out: {in_hand} kt");
+        world.step(DT);
+        let left = world.mission.departure.as_ref().unwrap();
+        for (line, promised) in left.lines.iter().zip(&promised.lines) {
+            assert_eq!(line.line, promised.line);
+            let (held, board) = (line.held, promised.held);
+            assert!((held - board).abs() < 0.5, "{held} t left with, {board} t on the board, {tanks} kt in the tanks");
+        }
+    }
+
     #[test]
     fn a_wait_carries_the_faces_out_with_their_rocks_and_ends_with_drones_mid_trip() {
         let (mut world, rock) = at_ice();

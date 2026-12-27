@@ -287,6 +287,8 @@ pub struct ProjectedDay {
     pub day: f64,
     /// In the tanks, kt.
     pub water: f64,
+    /// In the drones' bags and the bunker, kt: a burn that day brings it in.
+    pub in_hand: f64,
     /// Handed to the refinery from each site since now, kt, in site order.
     /// The tanks lag the drones by the bunker, at most 150 t.
     pub delivered: Vec<f64>,
@@ -417,6 +419,7 @@ impl Harvest {
         let sample = |run: &Harvest, day: f64| ProjectedDay {
             day,
             water: run.water,
+            in_hand: run.in_hand(),
             delivered: run.sites.iter().zip(&self.sites).map(|(now, was)| now.delivered - was.delivered).collect(),
         };
         let mut dry: Vec<Option<f64>> = self.sites.iter().map(|s| s.worked_out().then_some(0.0)).collect();

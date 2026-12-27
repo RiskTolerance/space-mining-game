@@ -77,7 +77,7 @@ Stage 2's water target is 19.6 kt on day 0, rising to 30.7 kt at the 60-day clos
 
 **Who owns a face.** A face counts as taken while a tug crazes it: another tug can't craze within 25 m of it, nor craze a rock's last free face. A face that's already cracked can't be cracked again and gives no clean blocks. `World::craze_check_at` decides, and the scan card says which of these applies (`CrazeCheck`).
 
-**In real time and in waits.** `World::work_harvest` steps the drones every tick, while anyone is connected. A wait runs `Harvest::advance` inside `World::skip_time`. The board reads `Harvest::project`, which runs the same code on a copy, so what the board promises is what the wait brings, to the bit. `every_wait_on_the_board_brings_what_it_promised` checks that for every wait on the board, over several belts.
+**In real time and in waits.** `World::work_harvest` steps the drones every tick, while anyone is connected. A wait runs `Harvest::advance` inside `World::skip_time`. The board reads `Harvest::project`, which runs the same code on a copy, so what the board promises is what the wait brings, to the bit. `every_wait_on_the_board_brings_what_it_promised` checks that for every wait on the board, over several belts. A wait to the close is followed by the burn, so the board adds what the drones and the bunker still hold on that day (`ProjectedDay::in_hand`).
 
 **The tanks** are the one record of the Meridian's water. Tugs refuel from them, hauled clean ice goes into them (`deposit`), and the burn window reads them. At the burn, `recall` counts what is in the bags and the bunker, leaves the faces behind, and puts every drone in its cell.
 
