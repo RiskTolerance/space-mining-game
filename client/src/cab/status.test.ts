@@ -66,6 +66,14 @@ describe("the line on Main", () => {
     expect(at(35, "cutter")).toEqual(["▲ The melt refreezes · tighten the spot", "HOLD 33–37"]);
   });
 
+  it("says why a launch was refused", () => {
+    const docked = (launchHeld: boolean) =>
+      statusOf(cab({ ship: { dock: "docked" }, s: { launchHeld } }), "pilot");
+    expect(docked(true).text).toMatch(/^Can't launch · the other tug is crossing/);
+    expect(docked(true).tone).toBe("caution");
+    expect(docked(false).text).toMatch(/L to launch/);
+  });
+
   it("says how close to come to cut a face that a lidar scanned from far off", () => {
     const far: TugLike = { s: { scan: SCAN }, target: rock(480, true, 600) };
     expect(statusOf(cab(far), "pilot").text).toMatch(/close to 100 m to cut$/);

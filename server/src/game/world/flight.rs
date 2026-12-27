@@ -157,7 +157,7 @@ impl World {
                 ship.orientation = turned.unwrap_or(ship.orientation);
                 ship.hull_slack = 0.0;
             }
-            ship.steering.meet(turned, ship.orientation);
+            ship.steering.meet(from, turned, ship.orientation);
 
             for (id, rock) in self.rocks.parents() {
                 push_out_of_rock(ship, id, rock);

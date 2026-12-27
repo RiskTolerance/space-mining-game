@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -103,8 +103,9 @@ pub enum ClientMsg {
     TakeSeat { ship: EntityId, seat: Seat },
     /// Leave the berth: the Meridian releases a docked tug with a gentle push
     /// out of the bay. Only counts from whoever works the pilot's controls,
-    /// and not once the Meridian is departing. A launch ends any vote at the
-    /// departure board.
+    /// and not once the Meridian is departing. While the other tug is being
+    /// drawn in across the way out, the answer is [`ServerMsg::LaunchRefused`].
+    /// A launch ends any vote at the departure board.
     Launch,
     /// Put a wait of `days` on the departure board, which is also a vote for
     /// it. A different number from the one on the board clears the votes for
@@ -263,6 +264,11 @@ pub enum ServerMsg {
     WaitVoteRefused {
         days: f64,
         now: f64,
+    },
+    /// This player's tug stays docked: the Meridian is drawing the tug `by`
+    /// into its berth across this one's way out. Sent only to that player.
+    LaunchRefused {
+        by: EntityId,
     },
 }
 
@@ -471,8 +477,8 @@ pub struct ShipState {
     /// The pilot has rolled the tug since its launch. A tug that hasn't been
     /// rolled levels its roof toward world up as it turns; this one doesn't.
     pub rolled: bool,
-    /// The hull met something that stopped the tug turning or rolling this
-    /// tick, whatever the pilot asks.
+    /// The hull met something that stopped or slowed the tug's turn or roll
+    /// this tick, whatever the pilot asks.
     pub turn_blocked: bool,
     /// The flight computer's speed limit right now, m/s: what full thrust can
     /// stop in a couple of seconds, so a heavier tug is slower. `None` with
@@ -2447,7 +2453,7 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":20,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":21,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"scanRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
