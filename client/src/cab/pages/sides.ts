@@ -88,9 +88,9 @@ function drawHold(d: Drawing, { ship, s, harvest }: CabData): void {
 
 /** What the drones are at, in the words of the page and by the phases that count for each. */
 const AT_WORK: readonly [string, readonly DronePhase[]][] = [
-  ["FLYING OUT", ["outbound"]],
+  ["OUTBOUND", ["outbound"]],
   ["LOADING", ["loading"]],
-  ["FLYING IN", ["inbound"]],
+  ["INBOUND", ["inbound"]],
   ["AT INTAKE", ["holding", "unloading"]],
 ];
 

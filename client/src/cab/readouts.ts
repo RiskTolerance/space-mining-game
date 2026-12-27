@@ -209,10 +209,10 @@ export function cellIn(rows: readonly number[], index: number): boolean {
   return (((rows[Math.floor(index / 8)] ?? 0) >> (index % 8)) & 1) === 1;
 }
 
-function pocketNearBursting({ cell, heat, loose, pockets, burstHeat }: CrazeState): boolean {
+/** Whether the beam is about to burst the gas under its cell. A loose cell's pocket bursts like any other. */
+function pocketNearBursting({ cell, heat, pockets, burstHeat }: CrazeState): boolean {
   const at = cell[0] * 8 + cell[1];
-  const hot = (heat[at] ?? 0) / burstHeat > POCKET_HOT;
-  return hot && cellIn(pockets, at) && !cellIn(loose, at);
+  return cellIn(pockets, at) && (heat[at] ?? 0) / burstHeat > POCKET_HOT;
 }
 
 /** Why the beam is off, in a word. */

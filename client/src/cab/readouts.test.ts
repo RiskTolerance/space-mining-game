@@ -111,6 +111,8 @@ describe("the windscreen's readouts", () => {
     expect(rest.left).toMatchObject({ foot: "COOLING", tone: "caution" });
     // Cell 42 is the aimed one: a pocket, and hot.
     expect(at({ craze: CRAZE }).craze).toMatchObject({ tone: "caution" });
+    const allLoose = Array.from({ length: 8 }, () => 255);
+    expect(at({ craze: { ...CRAZE, loose: allLoose } }).craze!.text).toContain("GAS POCKET");
     expect(at({ craze: CRAZE, auto: true }).craze!.text).toBe("1 BURST");
     // The pilot of a crew of two holds the tug, and sees the face come loose.
     const pilot = at({ progress: 0.43, craze: calm }, { seat: "pilot", s: { canCut: false } });

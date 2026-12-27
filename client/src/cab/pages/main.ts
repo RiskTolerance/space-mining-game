@@ -408,11 +408,11 @@ function craze(d: Drawing, data: CabData): void {
     const loose = cellIn(face.loose, i);
     const heat = Math.min((face.heat[i] ?? 0) / face.burstHeat, 1);
     d.fill(x + 1, y + 1, size - 2, size - 2, loose ? "#4d87a0" : INK.cell);
-    if (loose) continue;
     // In eighths, so the screen isn't drawn again for every degree.
-    const warm = Math.ceil(heat * 8) / 8;
+    const warm = loose ? 0 : Math.ceil(heat * 8) / 8;
     if (warm > 0) d.fill(x + 1, y + 1, size - 2, size - 2, `rgb(255 122 46 / ${warm * 0.85})`);
     if (!cellIn(face.pockets, i)) continue;
+    // Gas under a loose cell bursts too.
     const color = heat > POCKET_HOT ? "#ffffff" : INK.caution;
     d.diamond(x + size / 2, y + size / 2, 8, color);
   }
