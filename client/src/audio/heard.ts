@@ -49,7 +49,6 @@ export function hear(
   jets: TugJets | undefined,
   yaw: number,
   target: Target | null,
-  harvest: HarvestState | null,
   { log, probes }: SystemsView,
 ): Heard | null {
   const { me, myShip, ownShip, rules } = s;
@@ -59,7 +58,7 @@ export function hear(
     seat: me.seat,
     rules,
     mission: s.mission,
-    harvest,
+    harvest: s.frame?.harvest ?? null,
     meridianDrive: s.mothership?.throttle ?? 0,
     throttle: ownShip.throttle,
     jets,

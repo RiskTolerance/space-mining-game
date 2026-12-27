@@ -97,7 +97,10 @@ export class Session {
   full = false;
   /** Null until our tug first docks with the rest of the crew's. */
   outlook: Outlook | null = null;
-  /** The cracked ice faces and the Meridian's drones; null until the server first says. */
+  /**
+   * The cracked ice faces and the Meridian's drones; null until the server
+   * first says. The newest there is, about 100 ms ahead of `Frame.harvest`.
+   */
   harvest: HarvestState | null = null;
   /**
    * The last wait the crew agreed while we were connected. Set as soon as its
@@ -261,7 +264,7 @@ export class Session {
         if (msg.mission.board.wait === null) this.missedVote = null;
         this.field.update(msg.asteroids, msg.tick);
         for (const block of msg.blocks) this.blockResources.set(block.id, block.resource);
-        this.snapshots.push(msg, performance.now());
+        this.snapshots.push(msg, this.harvest, performance.now());
         break;
       case "waitVoteRefused":
         this.missedVote = { days: msg.days, now: msg.now };

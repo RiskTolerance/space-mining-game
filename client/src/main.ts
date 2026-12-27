@@ -179,11 +179,7 @@ view.start((dt, now) => {
   const events = session.snapshots.takeEvents();
   if (events.length > 0) view.playEvents(events, session.blockResources);
   const ownJets = s.myShip ? jets.of(s.myShip.id) : undefined;
-  audio.update(
-    hear(s, ownJets, head.look.yaw, target, session.harvest, session.upkeep.at(now)),
-    events,
-    dt,
-  );
+  audio.update(hear(s, ownJets, head.look.yaw, target, session.upkeep.at(now)), events, dt);
 
   const dock = dockPoint(s);
   ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)));
