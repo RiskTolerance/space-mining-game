@@ -81,12 +81,12 @@ export function buildMarkers(view: View, input: MarkerInput, onCab: OnCab): Mark
   const pin = (at: Vector3) =>
     ontoGlass(clampToEdge(view.project(at), window.innerWidth, window.innerHeight), onCab);
   return {
-    bracket: bracket(view, input),
+    bracket: bracket(view, input, onCab),
     block: block(view, input),
     capture: input.capture ? { ...pin(input.capture.position), ready: input.capture.ready } : null,
     spot: spot(view, input),
     despinAim: onScreen(view, input.despinAim),
-    waypoint: input.dock ? waypoint(view, input.dock, input.dockUrgent, pin) : null,
+    waypoint: input.dock ? waypoint(view, input.dock, input.dockUrgent, pin, onCab) : null,
     faces: faces(view, input, onCab),
     tags: tags(view, input),
   };
@@ -97,18 +97,15 @@ function waypoint(
   dock: NonNullable<MarkerInput["dock"]>,
   urgent: boolean,
   pin: (at: Vector3) => { x: number; y: number },
+  onCab: OnCab,
 ): MarkerView["waypoint"] {
   const at = pin(dock.position);
   const label =
     dock.phase === "out"
       ? `Meridian bay · ${formatDistance(dock.distance)}`
       : `Meridian · ${dockReadout(dock.phase, null)}`;
-  return {
-    ...at,
-    urgent,
-    label,
-    words: wordsUnder(view, at, (urgent ? URGENT : WAYPOINT) + 6, [label]),
-  };
+  const words = wordsUnder(view, at, (urgent ? URGENT : WAYPOINT) + 6, [label]);
+  return { ...at, urgent, label: onGlass(onCab, at.x, at.y + words, [label])[0] ?? "", words };
 }
 
 /** How far under a mark `at` its `lines` start, px: `gap`, or enough to clear the readouts by the crosshair. */
@@ -130,6 +127,23 @@ function wordsUnder(
   return top * scale + middle - at.y;
 }
 
+/**
+ * The first of a mark's `lines` that stand clear of the cab, with their top at
+ * `top` and their middle at `x`. Words across a screen would spoil both, and
+ * Main says what a mark does.
+ */
+export function onGlass(
+  onCab: OnCab,
+  x: number,
+  top: number,
+  lines: readonly string[],
+): readonly string[] {
+  const covers = (line: string, i: number) =>
+    [-0.5, 0, 0.5].some((share) => onCab(x + share * line.length * LETTER, top + (i + 1) * LINE));
+  const first = lines.findIndex(covers);
+  return first < 0 ? lines : lines.slice(0, first);
+}
+
 /** The cracked ice faces, but for the ones behind part of the cab, whose words would cover a screen. */
 function faces(view: View, input: MarkerInput, onCab: OnCab): MarkerView["faces"] {
   const camera = view.cameraWorld();
@@ -142,21 +156,28 @@ function faces(view: View, input: MarkerInput, onCab: OnCab): MarkerView["faces"
     const drones = face.drones.length > 0 ? face.drones.map(droneName).join(" ") : "no drones";
     const label = `F${face.number} · ${formatIce(face.left)}`;
     const detail = near ? `${Math.round(face.loose * 100)}% loose · ${drones}` : "";
+    const lines = detail ? [label, detail] : [label];
+    const words = wordsUnder(view, p, FACE + 6, lines);
+    const [shown = "", more = ""] = onGlass(onCab, p.x, p.y + words, lines);
     return [
       {
         number: face.number,
         x: p.x,
         y: p.y,
         hidden: camera.clone().sub(position).dot(out) < 0,
-        label,
-        detail,
-        words: wordsUnder(view, p, FACE + 6, detail ? [label, detail] : [label]),
+        label: shown,
+        detail: more,
+        words,
       },
     ];
   });
 }
 
-function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView["bracket"] {
+function bracket(
+  view: View,
+  { target, scanned, cut }: MarkerInput,
+  onCab: OnCab,
+): MarkerView["bracket"] {
   if (!target) return null;
   const rock = view.rock(target.asteroid.id);
   if (!rock) return null;
@@ -171,6 +192,9 @@ function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView[
   const label = `${info.name} · ${formatTonnes(target.asteroid.remaining)} t`;
   // The distance is by the crosshair, with the other numbers.
   const hint = !cutting && ready && scanned === target.asteroid.id ? "scanned" : "";
+  const lines = hint ? [label, hint] : [label];
+  const words = wordsUnder(view, p, size / 2 + 8, lines);
+  const [shown = "", more = ""] = onGlass(onCab, p.x, p.y + words, lines);
   return {
     x: p.x,
     y: p.y,
@@ -183,9 +207,9 @@ function bracket(view: View, { target, scanned, cut }: MarkerInput): MarkerView[
           ? "scanned"
           : "ready"
         : "far",
-    label,
-    hint,
-    words: wordsUnder(view, p, size / 2 + 8, hint ? [label, hint] : [label]),
+    label: shown,
+    hint: more,
+    words,
   };
 }
 
