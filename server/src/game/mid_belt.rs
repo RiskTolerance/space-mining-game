@@ -22,19 +22,16 @@ const PGM_ORE: f64 = 70.0;
 /// belt is built. The campaign allows for the outer belt's longer one.
 const DAYS_LEFT_BY_LONG_WAY: f64 = 20.0;
 
-/// INTERIM. The upgrade table's prices suit the stage table's targets, so the
-/// shop charges the same share of this stop's targets as the table does of
-/// the stage's, times this. It is the one number to turn when prices are too
-/// high or too low; new targets move them by themselves. At 1.5 a crew that
-/// brings a third more than its metal and ore targets affords about one and a
-/// half upgrades a stop, and one that brings a single block more of each
-/// affords the cheapest (docs/design/systems/campaign.md, "In the game").
-const PRICE_SCALE: f64 = 1.5;
-/// INTERIM. What the Meridian's workshop asks for a spare stripped out of her
-/// own equipment, on the upgrade table's scale: more than most upgrades, and
-/// for a crew with nothing banked, a debt.
-const CRYSTAL_PRICE: Lines = Lines { nickel_iron: 110.0, pgm_ore: 55.0, ..Lines::ZERO };
-const ELECTRONICS_PRICE: Lines = Lines { nickel_iron: 75.0, pgm_ore: 35.0, ..Lines::ZERO };
+/// INTERIM. The campaign's price table suits the stage table's targets, so
+/// the shop charges the same share of this stop's targets as the table does of
+/// the stage's, times these. They are the numbers to turn when every price is
+/// too high or too low; a single price is changed in the table (campaign.rs),
+/// and new targets move the prices by themselves. Ore is charged less than
+/// metal because crews that leave on their targets have little of it over.
+/// `a_crew_affords_about_an_upgrade_a_stop` in world/pacing.rs plays crews
+/// through three stops and holds the prices to what they can pay.
+const METAL_PRICE_SCALE: f64 = 1.5;
+const ORE_PRICE_SCALE: f64 = 1.0;
 
 /// The upgrades that do something in today's game, in shop order. The note
 /// lists the others, and what each waits for.
@@ -69,21 +66,19 @@ pub fn price(id: UpgradeId, scale: f64) -> Cost {
 
 /// What the Meridian asks for a spare out of her own equipment.
 pub fn spare_price(spare: Spare, scale: f64) -> Lines {
-    match spare {
-        Spare::LaserCrystal => priced(CRYSTAL_PRICE, scale),
-        Spare::Electronics => priced(ELECTRONICS_PRICE, scale),
-        // The one superconductor is for the drive, which this shop doesn't sell parts for.
-        Spare::Superconductor => Lines::ZERO,
-    }
+    priced(spare.strip_price(), scale)
 }
 
-/// An amount on the upgrade table's scale as this stop charges it: whole
-/// tonnes from ten up, or tenths.
+/// An amount in the campaign's price table as this stop charges it: whole
+/// tonnes from ten up, or tenths. Water is charged as the table has it,
+/// because the stop's water target is the stage table's own.
 fn priced(list: Lines, scale: f64) -> Lines {
     let table = StageId::MidBelt.info().targets;
-    let mut lines = list;
-    for (line, target) in [(Line::NickelIron, NICKEL_IRON), (Line::PgmOre, PGM_ORE)] {
-        let tonnes = list[line] * PRICE_SCALE * scale * target / table[line];
+    let mut lines = Lines { water: list.water * scale, ..list };
+    for (line, target, share) in
+        [(Line::NickelIron, NICKEL_IRON, METAL_PRICE_SCALE), (Line::PgmOre, PGM_ORE, ORE_PRICE_SCALE)]
+    {
+        let tonnes = list[line] * share * scale * target / table[line];
         lines[line] = if tonnes >= 10.0 { tonnes.round() } else { (tonnes * 10.0).round() / 10.0 };
     }
     lines
@@ -135,49 +130,52 @@ mod tests {
     }
 
     #[test]
-    fn a_crew_a_little_over_its_targets_buys_one_or_two_upgrades_and_never_the_lot() {
-        let prices = UPGRADES.map(|id| price(id, 1.0).lines);
-        let affords = |bank: Lines| {
-            let cheapest_first = |line: Line| {
-                let mut asked: Vec<f64> = prices.iter().map(|p| p[line]).collect();
-                asked.sort_by(f64::total_cmp);
-                let mut left = bank[line];
-                asked
-                    .iter()
-                    .take_while(|&&t| {
-                        left -= t;
-                        left >= 0.0
-                    })
-                    .count()
-            };
-            // At most this many, and at least one if any single upgrade fits.
-            let most = cheapest_first(Line::NickelIron).min(cheapest_first(Line::PgmOre));
-            let one = prices.iter().any(|p| Line::ALL.iter().all(|&l| p[l] <= bank[l]));
-            (one, most)
+    fn the_first_shop_sells_two_upgrades_on_target_and_never_the_lot_for_a_third_more() {
+        // Upgrades bought cheapest first with `bank`, before any research.
+        let buys = |mut bank: Lines| {
+            let share = |p: &Lines| p.water / 3.0 + p.nickel_iron / NICKEL_IRON + p.pgm_ore / PGM_ORE;
+            let mut prices = UPGRADES.map(|id| price(id, 1.0).lines);
+            prices.sort_by(|a, b| share(a).total_cmp(&share(b)));
+            let mut bought = 0;
+            for price in prices {
+                if Line::ALL.iter().all(|&l| price[l] <= bank[l]) {
+                    bank -= price;
+                    bought += 1;
+                }
+            }
+            bought
         };
-        // Blocks weigh 15 to 35 t: one of each more than the targets ask.
-        let block = Lines { nickel_iron: 25.0, pgm_ore: 25.0, ..Lines::ZERO };
-        assert!(matches!(affords(block), (true, 1..=3)), "{:?}", affords(block));
-        // A third over the targets.
-        let third = Lines { nickel_iron: NICKEL_IRON / 3.0, pgm_ore: PGM_ORE / 3.0, ..Lines::ZERO };
-        assert!(matches!(affords(third), (true, 1..=3)), "{:?}", affords(third));
-        // Twice the targets still leaves most of the shop for later stops.
-        let double = Lines { nickel_iron: NICKEL_IRON, pgm_ore: PGM_ORE, ..Lines::ZERO };
-        assert!(affords(double).1 < UPGRADES.len() - 1, "{:?}", affords(double));
-        // On average, a third over the targets buys one to two.
-        let mean = |line: Line| prices.iter().map(|p| p[line]).sum::<f64>() / prices.len() as f64;
-        for line in [Line::NickelIron, Line::PgmOre] {
-            let bought = third[line] / mean(line);
-            assert!((1.0..=2.0).contains(&bought), "{line:?}: {bought:.2} upgrades at {:.1} t each", mean(line));
+        // What crews bank at the first stop on average (world/pacing.rs).
+        let bank = |water, nickel_iron, pgm_ore| Lines { water, nickel_iron, pgm_ore, ..Lines::ZERO };
+        assert_eq!(buys(bank(2.0, 17.0, 13.0)), 2, "one player who leaves on the targets");
+        assert_eq!(buys(bank(7.0, 40.0, 34.0)), 4, "one player who brings a third more");
+        assert_eq!(buys(bank(7.3, 49.0, 38.0)), 5, "two players who bring a third more");
+        assert_eq!(buys(bank(0.0, 4.0, 1.0)), 0, "the last tonnes of a hold buy nothing");
+    }
+
+    #[test]
+    fn the_water_lines_upgrades_cost_water_and_no_ore() {
+        for (id, water) in [(UpgradeId::DroneFlight, 2.0), (UpgradeId::Refinery1, 3.0), (UpgradeId::Refinery2, 6.0)] {
+            let whole = price(id, 1.0).lines;
+            assert_eq!((whole.water, whole.pgm_ore), (water, 0.0), "{id:?}");
+            assert!((price(id, 0.1).lines.water - water / 10.0).abs() < 1e-12, "a quick game asks a tenth");
         }
     }
 
     #[test]
+    fn more_melters_raise_the_ore_target_and_its_floor() {
+        let mut plan = StagePlan::on_time(StageId::MidBelt);
+        plan.loadout.pgm_target_scale = 1.25;
+        adjust(&mut plan, 1.0);
+        assert_eq!((plan.target(Line::PgmOre, 0.0), plan.floor(Line::PgmOre, 0.0)), (87.5, 52.5));
+    }
+
+    #[test]
     fn a_spare_costs_more_than_the_average_upgrade() {
-        let tonnes = |lines: Lines| lines.nickel_iron + lines.pgm_ore;
-        let mean = UPGRADES.iter().map(|&id| tonnes(price(id, 1.0).lines)).sum::<f64>() / UPGRADES.len() as f64;
-        assert!(tonnes(spare_price(Spare::LaserCrystal, 1.0)) > mean);
-        assert!(tonnes(spare_price(Spare::Electronics, 1.0)) > 0.7 * mean);
+        let shares = |lines: Lines| lines.nickel_iron / NICKEL_IRON + lines.pgm_ore / PGM_ORE;
+        let mean = UPGRADES.iter().map(|&id| shares(price(id, 1.0).lines)).sum::<f64>() / UPGRADES.len() as f64;
+        assert!(shares(spare_price(Spare::LaserCrystal, 1.0)) > mean);
+        assert!(shares(spare_price(Spare::Electronics, 1.0)) > 0.7 * mean);
     }
 
     /// kt of water over the target on each day of the window, for a crew that

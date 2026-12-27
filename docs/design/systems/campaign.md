@@ -17,50 +17,66 @@ The campaign runs the voyage from one stop to the next since 2026-12-24. `server
 
 ### What the shop offers
 
-Eight upgrades and five projects do something a crew can notice today. The others are left out:
+Eleven upgrades and five projects do something a crew can notice today. The others are left out:
 
-| Left out                                | What the upgrade or project waits for                                                 |
-| --------------------------------------- | ------------------------------------------------------------------------------------- |
-| Refinery +5 MW, +10 MW and Drone flight | the harvesters, which read `refinery_rate` and `extra_drones`                         |
-| 3 µm head, and Glass and fibre for it   | ice faces to crack for the drones: the 2 µm head already keeps all of a cut ice block |
-| Thicker jacket                          | the stage table's water: 10 kt is more than the interim mid belt ever holds           |
-| Drive thrust                            | the stage table's water too: 3 kt, for a window that today's crews never run out      |
-| Sealed volatile hold, Volatiles still   | carbon and nitrogen rocks, from stage 3                                               |
-| Cab shielding                           | radiation, which no system in the game deals out yet                                  |
+| Left out                              | Why the upgrade or project is left out                                                               |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 3 µm head, and Glass and fibre for it | The 2 µm head already keeps all of a cut ice block, so the 3 µm head would add nothing               |
+| Drive thrust                          | A longer window gains nothing yet: the best wait at the mid belt is 35 to 44 of its 60 days          |
+| Thicker jacket                        | The jacket makes room for a fourth shield loan, and the radiation the jacket stops isn't in the game |
+| Sealed volatile hold, Volatiles still | Carbon and nitrogen rocks come from stage 3                                                          |
+| Cab shielding                         | No system in the game deals out radiation yet                                                        |
 
 The lidar's floodlights are named on the upgrade but stay off in the mid belt's sunlight.
 
 ### Prices at the interim mid belt
 
-The [shop table](#shop) prices upgrades for the stage table's targets, 900 t of nickel-iron and 240 t of platinum ore. `mid_belt::price` charges the same share of the targets the crew really plays on, times `PRICE_SCALE`:
+The [shop table](#shop) prices upgrades for the stage table's targets, 900 t of nickel-iron and 240 t of platinum ore. The crew plays on interim targets of 75 t and 70 t, so `mid_belt::price` charges the same share of those. Water is the stage table's own amount, so the shop charges water as the table has it:
 
-> price = table price × (this stop's target ÷ the stage table's target) × 1.5 × `QUOTA_SCALE`
+> metal = table price × (75 ÷ 900) × 1.5 × `QUOTA_SCALE`
+>
+> ore = table price × (70 ÷ 240) × 1.0 × `QUOTA_SCALE`
+>
+> water = table price × `QUOTA_SCALE`
 
-With targets of 120 and 90 t, a table tonne of nickel-iron costs 0.2 t and one of ore 0.5625 t:
+| For both tugs           | Water, kt | Nickel-iron, t | Platinum ore, t | Spares        | Research           |
+| ----------------------- | --------- | -------------- | --------------- | ------------- | ------------------ |
+| Cutter 400 kW           | —         | 20             | 10              | 1 electronics | Machining          |
+| Cutter 1 MW             | —         | 30             | 20              | 2 electronics | Carbonyl chemistry |
+| 2 µm head               | —         | 6.3            | 13              | 1 crystal     | Machining          |
+| Optics package          | —         | 5              | 10              | —             | —                  |
+| Heat sink and radiators | —         | 23             | 4.4             | —             | Machining          |
+| Catch cone and net      | —         | 11             | —               | —             | —                  |
+| Lidar and floodlights   | —         | 5              | 5.8             | 1 electronics | —                  |
+| Tug tankage and engine  | —         | 13             | 5.8             | —             | Machining          |
+| Drone flight            | 2         | 18             | —               | 1 electronics | Machining          |
+| Refinery +5 MW          | 3         | 29             | —               | —             | Machining          |
+| Refinery +10 MW         | 6         | 35             | —               | —             | Carbonyl chemistry |
 
-| For both tugs           | Nickel-iron, t | Platinum ore, t | Spares        | Research           |
-| ----------------------- | -------------- | --------------- | ------------- | ------------------ |
-| Cutter 400 kW           | 32             | 20              | 1 electronics | Machining          |
-| Cutter 1 MW             | 48             | 39              | 2 electronics | Carbonyl chemistry |
-| 2 µm head               | 10             | 25              | 1 crystal     | Machining          |
-| Optics package          | 8              | 20              | —             | —                  |
-| Heat sink and radiators | 36             | 8.4             | —             | Machining          |
-| Catch cone and net      | 18             | 0               | —             | —                  |
-| Lidar and floodlights   | 8              | 11              | 1 electronics | —                  |
-| Tug tankage and engine  | 20             | 11              | —             | Machining          |
-| _Mean_                  | _22.5_         | _16.8_          |               |                    |
+**Changing a price.** Every upgrade's and spare's price is one row in `PRICES` and `SPARE_PRICES` in `campaign.rs`. `METAL_PRICE_SCALE` and `ORE_PRICE_SCALE` in `mid_belt.rs` move all the prices at once. Ore has the lower scale because a crew that leaves on its targets has little ore over.
 
-A crew a third over both targets banks 40 t of nickel-iron and 30 t of ore, which is 1.8 mean upgrades. One block more of each, about 25 t, buys the cheapest one or two. Twice the targets still leaves most of the shop. A test in `mid_belt.rs` holds the prices to that, so new targets that move a price out of range fail the test. `PRICE_SCALE` is the one number to turn.
+**What crews can pay.** `a_crew_affords_about_an_upgrade_a_stop` in `world/pacing.rs` lets scripted crews mine 32 belts for three stops each. A crew leaves on its targets or brings a third more metal and ore and two more ice faces, then buys the cheapest upgrades first:
 
-The arithmetic counts what a crew brings home over its targets. A crew that leaves the moment the targets are met banks nothing, and buys nothing.
+| Crew                      | Upgrades a stop, on average | At stops 1, 2 and 3 | Banked at stop 1: water, metal, ore |
+| ------------------------- | --------------------------- | ------------------- | ----------------------------------- |
+| 1 player, on the targets  | 1.0                         | 1.4, 0.9, 0.6       | 2.0 kt, 17 t, 13 t                  |
+| 2 players, on the targets | 1.4                         | 1.7, 1.3, 1.2       | 2.9 kt, 21 t, 16 t                  |
+| 1 player, a third more    | 2.5                         | 4.1, 1.9, 1.4       | 7.0 kt, 40 t, 34 t                  |
+| 2 players, a third more   | 2.9                         | 4.4, 2.5, 1.6       | 7.3 kt, 50 t, 39 t                  |
+
+The test fails when a new target or price takes a crew on its targets out of 0.9 to 1.6 upgrades a stop, or a crew that brings a third more out of 1.6 to 3. The test plays hours of mining, so it runs only on request:
+
+```
+cargo test --release -p server a_crew_affords -- --ignored --nocapture
+```
 
 ### Spares and the last resort
 
 Fitting a crystal or an electronics spare is the only cure for some faults, and rock holds neither. The Meridian's workshop strips more out of her own equipment:
 
-- **In the shop** the workshop gives up 2 crystals and 4 electronics over the whole voyage (`SALVAGE`), at 22 t of nickel-iron and 31 t of ore for a crystal, and 15 t and 20 t for electronics: about the price of a large upgrade.
+- **In the shop** the workshop gives up 2 crystals and 4 electronics over the whole voyage (`SALVAGE`), at 14 t of nickel-iron and 16 t of ore for a crystal, and 9.4 t and 10 t for electronics: about the price of a large upgrade.
 - **The last resort:** whenever the stores hold none of a spare, the workshop gives up one more, in the shop or at a stop from a docked tug. A cutter that needs a part can always have one, so no tug's cutting ends for good.
-- **What the crew can't pay is owed.** At a stop the price goes on that stop's targets, never on the floors, so a spare never strands the Meridian. In the shop whatever the stock can't cover becomes a gap at the next stop. A nickel-iron gap leaves one of each tug's three radiator panels unrepaired from that moment, so the button names the panel before the second press.
+- **What the crew can't pay is owed.** At a stop the price goes on that stop's targets, never on the floors, so a spare never strands the Meridian. In the shop whatever the stock can't cover becomes a gap at the next stop. A nickel-iron gap leaves one of each tug's three radiator panels unrepaired from that moment, and an ore gap slows the refinery to 75%. The button names both losses before the second press, and the next stop's briefing lists them until a stop pays the debt.
 
 ### Research in the game
 
@@ -74,8 +90,9 @@ At a repeated mid belt the lab gets 180 days between two shops, and one more for
 - **Writing.** The game loop hands a copy over after each change to the campaign, and a thread of its own writes a temporary file and renames it over the last save. A server that stops half way leaves the last whole save. A save that can't be written is kept and tried again every 5 s, and once more as the server stops.
 - **One server to an expedition.** The server locks `campaign.json.lock`, beside the save, until its last write is done. A second server on the same save waits 5 s for the first to stop, then refuses to start and names the file and `CAMPAIGN_SAVE`. The lock file stays in the folder and means nothing by itself.
 - **A restart in the shop** returns to the shop.
-- **A restart at a stop** starts that stop again, on the same belt and the plan the stop began with. The days waited, their research and the spares used at the stop are given back. The cargo delivered at the stop is lost.
+- **A restart at a stop** starts that stop again, on the same belt and the plan the stop began with. The days waited, their research and the spares used at the stop are given back. The cargo delivered at the stop is lost. Every ice face is whole again, every drone lies in its cell, and the tanks hold the water the Meridian arrived with, so the crew cracks its faces again.
 - **A restart during the burn or the summary** goes straight to the shop.
+- **Loose ice faces and drones on their way** are never in the save. At the burn the drones finish their trips and the refinery melts what they bring, so every bag and the whole bunker count for the leg, and the surplus goes into the stock. The ice still on the faces is left behind. A restart in the shop therefore has no face or bag to lose.
 - **A file that can't be read**, or one from another save version (now 4), is renamed to `campaign.unreadable-<time>.json` with a line in the log, and a new expedition starts. If the file can't be renamed either, the server runs without saving rather than write over the file.
 - **`QUOTA_SCALE`** is saved with the expedition. A new value takes effect at the next new expedition, whether the crew voted for it or the last one ended below a floor.
 - **Not saved:** the tugs' unrepaired faults and where the tugs were. After a restart the belt's seed draws new faults, so each stop brings its own.
@@ -91,7 +108,7 @@ An empty server never resets the campaign. The world runs on for a minute, so a 
 ### The shop's messages
 
 - `Catalogue`, once, as a client joins: each upgrade and project offered, with its name, summary, trade-off, prerequisites and days.
-- `Campaign`, on joining and after each change: the stop's number, `stock` (empty at a stop, when the stock is on the board), `spares`, each upgrade's `price`, `effects`, `boughtBy` and `blocked` reasons, the `spareOffers` (each with its price, what would be owed and the radiator panels that debt costs), the research and its `queue`, the tugs' `fit`, and in the shop the `briefing` for the next stop.
+- `Campaign`, on joining and after each change: the stop's number, `stock` (empty at a stop, when the stock is on the board), `spares`, each upgrade's `price`, `effects`, `boughtBy` and `blocked` reasons, the `spareOffers` (each with its price, what would be owed, and the radiator panels and the share of the refinery's rate which that debt costs), the research and its `queue`, the tugs' `fit`, and in the shop the `briefing` for the next stop.
 - `effects` are rows of one number before and after ("Beam power, 150 → 400 kW"), worked out from the values the tug flies on (`outfit::effects`), so no card can promise something else.
 - `MissionState.votes` carries the votes to start and for a new expedition, and `phase` gains `shop`.
 - The client sends `BuyUpgrade`, `BuySpare`, `QueueResearch`, `MoveResearch`, `UnqueueResearch`, `VoteStart` and `VoteNewExpedition`.
@@ -147,27 +164,27 @@ A crew queueing in the briefings' order (machining, carbonyl chemistry, adaptive
 
 ### Shop
 
-| Upgrade                 | Effect (`Loadout`)                                     | Trade-off                                  | Cost                                | Needs             | Research           |
-| ----------------------- | ------------------------------------------------------ | ------------------------------------------ | ----------------------------------- | ----------------- | ------------------ |
-| Cutter 400 kW           | cutter 150 → 400 kW                                    | 2.7× the heat per second; +1.5 t           | 160 Fe-Ni, 35 PGM, 1 electronics    | —                 | Machining          |
-| Cutter 1 MW             | → 1,000 kW                                             | can't finish a metal block on a stock sink | 240 Fe-Ni, 70 PGM, 2 electronics    | 400 kW, heat sink | Carbonyl chemistry |
-| 2 µm head               | `head_2um`                                             | metal absorbs it poorly                    | 50 Fe-Ni, 45 PGM, 1 crystal         | —                 | Machining          |
-| 3 µm head               | `head_3um`                                             | useless on metal                           | 60 Fe-Ni, 60 PGM, 2 crystals        | 2 µm head         | Glass and fibre    |
-| Optics package          | fouling ×0.4                                           | beam duty ×0.9                             | 40 Fe-Ni, 35 PGM                    | —                 | —                  |
-| Heat sink and radiators | sink ×3, radiators ×3 (of maintenance's stock `Fit`)   | +6 t; wings take debris hits               | 180 Fe-Ni, 15 PGM                   | —                 | Machining          |
-| Catch cone and net      | catch 0.5 → 1 m/s                                      | +2 t                                       | 90 Fe-Ni                            | —                 | —                  |
-| Sealed volatile hold    | `sealed_hold`                                          | hold ×0.9                                  | 70 Fe-Ni, 30 C                      | Volatiles still   | Carbonyl chemistry |
-| Floodlights and lidar   | 40 kW lamps; scan 200 → 600 m                          | lamps draw from the cutter                 | 40 Fe-Ni, 20 PGM, 1 electronics     | —                 | —                  |
-| Cab shielding           | radiation ×0.5 (dose and electronics faults)           | +4 t                                       | 60 Fe-Ni, 40 C                      | Volatiles still   | Carbonyl chemistry |
-| Tug tankage and engine  | propellant 18 → 26 t, exhaust 4.4 → 4.6 km/s           | +1.5 t hull; a fuelled tug a fifth heavier | 100 Fe-Ni, 20 PGM                   | —                 | Machining          |
-| Volatiles still         | `volatiles_still`: carbon becomes spendable            | refinery −0.1 kt/day                       | 150 Fe-Ni, 35 PGM                   | —                 | Machining          |
-| Refinery +5 MW          | +0.7 kt/day (melters only)                             | PGM targets +25%                           | 230 Fe-Ni, 70 PGM                   | —                 | Machining          |
-| Refinery +10 MW         | +0.7 kt/day                                            | PGM targets +25% more                      | 280 Fe-Ni, 90 PGM                   | +5 MW             | Carbonyl chemistry |
-| Drone flight            | +4 drones                                              | only pays while the melters have room      | 140 Fe-Ni, 25 PGM, 1 electronics    | —                 | Machining          |
-| Drive thrust            | windows ×1.25                                          | water per leg ×1.03                        | 240 Fe-Ni, 3 kt water, 1 supercond. | —                 | Machining          |
-| Thicker jacket          | jacket +10 kt (room for another loan before the floor) | water per leg ×1.04                        | 10 kt water                         | —                 | —                  |
+| Upgrade                 | Effect (`Loadout`)                                     | Trade-off                                  | Cost                                 | Needs             | Research           |
+| ----------------------- | ------------------------------------------------------ | ------------------------------------------ | ------------------------------------ | ----------------- | ------------------ |
+| Cutter 400 kW           | cutter 150 → 400 kW                                    | 2.7× the heat per second; +1.5 t           | 160 Fe-Ni, 35 PGM, 1 electronics     | —                 | Machining          |
+| Cutter 1 MW             | → 1,000 kW                                             | can't finish a metal block on a stock sink | 240 Fe-Ni, 70 PGM, 2 electronics     | 400 kW, heat sink | Carbonyl chemistry |
+| 2 µm head               | `head_2um`                                             | metal absorbs it poorly                    | 50 Fe-Ni, 45 PGM, 1 crystal          | —                 | Machining          |
+| 3 µm head               | `head_3um`                                             | useless on metal                           | 60 Fe-Ni, 60 PGM, 2 crystals         | 2 µm head         | Glass and fibre    |
+| Optics package          | fouling ×0.4                                           | beam duty ×0.9                             | 40 Fe-Ni, 35 PGM                     | —                 | —                  |
+| Heat sink and radiators | sink ×3, radiators ×3 (of maintenance's stock `Fit`)   | +6 t; wings take debris hits               | 180 Fe-Ni, 15 PGM                    | —                 | Machining          |
+| Catch cone and net      | catch 0.5 → 1 m/s                                      | +2 t                                       | 90 Fe-Ni                             | —                 | —                  |
+| Sealed volatile hold    | `sealed_hold`                                          | hold ×0.9                                  | 70 Fe-Ni, 30 C                       | Volatiles still   | Carbonyl chemistry |
+| Floodlights and lidar   | 40 kW lamps; scan 200 → 600 m                          | lamps draw from the cutter                 | 40 Fe-Ni, 20 PGM, 1 electronics      | —                 | —                  |
+| Cab shielding           | radiation ×0.5 (dose and electronics faults)           | +4 t                                       | 60 Fe-Ni, 40 C                       | Volatiles still   | Carbonyl chemistry |
+| Tug tankage and engine  | propellant 18 → 26 t, exhaust 4.4 → 4.6 km/s           | +1.5 t hull; a fuelled tug a fifth heavier | 100 Fe-Ni, 20 PGM                    | —                 | Machining          |
+| Volatiles still         | `volatiles_still`: carbon becomes spendable            | refinery −0.1 kt/day                       | 150 Fe-Ni, 35 PGM                    | —                 | Machining          |
+| Refinery +5 MW          | +0.7 kt/day (melters only)                             | PGM targets +25%                           | 230 Fe-Ni, 3 kt water                | —                 | Machining          |
+| Refinery +10 MW         | +0.7 kt/day                                            | PGM targets +25% more                      | 280 Fe-Ni, 6 kt water                | +5 MW             | Carbonyl chemistry |
+| Drone flight            | +4 drones                                              | only pays while the melters have room      | 140 Fe-Ni, 2 kt water, 1 electronics | —                 | Machining          |
+| Drive thrust            | windows ×1.25                                          | water per leg ×1.03                        | 240 Fe-Ni, 3 kt water, 1 supercond.  | —                 | Machining          |
+| Thicker jacket          | jacket +10 kt (room for another loan before the floor) | water per leg ×1.04                        | 10 kt water                          | —                 | —                  |
 
-The two that spend carbon need the volatiles still, as they did by way of the old carbonyl works. All of it costs 2,130 t Fe-Ni, 520 t PGM ore, 70 t carbon and 13 kt water, plus 3 / 5 / 1 of the 3 / 6 / 1 spares; maintenance draws crystals and electronics from the same stock, and nothing else uses a superconductor. A test crew on the research curve (50% over the targets at stage 1, 35% at 2, then 30%, leaving at 80% of each window), queueing research in the briefings' order and buying in briefing order, affords **11 of 17 (65%)** before stage 5. Nickel-iron is the binding line: it ends with 45 t left against 88 t of PGM ore and 150 t of carbon, 15 t short of the twelfth, cab shielding.
+The two that spend carbon need the volatiles still, as they did by way of the old carbonyl works. The three water-line upgrades cost water in place of ore since 2026-12-26, so that a crew's spare water buys something. The whole shop costs 2,130 t Fe-Ni, 335 t PGM ore, 70 t carbon and 24 kt water, plus 3 / 5 / 1 of the 3 / 6 / 1 spares; maintenance draws crystals and electronics from the same stock, and nothing else uses a superconductor. A test crew on the research curve (50% over the targets at stage 1, 35% at 2, then 30%, leaving at 80% of each window), queueing research in the briefings' order and buying in briefing order, affords **11 of 17 (65%)** before stage 5. Nickel-iron is the binding line: the crew ends with 45 t left against 161 t of PGM ore, 150 t of carbon and 5 kt of water, 15 t short of the twelfth, cab shielding.
 
 **The heat upgrade on maintenance's fit.** The stock fit is 8.5 GJ of sink and 50 MW of radiators on the cut-rate bend. Tripled, the radiators (150 MW) outrun a stock beam's 108 MW of waste heat, so a stock cutter keeps up with nickel-iron; a 1 MW head nets about 7.4 GJ per block, so a tripled sink holds about three.
 

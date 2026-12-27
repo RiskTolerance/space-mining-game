@@ -116,6 +116,11 @@ const GAP_REFINERY_SCALE: f64 = 0.75;
 /// slower refining and fabrication waste more stock.
 const GAP_FABRICATION_COST: f64 = 1.25;
 
+/// The refinery's share of its rate with `ore_owed` t of platinum ore open.
+pub fn refinery_share(ore_owed: f64) -> f64 {
+    if ore_owed > MET_EPSILON { GAP_REFINERY_SCALE } else { 1.0 }
+}
+
 // The mission projection.
 /// A stop is comfortable when its best case clears the water target by at
 /// least this share of it. The best case keeps the refinery fed every day,
@@ -257,6 +262,11 @@ impl SubAssign for Lines {
 
 impl Spare {
     pub const ALL: [Spare; 3] = [Spare::LaserCrystal, Spare::Electronics, Spare::Superconductor];
+
+    /// What the Meridian's workshop asks for one of her own.
+    pub fn strip_price(self) -> Lines {
+        SPARE_PRICES[self as usize]
+    }
 }
 
 impl Spares {
@@ -635,6 +645,53 @@ pub struct Upgrade {
     pub effects: &'static [Effect],
 }
 
+/// Every price in the shop, in one table: what each upgrade costs for both
+/// tugs, in [`UpgradeId`]'s order. The amounts suit the stage table's targets.
+/// A stop on smaller ones charges a share of them (mid_belt.rs).
+///
+/// Drone flight and the refinery upgrades cost water where the first table
+/// asked for platinum ore: a crew that meets its targets has water over and
+/// hardly any ore, and the melters' catalyst already raises the ore targets.
+#[rustfmt::skip]
+const PRICES: [Cost; 17] = [
+    //                water kt, nickel-iron t, platinum ore t, carbon t, [crystals, electronics, superconductors]
+    /* Cutter400      */ cost( 0.0, 160.0, 35.0,  0.0, [0, 1, 0]),
+    /* Cutter1000     */ cost( 0.0, 240.0, 70.0,  0.0, [0, 2, 0]),
+    /* Head2um        */ cost( 0.0,  50.0, 45.0,  0.0, [1, 0, 0]),
+    /* Head3um        */ cost( 0.0,  60.0, 60.0,  0.0, [2, 0, 0]),
+    /* Optics         */ cost( 0.0,  40.0, 35.0,  0.0, [0, 0, 0]),
+    /* HeatSink       */ cost( 0.0, 180.0, 15.0,  0.0, [0, 0, 0]),
+    /* CatchNet       */ cost( 0.0,  90.0,  0.0,  0.0, [0, 0, 0]),
+    /* SealedHold     */ cost( 0.0,  70.0,  0.0, 30.0, [0, 0, 0]),
+    /* Floodlights    */ cost( 0.0,  40.0, 20.0,  0.0, [0, 1, 0]),
+    /* CabShielding   */ cost( 0.0,  60.0,  0.0, 40.0, [0, 0, 0]),
+    /* TugTankage     */ cost( 0.0, 100.0, 20.0,  0.0, [0, 0, 0]),
+    /* VolatilesStill */ cost( 0.0, 150.0, 35.0,  0.0, [0, 0, 0]),
+    /* Refinery1      */ cost( 3.0, 230.0,  0.0,  0.0, [0, 0, 0]),
+    /* Refinery2      */ cost( 6.0, 280.0,  0.0,  0.0, [0, 0, 0]),
+    /* DroneFlight    */ cost( 2.0, 140.0,  0.0,  0.0, [0, 1, 0]),
+    /* DriveThrust    */ cost( 3.0, 240.0,  0.0,  0.0, [0, 0, 1]),
+    /* ShieldJacket   */ cost(10.0,   0.0,  0.0,  0.0, [0, 0, 0]),
+];
+/// What the Meridian's workshop asks for a spare stripped out of her own
+/// equipment, on the same scale: more than most upgrades, and for a crew with
+/// nothing banked, a debt. The one superconductor stays in the drive.
+#[rustfmt::skip]
+const SPARE_PRICES: [Lines; 3] = [
+    /* LaserCrystal   */ Lines { nickel_iron: 110.0, pgm_ore: 55.0, ..Lines::ZERO },
+    /* Electronics    */ Lines { nickel_iron:  75.0, pgm_ore: 35.0, ..Lines::ZERO },
+    /* Superconductor */ Lines::ZERO,
+];
+
+/// A row of [`PRICES`].
+const fn cost(water: f64, nickel_iron: f64, pgm_ore: f64, carbon: f64, spares: [u32; 3]) -> Cost {
+    let [laser_crystals, electronics, superconductors] = spares;
+    Cost {
+        lines: Lines { water, nickel_iron, pgm_ore, carbon, nitrogen: 0.0 },
+        spares: Spares { laser_crystals, electronics, superconductors },
+    }
+}
+
 /// §6's tug and Meridian hardware. Prices are tuning values, set so a crew on
 /// the research curve (about 50% over the targets at stage 1, 30–35% after),
 /// researching sensibly, can afford about two-thirds of them by stage 5.
@@ -645,10 +702,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "A stronger laser cuts every material faster and stops a tumbling rock sooner.",
         trade_off: "The laser sheds 2.7 times the waste heat, so the stock heat sink lasts about one nickel-iron block instead of one and a half.",
-        cost: Cost {
-            lines: Lines { nickel_iron: 160.0, pgm_ore: 35.0, ..Lines::ZERO },
-            spares: Spares { electronics: 1, ..Spares::NONE },
-        },
+        cost: PRICES[UpgradeId::Cutter400 as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::CutterPower(400.0), Effect::TugMass(1.5)],
@@ -659,10 +713,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "The strongest laser cuts everything fastest, cold metal included.",
         trade_off: "The laser sheds 1.2 MW of waste heat, more than a stock heat sink can take for one nickel-iron block.",
-        cost: Cost {
-            lines: Lines { nickel_iron: 240.0, pgm_ore: 70.0, ..Lines::ZERO },
-            spares: Spares { electronics: 2, ..Spares::NONE },
-        },
+        cost: PRICES[UpgradeId::Cutter1000 as usize],
         requires: &[UpgradeId::Cutter400, UpgradeId::HeatSink],
         research: &[ResearchId::Carbonyl],
         effects: &[Effect::CutterPower(1000.0), Effect::TugMass(3.0)],
@@ -673,10 +724,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "Ice absorbs 2 µm light more than twice as well, so ice blocks come free sooner and whole. The tug still cuts metal with its stock head, and swaps heads by itself.",
         trade_off: "The 2 µm laser turns more of its power into waste heat, and the head uses up a laser crystal.",
-        cost: Cost {
-            lines: Lines { nickel_iron: 50.0, pgm_ore: 45.0, ..Lines::ZERO },
-            spares: Spares { laser_crystals: 1, ..Spares::NONE },
-        },
+        cost: PRICES[UpgradeId::Head2um as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::Head(Head::Micron2)],
@@ -687,10 +735,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "Maximum push on volatile rubble, near water's 2.94 µm absorption peak.",
         trade_off: "Useless on metal, and it spends two of the rare-earth gain crystals.",
-        cost: Cost {
-            lines: Lines { nickel_iron: 60.0, pgm_ore: 60.0, ..Lines::ZERO },
-            spares: Spares { laser_crystals: 2, ..Spares::NONE },
-        },
+        cost: PRICES[UpgradeId::Head3um as usize],
         requires: &[UpgradeId::Head2um],
         research: &[ResearchId::GlassFibre],
         effects: &[Effect::Head(Head::Micron3)],
@@ -701,7 +746,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "Shutters and self-cleaning windows keep the laser's optics clear for longer.",
         trade_off: "The shutters close for part of every second, so a cut takes about a tenth longer.",
-        cost: Cost { lines: Lines { nickel_iron: 40.0, pgm_ore: 35.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::Optics as usize],
         requires: &[],
         research: &[],
         effects: &[Effect::Fouling(0.4), Effect::BeamDuty(0.9)],
@@ -712,7 +757,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "A bigger heat sink and bigger radiators let a tug cut for much longer before its laser has to rest.",
         trade_off: "Each tug is 6 t heavier, so it accelerates more slowly.",
-        cost: Cost { lines: Lines { nickel_iron: 180.0, pgm_ore: 15.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::HeatSink as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::SinkScale(3.0), Effect::RadiatorScale(3.0), Effect::TugMass(6.0)],
@@ -723,7 +768,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "A wider cone and a net catch freed blocks that drift twice as fast.",
         trade_off: "Each tug is 2 t heavier, so it accelerates a little more slowly.",
-        cost: Cost { lines: Lines { nickel_iron: 90.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::CatchNet as usize],
         requires: &[],
         research: &[],
         effects: &[Effect::CatchSpeed(1.0), Effect::TugMass(2.0)],
@@ -734,7 +779,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "Carries ammonia and CO₂ ice home without losing it to outgassing.",
         trade_off: "The insulated liner takes 10% of the hold.",
-        cost: Cost { lines: Lines { nickel_iron: 70.0, carbon: 30.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::SealedHold as usize],
         requires: &[UpgradeId::VolatilesStill],
         research: &[ResearchId::Carbonyl],
         effects: &[Effect::SealedHold, Effect::HoldCapacity(0.9)],
@@ -745,10 +790,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "Lidar reads a rock's face from 600 m, so the crew can choose a rock without flying to it. The floodlights stay off in the mid belt's sunlight.",
         trade_off: "The lidar uses up an electronics spare that a repair may need later.",
-        cost: Cost {
-            lines: Lines { nickel_iron: 40.0, pgm_ore: 20.0, ..Lines::ZERO },
-            spares: Spares { electronics: 1, ..Spares::NONE },
-        },
+        cost: PRICES[UpgradeId::Floodlights as usize],
         requires: &[],
         research: &[],
         effects: &[Effect::Floodlights(40.0), Effect::ScanRange(600.0)],
@@ -759,7 +801,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "About 20 g/cm² of polyethylene and water around the cab: half the crew's dose, and half the radiation-hit electronics faults.",
         trade_off: "4 t heavier per tug: a laden tug accelerates about 4% slower.",
-        cost: Cost { lines: Lines { nickel_iron: 60.0, carbon: 40.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::CabShielding as usize],
         requires: &[UpgradeId::VolatilesStill],
         research: &[ResearchId::Carbonyl],
         effects: &[Effect::Radiation(0.5), Effect::TugMass(4.0)],
@@ -770,7 +812,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Tug,
         summary: "Bigger tanks and a longer nozzle take a tug farther on one fill as the belt spreads.",
         trade_off: "A fuelled tug is about a fifth heavier, so it accelerates more slowly.",
-        cost: Cost { lines: Lines { nickel_iron: 100.0, pgm_ore: 20.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::TugTankage as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::PropellantScale(26.0 / 18.0), Effect::ExhaustScale(4.6 / 4.4), Effect::TugMass(1.5)],
@@ -781,7 +823,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Meridian,
         summary: "Separates ammonia, CO₂ and organics, so hauled carbon becomes spendable: the sealed hold's liner and cab shielding. The lines count feedstock without it.",
         trade_off: "Shares the refinery's power: 0.1 kt a day less water.",
-        cost: Cost { lines: Lines { nickel_iron: 150.0, pgm_ore: 35.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::VolatilesStill as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::VolatilesStill, Effect::Refinery(-0.1)],
@@ -790,9 +832,9 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Refinery1,
         name: "Refinery +5 MW",
         part: Part::Meridian,
-        summary: "More melters: +0.7 kt of water a day, if the drones can feed them.",
-        trade_off: "More catalyst to replace: PGM ore targets rise by a quarter at every later stop.",
-        cost: Cost { lines: Lines { nickel_iron: 230.0, pgm_ore: 70.0, ..Lines::ZERO }, spares: Spares::NONE },
+        summary: "More melters turn ice into water twice as fast, so the crew can leave days sooner, if the drones bring enough ice.",
+        trade_off: "The extra melters use up more catalyst: every later stop asks for a quarter more platinum ore.",
+        cost: PRICES[UpgradeId::Refinery1 as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::Refinery(0.7), Effect::PgmTarget(0.25)],
@@ -801,9 +843,9 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::Refinery2,
         name: "Refinery +10 MW",
         part: Part::Meridian,
-        summary: "Another +0.7 kt of water a day.",
-        trade_off: "PGM ore targets rise by another quarter.",
-        cost: Cost { lines: Lines { nickel_iron: 280.0, pgm_ore: 90.0, ..Lines::ZERO }, spares: Spares::NONE },
+        summary: "A third bank of melters adds as much water a day again, if the drones bring enough ice.",
+        trade_off: "The extra melters use up more catalyst: every later stop asks for another quarter of platinum ore.",
+        cost: PRICES[UpgradeId::Refinery2 as usize],
         requires: &[UpgradeId::Refinery1],
         research: &[ResearchId::Carbonyl],
         effects: &[Effect::Refinery(0.7), Effect::PgmTarget(0.25)],
@@ -812,12 +854,9 @@ const UPGRADES: [Upgrade; 17] = [
         id: UpgradeId::DroneFlight,
         name: "Drone flight",
         part: Part::Meridian,
-        summary: "Four more harvester drones: the refinery stays fed from faces farther out as the swarm spreads.",
-        trade_off: "Only pays while the melters have room: eight stock drones already keep the stock refinery fed out to about 1.5 km.",
-        cost: Cost {
-            lines: Lines { nickel_iron: 140.0, pgm_ore: 25.0, ..Lines::ZERO },
-            spares: Spares { electronics: 1, ..Spares::NONE },
-        },
+        summary: "Four more drones fetch ice, so the refinery stays busy while the crew's ice faces drift farther out.",
+        trade_off: "Eight drones already bring the stock refinery all the ice it can melt from about 1.5 km, so four more pay off best with a bigger refinery.",
+        cost: PRICES[UpgradeId::DroneFlight as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::Drones(4)],
@@ -828,10 +867,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Meridian,
         summary: "Shorter burns: every window closes 25% later.",
         trade_off: "Bigger hot radiator fins: 3% more water on every leg.",
-        cost: Cost {
-            lines: Lines { water: 3.0, nickel_iron: 240.0, ..Lines::ZERO },
-            spares: Spares { superconductors: 1, ..Spares::NONE },
-        },
+        cost: PRICES[UpgradeId::DriveThrust as usize],
         requires: &[],
         research: &[ResearchId::Machining],
         effects: &[Effect::Window(1.25), Effect::WaterPerLeg(1.03)],
@@ -842,7 +878,7 @@ const UPGRADES: [Upgrade; 17] = [
         part: Part::Meridian,
         summary: "10 kt more water in the radiation jacket: a lower colony dose, room for another loan before the floor, more water at Titan.",
         trade_off: "A heavier ship: 4% more water on every leg.",
-        cost: Cost { lines: Lines { water: 10.0, ..Lines::ZERO }, spares: Spares::NONE },
+        cost: PRICES[UpgradeId::ShieldJacket as usize],
         requires: &[],
         research: &[],
         effects: &[Effect::Jacket(10.0), Effect::WaterPerLeg(1.04)],
@@ -1067,9 +1103,7 @@ impl Loadout {
         if gaps.nickel_iron > MET_EPSILON {
             loadout.radiator_panels_down += GAP_PANELS_DOWN;
         }
-        if gaps.pgm_ore > MET_EPSILON {
-            loadout.refinery_rate *= GAP_REFINERY_SCALE;
-        }
+        loadout.refinery_rate *= refinery_share(gaps.pgm_ore);
         if gaps.carbon > MET_EPSILON {
             loadout.fabrication_cost_scale *= GAP_FABRICATION_COST;
         }

@@ -894,7 +894,8 @@ struct Shopping {
 
 /// Plays `stops` stops with a shop after each. The crew researches in the
 /// lab's order, waits as long as is best, leaves, and buys the cheapest
-/// upgrade it can until it can buy none.
+/// upgrade it can until it can buy none. A crew that gets stuck for two hours
+/// gives the voyage up, and the stops it finished come back.
 fn play_voyage(seed: u64, pilots: u32, goal: Goal, stops: u32) -> Vec<Shopping> {
     let mut crew = crew(seed, pilots, goal, true);
     let players: Vec<PlayerId> = crew.miners.iter().map(|m| m.player).collect();
@@ -903,10 +904,10 @@ fn play_voyage(seed: u64, pilots: u32, goal: Goal, stops: u32) -> Vec<Shopping> 
         crew.world.queue_research(P1, id).unwrap();
     }
     (0..stops)
-        .map(|_| {
+        .map_while(|_| {
             crew.clock = 0.0;
             crew.enough_faces = None;
-            let stop = play_stop(&mut crew, goal).expect("done within two hours");
+            let stop = play_stop(&mut crew, goal)?;
             let world = &mut crew.world;
             // The pilots end alongside, a few metres short of their berths.
             world.ships.values_mut().for_each(|s| s.dock = Dock::Docked);
@@ -936,26 +937,40 @@ fn play_voyage(seed: u64, pilots: u32, goal: Goal, stops: u32) -> Vec<Shopping> 
             let wants = [Resource::Iron, Resource::Ice];
             crew.miners = players.iter().zip(wants).map(|(&p, wants)| Miner::new(p, wants)).collect();
             crew.news = players.iter().map(|_| News::default()).collect();
-            Shopping { minutes: stop.minutes, bank, bought }
+            Some(Shopping { minutes: stop.minutes, bank, bought })
         })
         .collect()
 }
 
-/// Prints what crews bank and buy over their first three stops, which the
-/// prices in mid_belt.rs are set from.
+/// Holds the prices to what crews can pay over their first three stops: about
+/// one upgrade a stop for a crew that leaves on its targets, and about two,
+/// never over three, for one that brings a third more.
 #[test]
 #[ignore = "plays hours of mining; run it in release"]
 fn a_crew_affords_about_an_upgrade_a_stop() {
     const STOPS: u32 = 3;
-    for (pilots, goal) in [(1, Goal::Targets), (2, Goal::Targets), (1, Goal::ThirdMore), (2, Goal::ThirdMore)] {
+    const BELTS: u64 = 32;
+    for (pilots, goal, average) in [
+        (1, Goal::Targets, 0.9..1.6),
+        (2, Goal::Targets, 0.9..1.6),
+        (1, Goal::ThirdMore, 1.6..3.0),
+        (2, Goal::ThirdMore, 1.6..3.0),
+    ] {
         let voyages: Vec<Vec<Shopping>> = std::thread::scope(|scope| {
+            // Each stop takes the next seed, so the voyages start ten apart.
             let runs: Vec<_> =
-                (1..=8).map(|seed| scope.spawn(move || play_voyage(seed * 10, pilots, goal, STOPS))).collect();
+                (1..=BELTS).map(|seed| scope.spawn(move || play_voyage(seed * 10, pilots, goal, STOPS))).collect();
             runs.into_iter().map(|run| run.join().unwrap()).collect()
         });
-        println!("{pilots} pilot(s), {goal:?}:");
+        let finished: Vec<_> = voyages.iter().filter(|v| v.len() == STOPS as usize).collect();
+        let bought: Vec<f64> = finished.iter().flat_map(|v| v.iter().map(|s| s.bought.len() as f64)).collect();
+        println!(
+            "{pilots} pilot(s), {goal:?}: {:.2} upgrades a stop, {} of {BELTS} voyages",
+            mean(&bought),
+            finished.len()
+        );
         for stop in 0..STOPS as usize {
-            let of = |f: fn(&Shopping) -> f64| mean(&voyages.iter().map(|v| f(&v[stop])).collect::<Vec<_>>());
+            let of = |f: fn(&Shopping) -> f64| mean(&finished.iter().map(|v| f(&v[stop])).collect::<Vec<_>>());
             println!(
                 "  stop {}: {:.0} min, banked {:.1} kt water, {:.1} t nickel-iron, {:.1} t ore; bought {:.1}",
                 stop + 1,
@@ -966,8 +981,11 @@ fn a_crew_affords_about_an_upgrade_a_stop() {
                 of(|s| s.bought.len() as f64),
             );
         }
-        for voyage in &voyages {
-            println!("    {:?}", voyage.iter().map(|s| &s.bought).collect::<Vec<_>>());
+        for id in mid_belt::UPGRADES {
+            let owners = finished.iter().filter(|v| v.iter().any(|s| s.bought.contains(&id))).count();
+            println!("    {id:?}: {:.0}% of crews", 100.0 * owners as f64 / finished.len() as f64);
         }
+        assert!(finished.len() as u64 + 3 >= BELTS, "{} crews got stuck", BELTS - finished.len() as u64);
+        assert!(average.contains(&mean(&bought)), "{:.2} upgrades a stop, not in {average:?}", mean(&bought));
     }
 }
