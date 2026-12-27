@@ -176,17 +176,33 @@ export function stripCosts(offer: SpareOffer, inShop: boolean): string[] {
       `Each tug loses ${offer.panelsLost} of its 3 radiator panels at once, until a stop pays the nickel-iron owed.`,
     );
   }
+  if (offer.refineryLost > 0) {
+    costs.push(
+      `The refinery slows to ${rateLeft(offer.refineryLost)} of its rate at once, until a stop pays the platinum ore owed.`,
+    );
+  }
   return costs;
 }
 
 /** What the second press for a spare on `offer` does. */
 export function stripConfirm(offer: SpareOffer): string {
-  if (offer.panelsLost === 0) {
-    return `Press again to strip out one ${SPARE_INFO[offer.spare].one}`;
+  const losses: string[] = [];
+  if (offer.panelsLost > 0) {
+    const panels =
+      offer.panelsLost === 1 ? "a radiator panel" : `${offer.panelsLost} radiator panels`;
+    losses.push(`each tug loses ${panels}`);
   }
-  const panels =
-    offer.panelsLost === 1 ? "a radiator panel" : `${offer.panelsLost} radiator panels`;
-  return `Press again: each tug loses ${panels} now`;
+  if (offer.refineryLost > 0) {
+    losses.push(`the refinery slows to ${rateLeft(offer.refineryLost)}`);
+  }
+  return losses.length > 0
+    ? `Press again: ${listText(losses)} now`
+    : `Press again to strip out one ${SPARE_INFO[offer.spare].one}`;
+}
+
+/** What is left of a rate once the share `lost` is gone, as "75%". */
+export function rateLeft(lost: number): string {
+  return `${Math.round((1 - lost) * 100)}%`;
 }
 
 /**

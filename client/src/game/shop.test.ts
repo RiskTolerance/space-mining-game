@@ -129,11 +129,12 @@ describe("the research queue", () => {
 });
 
 describe("a spare stripped out of the Meridian", () => {
-  const offer = (owed: SpareOffer["owed"], panelsLost: number): SpareOffer => ({
+  const offer = (owed: SpareOffer["owed"], panelsLost: number, refineryLost = 0): SpareOffer => ({
     spare: "electronics",
     price: [{ line: "nickelIron", amount: 15 }],
     owed,
     panelsLost,
+    refineryLost,
     left: 1,
   });
 
@@ -153,6 +154,18 @@ describe("a spare stripped out of the Meridian", () => {
     expect(stripCosts(atStop, false)).toEqual([
       "15.0 t of nickel-iron of the price goes on this stop's targets.",
     ]);
+  });
+
+  it("says that a debt of ore slows the refinery", () => {
+    const ore = offer([{ line: "pgmOre", amount: 5 }], 0, 0.25);
+    expect(stripCosts(ore, true)).toEqual([
+      "5.0 t of platinum ore of the price goes on the next stop's targets.",
+      "The refinery slows to 75% of its rate at once, until a stop pays the platinum ore owed.",
+    ]);
+    expect(stripConfirm(ore)).toBe("Press again: the refinery slows to 75% now");
+    expect(stripConfirm({ ...ore, panelsLost: 1 })).toBe(
+      "Press again: each tug loses a radiator panel and the refinery slows to 75% now",
+    );
   });
 });
 

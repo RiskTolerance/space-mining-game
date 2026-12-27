@@ -1,6 +1,6 @@
 <script lang="ts">
   import { dayCount, formatAboard, formatNeeded, LINE_INFO } from "../../game/board";
-  import { priceText } from "../../game/shop";
+  import { priceText, rateLeft } from "../../game/shop";
   import type { Briefing } from "../state.svelte";
 
   interface Props {
@@ -62,6 +62,12 @@
     {#if briefing.panelsDown > 0}
       <li class="text-caution">
         ◆ Each tug flies with {briefing.panelsDown} of its 3 radiator panels dead, until the nickel-iron
+        owed is paid.
+      </li>
+    {/if}
+    {#if briefing.refineryLost > 0}
+      <li class="text-caution">
+        ◆ The refinery works at {rateLeft(briefing.refineryLost)} of its rate, until the platinum ore
         owed is paid.
       </li>
     {/if}

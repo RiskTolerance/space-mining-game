@@ -29,4 +29,8 @@ researchDays: number,
 /**
  * Radiator panels each tug flies without, while nickel-iron is owed.
  */
-panelsDown: number, lines: Array<BriefingLine>, };
+panelsDown: number, 
+/**
+ * Share of the refinery's rate missing, while platinum ore is owed.
+ */
+refineryLost: number, lines: Array<BriefingLine>, };

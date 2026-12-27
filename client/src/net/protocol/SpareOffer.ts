@@ -17,6 +17,11 @@ owed: Array<LineAmount>,
  */
 panelsLost: number, 
 /**
+ * Share of the refinery's rate lost with it, until a stop makes up the
+ * platinum ore owed for it.
+ */
+refineryLost: number, 
+/**
  * How many the Meridian can give up now. With none in the stores there is
  * always one; at a stop that is the only time there is any.
  */

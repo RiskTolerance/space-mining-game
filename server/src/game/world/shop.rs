@@ -15,7 +15,9 @@ use super::mission::Mission;
 use super::outfit::{effects, tug_fit};
 use super::window::{next_stop, tonnes};
 use crate::game::burn_window::BurnWindow;
-use crate::game::campaign::{Campaign, CampaignError, CrewSlot, Line, Lines, Phase, ResearchId, Spare, UpgradeId};
+use crate::game::campaign::{
+    Campaign, CampaignError, CrewSlot, Line, Lines, Phase, ResearchId, Spare, UpgradeId, refinery_share,
+};
 use crate::game::mid_belt;
 use crate::game::saves::Save;
 use crate::protocol::{
@@ -279,11 +281,13 @@ impl World {
                 .into_iter()
                 .map(|spare| {
                     let price = mid_belt::spare_price(spare, scale);
+                    let (panels_lost, refinery_lost) = self.debt_breaks(spare);
                     SpareOffer {
                         spare,
                         price: amounts(price),
                         owed: amounts(campaign.salvage_debt(price)),
-                        panels_lost: self.panels_lost(spare),
+                        panels_lost,
+                        refinery_lost,
                         left: if self.open_for_requests() { campaign.salvage_left(spare) } else { 0 },
                     }
                 })
@@ -295,16 +299,18 @@ impl World {
         }))
     }
 
-    /// The radiator panels each tug would lose at once if the workshop
-    /// stripped out a `spare` now: nickel-iron the stock can't cover is a gap,
-    /// and an open gap leaves a panel unrepaired.
-    fn panels_lost(&self, spare: Spare) -> u32 {
+    /// What the crew would lose at once if the workshop stripped out a `spare`
+    /// now, because what the stock can't cover is a gap: the radiator panels
+    /// each tug flies without while nickel-iron is owed, and the share of the
+    /// refinery's rate missing while platinum ore is.
+    fn debt_breaks(&self, spare: Spare) -> (u32, f64) {
         let mut after = self.campaign.clone();
         if after.salvage(spare, mid_belt::spare_price(spare, self.quota_scale)).is_err() {
-            return 0;
+            return (0, 0.0);
         }
-        let down = |campaign: &Campaign| campaign.loadout().radiator_panels_down;
-        down(&after).saturating_sub(down(&self.campaign))
+        let panels = |campaign: &Campaign| campaign.loadout().radiator_panels_down;
+        let share = |campaign: &Campaign| refinery_share(campaign.ledger().gaps.pgm_ore);
+        (panels(&after).saturating_sub(panels(&self.campaign)), share(&self.campaign) - share(&after))
     }
 
     fn upgrade_state(&self, id: UpgradeId) -> UpgradeState {
@@ -363,6 +369,7 @@ impl World {
             spread: board.spread,
             research_days: plan.next_leg_days - plan.arrival_offset_days,
             panels_down: plan.loadout.radiator_panels_down,
+            refinery_lost: 1.0 - refinery_share(plan.owed.pgm_ore),
             lines: board
                 .lines
                 .iter()
@@ -382,15 +389,17 @@ impl World {
 mod tests {
     use super::*;
     use crate::game::campaign::StageId;
+    use crate::game::harvesters;
     use crate::game::maintenance::FaultKind;
+    use crate::game::world::mining::scan_state;
     use crate::game::world::test_support::*;
     use crate::game::world::{World, WorldConfig};
-    use crate::protocol::Circuit;
+    use crate::protocol::{Circuit, Resource};
 
     const CONFIG: WorldConfig = WorldConfig { seed: 1, quota_scale: 1.0 };
 
     /// Leaves the stop with `extra` t of nickel-iron and of ore over the
-    /// targets, and steps to the shop.
+    /// targets, and a tenth as many kt of water, and steps to the shop.
     fn to_the_shop(world: &mut World, extra: f64) {
         for ship in world.ships.values_mut() {
             ship.dock = crate::game::world::docking::Dock::Docked;
@@ -400,7 +409,7 @@ mod tests {
         for &line in plan.lines() {
             brought[line] = plan.target(line, world.mission.window.day()) - held[line];
         }
-        world.bring_in(brought + Lines { nickel_iron: extra, pgm_ore: extra, ..Lines::ZERO });
+        world.bring_in(brought + Lines { water: extra / 10.0, nickel_iron: extra, pgm_ore: extra, ..Lines::ZERO });
         world.step(DT);
         let crew: Vec<PlayerId> = world.players.keys().copied().collect();
         for player in crew {
@@ -649,10 +658,16 @@ mod tests {
         assert!(offer.left > 0 && offer.owed[0].amount > 0.0, "{offer:?}");
         let panels = |w: &World| w.campaign.loadout().radiator_panels_down;
         assert_eq!((offer.panels_lost, panels(&world)), (1, 0), "a debt of nickel-iron costs a panel");
+        assert_eq!(offer.refinery_lost, 0.25, "a debt of ore slows the refinery to 75%");
+        let refinery = |w: &World| w.harvest.config().refinery_rate;
+        assert_eq!((refinery(&world), state(&world).briefing.unwrap().refinery_lost), (0.7, 0.0));
 
         world.buy_spare(P1, Spare::Electronics).unwrap();
         assert_eq!(panels(&world), 1, "as the offer said");
-        assert_eq!(state(&world).spare_offers[1].panels_lost, 0, "the next debt takes no other");
+        let next = &state(&world).spare_offers[1];
+        assert_eq!((next.panels_lost, next.refinery_lost), (0, 0.0), "the next debt breaks nothing more");
+        assert!((refinery(&world) - 0.7 * 0.75).abs() < 1e-9, "the drones' refinery follows at once");
+        assert_eq!(state(&world).briefing.unwrap().refinery_lost, 0.25);
         assert_eq!(state(&world).spares.electronics, 0, "the bay fitted it at once");
         assert!(ship(&world, P1).effects.cutter_power > 0.0);
         let owed = state(&world).briefing.unwrap().lines[1].owed;
@@ -732,6 +747,115 @@ mod tests {
         back.add_player(P1);
         to_the_shop(&mut back, 0.0);
         assert_eq!(state(&back).stop, campaign.stop + 1);
+    }
+
+    /// The Meridian's line of ice drones, as the crew sees it.
+    fn drones(world: &World) -> (usize, bool, usize) {
+        let harvest = &world.harvest;
+        let resting = harvest.drones().iter().all(|d| d.phase == harvesters::DronePhase::Idle);
+        (harvest.drones().len(), resting, harvest.sites().len())
+    }
+
+    /// Cracks the nearest ice face, with P1 flying and P2 at the cutter, and
+    /// waits a day, so that the drones are out and carry ice.
+    fn drones_at_work(world: &mut World) {
+        let rock = nearest_rock(world, Resource::Ice);
+        hold_still(world, rock);
+        fly_out(world, P1);
+        face_rock(world, P1, rock, 50.0);
+        crack_face(world, P2, rock);
+        ship_mut(world, P1).dock = crate::game::world::docking::Dock::Docked;
+        steps(world, 1.0);
+        world.propose_wait(P1, 1.0).unwrap();
+        world.vote_wait(P2, true);
+        world.step(DT);
+        assert!(world.mission.last_wait.is_some());
+        assert!(world.harvest.drones().iter().any(|d| d.load > 0.0), "{:?}", world.harvest.drones());
+        assert_eq!(drones(world), (world.harvest.drones().len(), false, 1));
+    }
+
+    #[test]
+    fn the_burn_brings_in_the_drones_ice_and_leaves_the_faces_behind() {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        world.step(DT);
+        drones_at_work(&mut world);
+        let ice = world.harvest.sites()[0].remaining;
+        assert!(ice > 1.0, "most of the face is still loose");
+
+        world.bring_in(Lines { water: 20.0, nickel_iron: 100.0, pgm_ore: 100.0, ..Lines::ZERO });
+        world.step(DT);
+        let (tanks, in_hand) = (world.harvest.water(), world.harvest.in_hand());
+        assert!(in_hand > 0.0);
+        world.vote_leave(P1, true);
+        world.vote_leave(P2, true);
+        world.step(DT);
+        assert_eq!(world.mission.phase, MissionPhase::Departing);
+        let line = world.mission.departure.as_ref().unwrap().lines[0];
+        assert!((line.held - (tanks + in_hand) * 1000.0).abs() < 1.0, "every bag counts: {line:?}");
+
+        // What the leg didn't need is in the stock, through a restart too.
+        let banked = line.held - line.target;
+        let back = saved_and_loaded(&mut world);
+        assert!(step_until(&mut world, 60.0, |w| w.mission.phase == MissionPhase::Shop));
+        for world in [&world, &back] {
+            assert!((state(world).stock[0].amount - banked).abs() < 1e-6);
+            assert!((world.harvest.water() * 1000.0 - banked - 3000.0).abs() < 1e-6, "with the reserve");
+            assert_eq!(drones(world), (8, true, 0), "the next stop has faces of its own");
+        }
+    }
+
+    #[test]
+    fn a_restart_at_a_stop_gives_back_its_ice_faces_and_every_drone() {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        world.step(DT);
+        world.queue_research(P1, ResearchId::Machining).unwrap();
+        to_the_shop(&mut world, 60.0);
+        world.buy_upgrade(P1, UpgradeId::DroneFlight).unwrap();
+        assert_eq!(drones(&world), (12, true, 0), "the new drones lie in their cells at once");
+        fly_on(&mut world);
+        let tanks = world.harvest.water();
+        let faces = |w: &World| w.rocks.parents().map(|(_, r)| r.faces_left()).sum::<u32>();
+        let whole = faces(&world);
+
+        drones_at_work(&mut world);
+        assert_eq!(faces(&world), whole - 1);
+        let mut back = saved_and_loaded(&mut world);
+        assert_eq!((drones(&back), faces(&back)), ((12, true, 0), whole), "the stop starts again");
+        assert!((back.harvest.water() - tanks).abs() < 1e-9, "with the water she arrived with");
+        assert_eq!(back.mission_state().board.day, 0.0, "and every day of the window");
+        // The crew can crack the same face again.
+        back.add_player(P1);
+        back.add_player(P2);
+        back.step(DT);
+        drones_at_work(&mut back);
+    }
+
+    #[test]
+    fn the_cutters_panel_shows_the_reach_the_optics_card_promised() {
+        let mut world = shop(60.0);
+        let card = card(&world, UpgradeId::Optics);
+        let reach = card.effects.iter().find(|row| row.label == "Nickel-iron cut from up to").unwrap();
+        assert_eq!((reach.from.as_str(), reach.to.as_str(), reach.cost), ("43", "40 m", true));
+        world.buy_upgrade(P1, UpgradeId::Optics).unwrap();
+        fly_on(&mut world);
+
+        let rock = nearest_rock(&world, Resource::Iron);
+        hold_still(&mut world, rock);
+        fly_out(&mut world, P1);
+        face_rock(&mut world, P1, rock, 30.0);
+        start_cut(&mut world, P2, rock);
+        steps(&mut world, 1.0);
+        let tug = ship(&world, P1);
+        let scan = scan_state(tug.scan.as_ref().unwrap());
+        let cutter = tug.cutter_state();
+        for far in [scan.band[1], scan.blocks[0].band[1], cutter.band[1]] {
+            assert_eq!(format!("{far:.0} m"), reach.to, "in flight");
+        }
+        assert!((cutter.power - 0.135).abs() < 1e-9, "the beam's power is the card's too");
     }
 
     #[test]

@@ -1457,6 +1457,9 @@ pub struct SpareOffer {
     /// Radiator panels each tug loses as the spare is stripped out, until a
     /// stop makes up the nickel-iron owed for it.
     pub panels_lost: u32,
+    /// Share of the refinery's rate lost with it, until a stop makes up the
+    /// platinum ore owed for it.
+    pub refinery_lost: f64,
     /// How many the Meridian can give up now. With none in the stores there is
     /// always one; at a stop that is the only time there is any.
     pub left: u32,
@@ -1514,6 +1517,8 @@ pub struct Briefing {
     pub research_days: f64,
     /// Radiator panels each tug flies without, while nickel-iron is owed.
     pub panels_down: u32,
+    /// Share of the refinery's rate missing, while platinum ore is owed.
+    pub refinery_lost: f64,
     pub lines: Vec<BriefingLine>,
 }
 
