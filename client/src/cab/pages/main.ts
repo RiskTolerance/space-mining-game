@@ -3,6 +3,8 @@ import { Quaternion, Vector3 } from "three";
 import { formatDays, LINE_INFO } from "../../game/board";
 import { dronesIdle, formatIce, looseIce } from "../../game/harvest";
 import { formatTonnes, RESOURCE_INFO } from "../../game/resources";
+import { atWork } from "../../game/session";
+import type { BoardLine } from "../../net/protocol/BoardLine";
 import type { Seat } from "../../net/protocol/Seat";
 import type { CrazeCheck } from "../../net/protocol/CrazeCheck";
 import {
@@ -57,8 +59,10 @@ export function drawMain(d: Drawing, data: CabData, seat: Seat, keys: readonly n
   });
   d.line([MARGIN, 50, d.width - MARGIN, 50], INK.line, WEIGHT.hair);
   PAGES[data.tasks[seat]](d, data);
+  const working = atWork(data.s);
   SOFTKEYS[seat].forEach((key, i) => {
-    softkey(d, `${key.label(data)}  ${key.key(data)}`, key.state(data), keys[i] ?? 0);
+    const state = working ? key.state(data) : "blocked";
+    softkey(d, `${key.label(data)}  ${key.key(data)}`, state, keys[i] ?? 0);
   });
 }
 
@@ -92,7 +96,12 @@ const PAGES: Record<Task, (d: Drawing, data: CabData) => void> = {
 const TOP = 62;
 
 /** In the berth: how long the window has, what the Meridian still needs, and the drones' ice. */
-function berth(d: Drawing, { s, harvest }: CabData): void {
+function berth(d: Drawing, data: CabData): void {
+  const { s, harvest } = data;
+  if (s.mission?.phase === "shop") {
+    betweenStops(d, data);
+    return;
+  }
   const board = s.mission?.board;
   if (!board) return;
   const closing = board.daysLeft < 5;
@@ -117,10 +126,47 @@ function berth(d: Drawing, { s, harvest }: CabData): void {
       width: 214,
     });
   }
+  needs(d, "STILL NEEDED", board.lines);
+}
+
+/** In the berth between two stops: where the Meridian goes next, and who has voted to go. */
+function betweenStops(d: Drawing, { s }: CabData): void {
+  const briefing = s.campaign?.briefing;
+  if (!s.mission || !briefing) return;
+  const late = briefing.lateDays > 0;
+  const stop = `STOP ${s.campaign!.stop} · ${briefing.name.toUpperCase()}`;
+  d.text(stop, MARGIN, TOP + 20, { cap: MAIN.text, maxWidth: 420 });
+  figure(
+    d,
+    {
+      label: "",
+      value: formatDays(briefing.daysLeft),
+      unit: "days",
+      foot: late ? `${formatDays(briefing.lateDays)} DAYS LATE` : "WINDOW THERE",
+      tone: late ? "caution" : "dim",
+    },
+    MARGIN,
+    TOP,
+    { width: 214 },
+  );
+  // The vote passes without an idle player.
+  const { start } = s.mission.votes;
+  const crew = s.players.filter((p) => !p.idle || start.includes(p.id)).length;
+  const votes = { label: "VOTES TO START", value: String(start.length), unit: `of ${crew}` };
+  figure(d, votes, MARGIN, TOP + 126, { width: 214 });
+  needs(d, "NEEDED THERE", briefing.lines);
+}
+
+/** What the Meridian still needs of each line, down the page's right side. */
+function needs(
+  d: Drawing,
+  title: string,
+  lines: readonly Pick<BoardLine, "line" | "floor" | "target" | "held">[],
+): void {
   const [x, right] = [250, d.width - MARGIN];
-  d.text("STILL NEEDED", right, TOP + 20, { cap: MAIN.text, color: INK.dim, align: "right" });
-  const pitch = Math.min(70, 212 / Math.max(board.lines.length, 1));
-  board.lines.forEach((line, i) => {
+  d.text(title, right, TOP + 20, { cap: MAIN.text, color: INK.dim, align: "right" });
+  const pitch = Math.min(70, 212 / Math.max(lines.length, 1));
+  lines.forEach((line, i) => {
     const y = TOP + 28 + i * pitch;
     const { name, color } = LINE_INFO[line.line];
     d.text(name.toUpperCase(), x, y + 33, { cap: MAIN.text, color, maxWidth: 220 });

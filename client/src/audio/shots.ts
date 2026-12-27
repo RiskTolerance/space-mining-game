@@ -555,6 +555,34 @@ export const SHOTS = {
         0.4,
       ),
   },
+  /** The crew bought an upgrade, and the bay is fitting it. */
+  toneBought: {
+    level: -22,
+    console: true,
+    make: () =>
+      pips(
+        [
+          [0, 784, 0.05],
+          [0.09, 587, 0.05],
+          [0.18, 988, 0.14],
+        ],
+        0.35,
+      ),
+  },
+  /** The next stop starts: the tugs are free to launch. */
+  toneStop: {
+    level: -20,
+    console: true,
+    make: () =>
+      pips(
+        [
+          [0, 440, 0.12],
+          [0.2, 659, 0.12],
+          [0.4, 880, 0.24],
+        ],
+        0.4,
+      ),
+  },
   /** All hands: the Meridian is about to leave. */
   toneRecall: {
     level: -17,

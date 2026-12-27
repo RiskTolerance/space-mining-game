@@ -36,6 +36,7 @@ const KEY_ACTIONS: Readonly<Record<string, UiAction>> = {
   KeyX: { kind: "assist" },
   KeyL: { kind: "launch" },
   KeyB: { kind: "openPanel", panel: "board" },
+  KeyU: { kind: "openPanel", panel: "shop" },
   KeyF: { kind: "scan" },
   Digit1: { kind: "cutBlock", block: 0 },
   Digit2: { kind: "cutBlock", block: 1 },

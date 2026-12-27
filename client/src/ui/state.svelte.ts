@@ -3,6 +3,8 @@ import type { Outlook } from "../game/session";
 import type { FrameStats } from "../render/frame-timer";
 import type { Rect } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
+import type { CampaignState } from "../net/protocol/CampaignState";
+import type { Catalogue } from "../net/protocol/Catalogue";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
@@ -29,6 +31,12 @@ export type { Hold } from "../net/protocol/Hold";
 export type { Line } from "../net/protocol/Line";
 export type { MissionPhase } from "../net/protocol/MissionPhase";
 export type { Standing } from "../net/protocol/Standing";
+export type { Briefing } from "../net/protocol/Briefing";
+export type { EffectRow } from "../net/protocol/EffectRow";
+export type { ResearchId } from "../net/protocol/ResearchId";
+export type { SpareOffer } from "../net/protocol/SpareOffer";
+export type { UpgradeId } from "../net/protocol/UpgradeId";
+export type { UpgradeState } from "../net/protocol/UpgradeState";
 export type { WaitPreview } from "../net/protocol/WaitPreview";
 export type { Blocked } from "../net/protocol/Blocked";
 export type { CatchState } from "../net/protocol/CatchState";
@@ -65,6 +73,8 @@ export type { SystemsState } from "../net/protocol/SystemsState";
 export type { TugSystem } from "../net/protocol/TugSystem";
 export type { ProbeReading, SystemLogEntry, SystemsView } from "./systems/view";
 export type {
+  CampaignState,
+  Catalogue,
   DroneView,
   EntityId,
   FaceView,
@@ -145,6 +155,10 @@ export class Ui {
     return this.panels.includes("board");
   }
 
+  get showShop(): boolean {
+    return this.panels.includes("shop");
+  }
+
   /** Applies a change and saves it, so it survives a reload. The game loop calls this. */
   updateSettings(change: Partial<Settings>): void {
     this.settings = { ...this.settings, ...change };
@@ -194,6 +208,10 @@ export interface HudState {
   outlook: Outlook | null;
   /** The player's vote for a wait of `days`, which came after the wait on the table had changed to `now` days. */
   missedVote: { days: number; now: number } | null;
+  /** What the shop sells and the lab teaches; null until the server first says. */
+  catalogue: Catalogue | null;
+  /** What the expedition owns, holds and researches; null until the server first says. */
+  campaign: CampaignState | null;
   /**
    * The cracked ice faces and which drone works where; null until the server
    * first says. Everything the UI shows of the harvest comes from here.
@@ -284,6 +302,8 @@ const EMPTY_HUD: HudState = {
   mission: null,
   outlook: null,
   missedVote: null,
+  catalogue: null,
+  campaign: null,
   harvest: null,
   seat: null,
   renderSize: { width: 0, height: 0 },

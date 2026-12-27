@@ -4,13 +4,14 @@
   import { onMount } from "svelte";
 
   import { dayCount, formatAboard, formatDays, formatNeeded, LINE_INFO } from "../game/board";
-  import type { WaitRecord } from "./state.svelte";
+  import { researchList } from "../game/shop";
+  import type { Catalogue, WaitRecord } from "./state.svelte";
 
   /**
    * Covers the view while the days of an agreed wait go by, so nobody sees
    * the belt jump. Mount one per wait.
    */
-  let { wait }: { wait: WaitRecord } = $props();
+  let { wait, catalogue }: { wait: WaitRecord; catalogue: Catalogue | null } = $props();
 
   let done = $state(false);
   const passed = new Tween(0, { duration: 1900, easing: cubicInOut });
@@ -55,5 +56,10 @@
       The belt spread from <span class="font-mono tabular-nums">{wait.spread[0].toFixed(1)}×</span>
       to <span class="font-mono tabular-nums">{wait.spread[1].toFixed(1)}×</span> its width on day 0
     </p>
+    {#if wait.researched.length > 0}
+      <p class="mt-1.5 text-xs text-nominal">
+        The lab finished {researchList(wait.researched, catalogue)}
+      </p>
+    {/if}
   </div>
 {/if}

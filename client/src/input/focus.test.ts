@@ -44,6 +44,16 @@ describe("InputFocus", () => {
     expect(focus.panels).toEqual(["settings", "screen"]);
   });
 
+  it("puts a panel that opens by itself behind the ones the player opened", () => {
+    const focus = new InputFocus<Panel>();
+    focus.openPanel("settings");
+    focus.openBehind("screen");
+    focus.openBehind("settings");
+    expect(focus.panels).toEqual(["screen", "settings"]);
+    focus.closePanel("settings");
+    expect(focus.panels).toEqual(["screen"]);
+  });
+
   it("backs out one level at a time: field, panels, mouse, then the menu", () => {
     const focus = new InputFocus<Panel>();
     focus.openPanel("screen");

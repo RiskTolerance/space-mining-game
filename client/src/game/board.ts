@@ -1,7 +1,7 @@
-import type { BoardState } from "../net/protocol/BoardState";
 import type { DepartureState } from "../net/protocol/DepartureState";
 import type { Hold } from "../net/protocol/Hold";
 import type { Line } from "../net/protocol/Line";
+import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
@@ -124,20 +124,29 @@ export function wouldDecide(
   return players.every((p) => p.id === me || p.idle || votes.includes(p.id));
 }
 
-/** The line that tells docked crew a vote is on; null when nobody has voted. */
+/**
+ * The line that tells docked crew a vote is on, and the key to where they
+ * vote; null when nobody has voted. Main has room for one vote's words.
+ */
 export function voteCall(
-  board: BoardState,
+  { board, votes }: Pick<MissionState, "board" | "votes">,
   players: readonly PlayerState[],
   me: PlayerId | null,
 ): string | null {
-  const names = (votes: readonly PlayerId[]) =>
-    votes.map((id) => (id === me ? "You" : crewLabel(id, players, me))).join(", ");
-  const calls = [];
-  if (board.wait !== null) {
-    calls.push(`${names(board.waitVotes)} voted to wait ${dayCount(board.wait)}`);
-  }
-  if (board.leaveVotes.length > 0) calls.push(`${names(board.leaveVotes)} voted to leave`);
-  return calls.length > 0 ? calls.join(" · ") : null;
+  const names = (ids: readonly PlayerId[]) =>
+    ids.map((id) => (id === me ? "You" : crewLabel(id, players, me))).join(", ");
+  const wait =
+    board.wait !== null && `${names(board.waitVotes)} voted to wait ${dayCount(board.wait)}`;
+  const leave = board.leaveVotes.length > 0 && `${names(board.leaveVotes)} voted to leave`;
+  const renew =
+    votes.newExpedition.length > 0 && `${names(votes.newExpedition)} chose a new expedition`;
+  const start = votes.start.length > 0 && `${names(votes.start)} voted to start`;
+  if ((wait || leave) && renew) return "Votes on the board and in the shop · B and U";
+  if (wait && leave) return "Votes to wait and to leave · B to vote";
+  if (wait || leave) return `${wait || leave} · B to vote`;
+  // The shop shows both of its votes side by side.
+  if (renew || start) return `${renew || start} · U to vote`;
+  return null;
 }
 
 /** The first wait the board offers when nobody has proposed one, days. */
@@ -186,7 +195,8 @@ export function consequences(leave: DepartureState): Consequence[] {
       costs.push(`${name}: ${formatNeeded(line.owed)} t added to the next stop's target`);
     }
     if (line.surplus > SLACK) {
-      gains.push(`${name}: ${formatAboard(line.surplus)} t to spare, kept for the next stop`);
+      const spare = `${formatAboard(line.surplus)} t to spare`;
+      gains.push(`${name}: ${spare}, for the shop or kept for the next stop`);
     }
   }
   return [

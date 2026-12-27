@@ -1,6 +1,9 @@
 import type { EntityId } from "../net/protocol/EntityId";
+import type { ResearchId } from "../net/protocol/ResearchId";
+import type { Spare } from "../net/protocol/Spare";
 import type { SystemAction } from "../net/protocol/SystemAction";
 import type { TugSystem } from "../net/protocol/TugSystem";
+import type { UpgradeId } from "../net/protocol/UpgradeId";
 import type { Settings } from "./settings";
 
 /**
@@ -34,6 +37,18 @@ export type UiAction =
   | { kind: "voteWait"; yes: boolean; days: number }
   /** Vote for the Meridian to leave, or take that vote back. */
   | { kind: "voteLeave"; yes: boolean }
+  /** Buy an upgrade from the stock and have it fitted to both tugs. */
+  | { kind: "buyUpgrade"; upgrade: UpgradeId }
+  /** Have a spare stripped out of the Meridian. */
+  | { kind: "buySpare"; spare: Spare }
+  | { kind: "queueResearch"; research: ResearchId }
+  /** Move a queued project to place `to`, 0 being the one worked now. */
+  | { kind: "moveResearch"; research: ResearchId; to: number }
+  | { kind: "unqueueResearch"; research: ResearchId }
+  /** Vote in the shop to start the next stop, or take that vote back. */
+  | { kind: "voteStart"; yes: boolean }
+  /** Vote to give the expedition up for a new one, or take that vote back. */
+  | { kind: "voteNewExpedition"; yes: boolean }
   | { kind: "switchSeat" }
   | { kind: "changeTug" }
   /** Scan the rock in the player's line of sight. */
@@ -61,7 +76,7 @@ export type UiAction =
   | { kind: "patchIn"; ship: EntityId | null };
 
 /** Panels over the whole view, which a component or key can open. */
-export type MenuName = "settings" | "board" | "systems";
+export type MenuName = "settings" | "board" | "shop" | "systems";
 
 /**
  * The panels that take the keyboard and mouse from flying while they're

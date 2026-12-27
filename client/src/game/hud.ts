@@ -140,6 +140,8 @@ export function hudState(s: Situation, session: Session, view: View): HudState {
     ships: s.ships,
     mission: s.mission,
     outlook: session.outlook,
+    catalogue: session.catalogue,
+    campaign: s.campaign,
     harvest: session.harvest
       ? harvestView(
           session.harvest,

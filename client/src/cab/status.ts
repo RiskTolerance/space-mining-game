@@ -37,8 +37,15 @@ export function statusOf(data: CabData, seat: Seat): Status {
   const pilot = flies || lone;
   const cutter = !flies || lone;
   if (ship.dock === "docked") {
-    const call = s.mission && voteCall(s.mission.board, s.players, s.me?.id ?? null);
-    if (call) return { text: `${call} · B to vote`, tone: "accent" };
+    const phase = s.mission?.phase;
+    if (phase === "departing" || phase === "complete") {
+      return { text: "The Meridian is leaving · the tug rides along", tone: "accent" };
+    }
+    const call = s.mission && voteCall(s.mission, s.players, s.me?.id ?? null);
+    if (call) return { text: call, tone: "accent" };
+    if (phase === "shop") {
+      return { text: "Between stops · U for the shop and its vote", tone: "accent" };
+    }
     return {
       text: pilot
         ? "Docked · L to launch · B for the departure board"

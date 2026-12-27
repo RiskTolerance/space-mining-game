@@ -24,6 +24,7 @@ Every sound is made in code (`client/src/audio/`); there are no audio files.
 - **Loops follow state.** A loop whose drive is at level 0 fades in a tenth of a second and gives its nodes back a second later, so no loop can be left on. Nobody aboard means every level is 0.
 - **A caught block** sounds when it reaches the deck, 1.3 s after the catch (`SETTLE_TIME`), and again when the berth lifts it off.
 - **The departure board** has a tone for each vote cast, a longer one for a vote that's carried, and a call for all hands when the Meridian leaves. The vote that settles things plays only the longer tone: the server acts on that vote at once, so it's never on the board.
+- **The shop** has two tones: one as anyone's purchase is fitted (`toneBought`), and one as the next stop starts and the tugs are free to launch (`toneStop`).
 - **An agreed wait** shuts the tug down (`powerDown`) and wakes it (`powerUp`) as the skipped-time screen fades. In between, the cab's air drops to a third. `WAKE` in `ears.ts` follows the length of `--animate-skip` in `style.css`: change the two together.
 - **Crazing an ice face** snaps as cells come loose (`iceCrack`) and ends in one long release when the face counts as cracked (`faceCrack`). The vapour thrown at the hull carries both, so only the tug whose beam did it hears them.
 - **An ice drone landing** on the Meridian's intake (`droneLands`) reaches a docked tug through her clamps. A tug in flight hears no drone, however near.

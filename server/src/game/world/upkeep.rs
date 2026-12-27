@@ -21,13 +21,14 @@ use glam::DVec3;
 use tracing::{debug, info};
 
 use super::World;
+use super::outfit::systems_fit;
 use super::ship::Ship;
 use crate::game::campaign::Spare;
 use crate::game::cutter::{Conditions, Contaminant, Event};
-use crate::game::maintenance::{Crew, Director, Effects, Fit, Inputs, Reply, ShipSystems};
+use crate::game::maintenance::{Crew, Director, Effects, Inputs, Reply, ShipSystems};
 use crate::protocol::{
-    BoardNote, Deposit, DockPhase, EntityId, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction, SystemEvent,
-    SystemRefusal, SystemsState, TugSystem,
+    BoardNote, Deposit, DockPhase, EntityId, MissionPhase, PanelUse, PlayerId, RepairStock, ServerMsg, SystemAction,
+    SystemEvent, SystemRefusal, SystemsState, TugSystem,
 };
 
 const SYSTEMS_SALT: u64 = 0x7475_6773;
@@ -170,25 +171,18 @@ impl World {
         }
     }
 
-    /// New tugs.
-    fn renew_systems(&mut self, seed: u64) {
+    /// New tugs, with the upgrades the expedition owns.
+    pub(super) fn renew_systems(&mut self, seed: u64) {
+        let fit = systems_fit(&self.campaign.loadout());
         for ship in self.ships.values_mut() {
             let director = self.drill.clone().unwrap_or(Director::Random);
             // Each tug draws its own faults, and a stop's seed replays them.
             let seed = (seed ^ SYSTEMS_SALT).wrapping_add(u64::from(ship.tug) << 32);
-            ship.systems = ShipSystems::new(seed, Fit::STOCK, director);
+            ship.systems = ShipSystems::new(seed, fit, director);
             ship.effects = ship.systems.effects();
             ship.strain = Strain::default();
             ship.debris = 0.0;
             ship.overhauled = false;
-        }
-    }
-
-    /// Gives every tug the shop's upgrades. Slides follow at the next turnaround.
-    #[allow(dead_code)] // For the shop, between stages.
-    pub fn fit_out(&mut self, fit: Fit) {
-        for ship in self.ships.values_mut() {
-            ship.systems.set_fit(fit);
         }
     }
 
@@ -255,12 +249,19 @@ impl World {
                     caution: true,
                 });
             } else if short > 0 {
-                notes.push(BoardNote {
-                    label,
-                    value: "repairs on hold".into(),
-                    detail: "the stores are short of parts; R shows which".into(),
-                    caution: true,
-                });
+                let lacks = |part: fn(RepairStock) -> u32| held.iter().any(|job| part(job.needs) > part(stock));
+                let (lack, remedy) = if lacks(|s| s.laser_crystals) {
+                    ("the stores lack a laser crystal", "; the shop can strip one out of the Meridian")
+                } else if lacks(|s| s.electronics) {
+                    ("the stores lack electronics", "; the shop can strip some out of the Meridian")
+                } else {
+                    ("the stores are short of nickel-iron", "")
+                };
+                // The shop itself shows these notes beside the spares.
+                let remedy = if self.mission.phase == MissionPhase::Shop { "" } else { remedy };
+                let dead = if ship.effects.cutter_power > 0.0 { "" } else { "the laser won't fire, and " };
+                let detail = format!("{dead}{lack}{remedy}");
+                notes.push(BoardNote { label, value: "repairs on hold".into(), detail, caution: true });
             } else if ship.overhauled {
                 notes.push(BoardNote {
                     label,
@@ -347,23 +348,34 @@ impl World {
         self.tell_crews();
     }
 
-    /// What the Meridian may spend on repairs: the board's nickel-iron and the
-    /// campaign's spares, or nothing once she is departing.
+    /// What the Meridian may spend on repairs: the board's nickel-iron, or in
+    /// the shop the banked stock's, and the campaign's spares. Nothing while
+    /// she is departing.
     pub(super) fn stock(&self) -> RepairStock {
-        if self.mission.on_station() {
-            let spares = self.campaign.ledger().spares;
-            RepairStock {
-                nickel_iron: self.held().nickel_iron,
-                laser_crystals: spares.laser_crystals,
-                electronics: spares.electronics,
-            }
-        } else {
-            RepairStock::NONE
+        let ledger = self.campaign.ledger();
+        let nickel_iron = match self.mission.phase {
+            MissionPhase::OnStation => self.held().nickel_iron,
+            MissionPhase::Shop => ledger.stock.nickel_iron,
+            MissionPhase::Departing | MissionPhase::Complete => return RepairStock::NONE,
+        };
+        RepairStock {
+            nickel_iron,
+            laser_crystals: ledger.spares.laser_crystals,
+            electronics: ledger.spares.electronics,
         }
     }
 
     fn spend(&mut self, spent: RepairStock) {
+        if spent == RepairStock::NONE {
+            return;
+        }
         self.mission.repair_iron += spent.nickel_iron;
+        // Iron spent at a stop is on the board, which every snapshot carries.
+        let in_shop = self.mission.phase == MissionPhase::Shop;
+        if in_shop {
+            self.campaign.spend_iron(spent.nickel_iron).expect("the shop is open");
+        }
+        self.campaign_due |= in_shop || spent.laser_crystals + spent.electronics > 0;
         for (spare, count) in [(Spare::LaserCrystal, spent.laser_crystals), (Spare::Electronics, spent.electronics)] {
             for _ in 0..count {
                 self.campaign.use_spare(spare).expect("the bay spends only what is in stock");
@@ -526,7 +538,10 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::maintenance::FaultKind;
+    use crate::game::campaign::Lines;
+    use crate::game::maintenance::{FaultKind, Fit};
+    use crate::game::saves::Save;
+    use crate::game::world::WorldConfig;
     use crate::game::world::test_support::*;
     use crate::protocol::{
         Blocked, Circuit, CutterJob, HullPatch, OpticsWork, PowerBus, Resource, Seat, Symptom, SystemHint, SystemPage,
@@ -1082,6 +1097,41 @@ mod tests {
         world.start_stop();
         assert_eq!(world.campaign.ledger().spares.electronics, 6, "a new expedition has all its spares");
         assert!(world.repair_notes().is_empty());
+    }
+
+    #[test]
+    fn a_restarted_server_draws_faults_from_the_belts_seed() {
+        // Which faults an hour's work brings each tug, by when they came.
+        let faults = |belt_seed: u64, stops: usize| {
+            let mut world = world();
+            world.add_player(P1);
+            for _ in 1..stops {
+                world.bring_in(Lines { water: 20.0, nickel_iron: 500.0, pgm_ore: 500.0, ..Lines::ZERO });
+                world.step(DT);
+                assert!(world.vote_leave(P1, true));
+                fly_on(&mut world);
+            }
+            world.campaign_changed();
+            let save = Save { belt_seed, ..world.take_save().unwrap() };
+            let mut back = World::resume(WorldConfig { seed: 1, quota_scale: 1.0 }, save);
+            let work = Inputs { crew: Crew::Pair, debris_flux: 0.3, jet_duty: 0.5, practice: 1e4, ..Inputs::IDLE };
+            let mut seen = Vec::new();
+            for ship in back.ships.values_mut() {
+                for second in 0..3600 {
+                    let before = ship.systems.faults().len();
+                    ship.systems.step(&work, 1.0);
+                    if ship.systems.faults().len() != before {
+                        seen.push((ship.tug, second, ship.systems.faults()));
+                    }
+                }
+            }
+            assert!(!seen.is_empty(), "an hour without a fault proves nothing");
+            seen
+        };
+        for stops in [1, 2] {
+            assert_eq!(faults(7, stops), faults(7, stops), "a belt's seed replays them");
+            assert_ne!(faults(7, stops), faults(8, stops), "stop {stops} brings the same faults after any restart");
+        }
     }
 
     #[test]

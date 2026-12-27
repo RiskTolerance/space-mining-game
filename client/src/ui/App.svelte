@@ -8,6 +8,7 @@
   import Reticle from "./Reticle.svelte";
   import ScreenPanel from "./ScreenPanel.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
+  import ShopPanel from "./shop/ShopPanel.svelte";
   import type { Ui } from "./state.svelte";
   import Summary from "./Summary.svelte";
   import SystemsPanel from "./systems/SystemsPanel.svelte";
@@ -24,11 +25,18 @@
   const docked = $derived(myShip?.dock === "docked");
   /** The stop is still on: once the Meridian is leaving, the crew has nothing left to do. */
   const working = $derived(hud.mission?.phase === "onStation");
+  /** The Meridian is between two stops, and the crew is in the shop. */
+  const betweenStops = $derived(hud.mission?.phase === "shop");
+  /** The panel with the keyboard. The board and the shop show only in front, and alone. */
+  const front = $derived(ui.panels.at(-1) ?? null);
+  const wide = $derived(front === "board" || front === "shop");
   const departure = $derived(hud.mission?.departure ?? null);
   /** The view is on a cab screen, which takes the place of the HUD. */
   const onScreen = $derived(ui.panels.includes("screen"));
-  /** The list of keys makes way for the repair panels, the systems page and the departure board. */
-  const showKeys = $derived(ui.showHelp && !ui.onRepair && !ui.showSystems && !ui.showBoard);
+  /** The list of keys makes way for the repair panels, the systems page, the board and the shop. */
+  const showKeys = $derived(
+    ui.showHelp && !ui.onRepair && !ui.showSystems && !ui.showBoard && !ui.showShop,
+  );
 </script>
 
 <!-- The whole overlay ignores the pointer so clicks reach the 3D view (they take the mouse). -->
@@ -42,19 +50,29 @@
     {/if}
 
     {#if showKeys}
-      <HelpPanel seat={me ? seat : null} {pilot} {cutter} docked={docked && working} />
+      <HelpPanel
+        seat={me ? seat : null}
+        {pilot}
+        {cutter}
+        docked={docked && working}
+        shop={betweenStops || (docked && working)}
+      />
     {/if}
   {:else if ui.focus}
     <ScreenPanel {ui} focus={ui.focus} front={ui.panels.at(-1) === "screen"} />
   {/if}
   <Banner {hud} />
-  {#if hud.mission && ui.showBoard && working && docked}
+  {#if hud.mission && front === "board" && working && docked}
     <BoardPanel {ui} board={hud.mission.board} />
+  {/if}
+  {#if hud.mission && hud.campaign && hud.catalogue && front === "shop"}
+    <ShopPanel {ui} campaign={hud.campaign} catalogue={hud.catalogue} mission={hud.mission} />
   {/if}
   {#if hud.mission?.phase === "complete" && departure}
     <Summary
       mission={hud.mission}
       {departure}
+      catalogue={hud.catalogue}
       ships={hud.ships}
       players={hud.players}
       playerId={hud.playerId}
@@ -62,16 +80,16 @@
   {/if}
   {#if ui.skipped}
     {#key ui.skipped.tick}
-      <TimeSkip wait={ui.skipped} />
+      <TimeSkip wait={ui.skipped} catalogue={hud.catalogue} />
     {/key}
   {/if}
   {#if ui.showDebug}
     <DebugPanel {hud} />
   {/if}
-  {#if ui.showSystems && myShip}
+  {#if ui.showSystems && myShip && !wide}
     <SystemsPanel systems={ui.systems} {hud} ship={myShip} act={(action) => ui.act(action)} />
   {/if}
-  {#if ui.showSettings}
+  {#if ui.showSettings && !wide}
     <SettingsPanel
       settings={ui.settings}
       renderSize={hud.renderSize}

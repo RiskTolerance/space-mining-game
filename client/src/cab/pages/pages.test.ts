@@ -25,6 +25,7 @@ type Draw = (d: Sketch, data: CabData) => void;
 
 const BOARD = {
   phase: "onStation",
+  votes: { start: [], newExpedition: [], countHeld: null },
   board: {
     day: 3.2,
     daysLeft: 41,
@@ -42,6 +43,45 @@ const BOARD = {
     countHeld: null,
   },
 } as unknown as Situation["mission"];
+
+/** The shop's stop, with the longest names and numbers the voyage has. */
+const SHOP: Partial<Situation> = {
+  mission: { ...BOARD!, phase: "shop", votes: { start: [], newExpedition: [], countHeld: null } },
+  campaign: {
+    stop: 5,
+    briefing: {
+      name: "Jupiter Trojans",
+      daysLeft: 117.5,
+      lateDays: 0,
+      lines: BOARD!.board.lines.map((line) => ({ ...line, owed: 0 })),
+    },
+  } as unknown as Situation["campaign"],
+};
+const CREW = [11, 12, 13, 14].map((id, slot) => ({
+  id,
+  slot,
+  ship: 1,
+  seat: "pilot",
+  idle: false,
+}));
+/** The whole crew but one has voted, which makes the longest lines. */
+function voting(phase: "onStation" | "shop", votes: object, board: object = {}): TugLike {
+  const none = { start: [], newExpedition: [], countHeld: null };
+  const mission = {
+    ...BOARD!,
+    phase,
+    votes: { ...none, ...votes },
+    board: { ...BOARD!.board, ...board },
+  };
+  return {
+    ship: { dock: "docked" },
+    s: {
+      ...(phase === "shop" ? SHOP : {}),
+      mission,
+      players: CREW,
+    } as unknown as Partial<Situation>,
+  };
+}
 
 const KEYS = [100, 250, 410, 560];
 /** Every screen with its page's size on the tug model's faces, and how tall its text has to be. */
@@ -91,6 +131,27 @@ const SCENES: Record<string, TugLike> = {
   "unloading in the berth": {
     ship: { dock: "docked", cargo: { ice: 29.7, iron: 0, platinum: 4 } },
     s: { mission: BOARD, load: 33.7 },
+  },
+  "between stops": { ship: { dock: "docked" }, s: SHOP },
+  "between stops and late": {
+    ship: { dock: "docked" },
+    s: {
+      ...SHOP,
+      campaign: { stop: 5, briefing: { ...SHOP.campaign!.briefing!, lateDays: 32.5 } } as never,
+    },
+  },
+  "voting to start the next stop": voting("shop", { start: [11, 12, 13] }),
+  "voting for a new expedition": voting("shop", { newExpedition: [11, 12, 13] }),
+  "voting to wait": voting("onStation", {}, { wait: 12.6, waitVotes: [11, 12, 13] }),
+  "voting to leave": voting("onStation", {}, { leaveVotes: [11, 12, 13] }),
+  "voting on everything": voting(
+    "onStation",
+    { newExpedition: [14] },
+    { wait: 12.6, waitVotes: [11, 12], leaveVotes: [13] },
+  ),
+  "riding along as the Meridian leaves": {
+    ship: { dock: "docked" },
+    s: { mission: { ...BOARD!, phase: "departing" } },
   },
   "coming into the berth": { s: { load: 40 }, target: null, ship: { dock: "out" } },
   flying: { target: rock(1240) },
