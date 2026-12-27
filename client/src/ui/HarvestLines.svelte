@@ -29,8 +29,8 @@
   {#each open.slice(0, SHOWN) as face (face.number)}
     <div class="mt-1 flex gap-2 font-mono text-[11px] tabular-nums">
       <span class="text-(--res)">F{face.number}</span>
-      <span class="w-9 text-right">{Math.round(face.loose * 100)}%</span>
-      <span class="w-12 text-right">{formatIce(face.left)}</span>
+      <span class="w-9 shrink-0 text-right">{Math.round(face.loose * 100)}%</span>
+      <span class="w-12 shrink-0 text-right">{formatIce(face.left)}</span>
       <span class="min-w-0 grow truncate text-right text-dim">
         {face.drones.length === harvest.drones.length
           ? "all drones"
