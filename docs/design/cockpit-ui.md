@@ -86,7 +86,7 @@ The light is a term in the materials of the cabin's own parts (`Cockpit.dressIns
 
 A component sends the action with `ui.act({ kind: "despin" })`. The queue on `Ui` keeps actions in order, and the game loop takes them once a frame.
 
-Held keys (thrust, burn, the beam's trigger and knobs) are not actions: `Controls.fly` and `Controls.cut` read them every frame.
+Held keys (thrust, turning, rolling, burn, the beam's trigger and knobs) are not actions: `Controls.fly` and `Controls.cut` read them every frame.
 
 ## Adding a cab control
 
@@ -176,10 +176,10 @@ Add `?demo` to the development server's address (http://localhost:5173/?demo). `
 
 ## Where W goes
 
-Thrust, the nose and the line of sight that picks targets follow the pilot's **course** (`game/course.ts`). The course is the gaze, except while the player looks at part of the cab: then the course stays where the player last looked out of the window, so W held while reading a screen flies straight on. `cab/zones.ts` measures which directions meet the cab from the model's screens and controls.
+Thrust, the nose and the line of sight that picks targets follow the pilot's **course** (`game/course.ts`). The course is the gaze, except while the player looks at part of the cab: then the course stays where the player last looked out of the window, so W held while reading a screen flies straight on. A course that is held still takes its roll from the tug, so when the pilot rolls while reading a screen, up and right stay the tug's own. `cab/zones.ts` measures which directions meet the cab from the model's screens and controls.
 
 ## Known gaps
 
-- The main breaker, the bus selector, the cabin vent, the radiators, the jets' switches and the work on the optics have no control in the cab, only their keys on the systems page (**R**).
+- The main breaker, the bus selector, the cabin vent, the radiators, the jets' switches and the work on the optics have no control in the cab, only their keys on the systems page (**M**).
 - Controls only click. A knob that turns while held, or with the wheel, needs its own kind of action.
 - A screen rolled in its own plane gets an upright rectangle round it, because the baked vertices don't say which way is up.

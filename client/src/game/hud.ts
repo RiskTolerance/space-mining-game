@@ -12,9 +12,16 @@ import type { Session, Situation } from "./session";
 import type { Target } from "./targeting";
 
 /**
+ * How squarely a tug has to be in front of the bay for its berth to be the
+ * thing to fly at: within 30° of the line from the berth to the delivery
+ * zone's centre (the cosine). From further round, the bay's walls are in the way.
+ */
+const IN_FRONT_OF_BAY = Math.cos(Math.PI / 6);
+
+/**
  * Where our tug goes to dock (world): the delivery zone's centre, or the
- * tug's own berth once it's alongside. `distance` is to the berth, m, as the
- * cab's readouts give it.
+ * tug's own berth once it's alongside and in front of the bay. `distance` is
+ * to the berth, m, as the cab's readouts give it.
  */
 export interface DockPoint {
   phase: DockPhase;
@@ -29,9 +36,14 @@ export function dockPoint({ mothership, rules, myShip, ownShip }: Situation): Do
   const zone = inWorld(rules.dockOffset);
   const local = rules.berths[myShip.tug];
   const berth = local ? inWorld(local) : zone;
+  const inFront = () => {
+    const [out, tug] = [zone.clone().sub(berth), ownShip.position.clone().sub(berth)];
+    return tug.dot(out) > IN_FRONT_OF_BAY * tug.length() * out.length();
+  };
+  const toBerth = held(myShip.dock) || (myShip.dock === "alongside" && inFront());
   return {
     phase: myShip.dock,
-    position: myShip.dock === "out" ? zone : berth,
+    position: toBerth ? berth : zone,
     distance: berth.distanceTo(ownShip.position),
   };
 }

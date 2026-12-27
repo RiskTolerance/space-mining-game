@@ -1,0 +1,143 @@
+{
+  "about": "A pilot's input to a tug at rest in open space, nose along -Z and roof up, and the attitude the server leaves the tug at after each stretch. The tests of world/turning.rs and of the client's attitude.ts both check these numbers.",
+  "tick": 0.03333333333333333,
+  "rules": {
+    "turnRate": 4.0,
+    "minThrustToTurn": 0.05,
+    "rollRate": 1.0471975511965976,
+    "rollEase": 0.4,
+    "rollTap": 0.1
+  },
+  "stretches": [
+    {
+      "about": "a look round turns nothing",
+      "ticks": 10,
+      "thrust": [0.0, 0.0, 0.0],
+      "aim": [0.8421519210665189, 0.3368607684266076, -0.42107596053325946],
+      "turn": false,
+      "roll": 0.0,
+      "orientation": [0.0, 0.0, 0.0, 1.0]
+    },
+    {
+      "about": "turning in place, and levelling",
+      "ticks": 20,
+      "thrust": [0.0, 0.0, 0.0],
+      "aim": [0.8421519210665189, 0.3368607684266076, -0.42107596053325946],
+      "turn": true,
+      "roll": 0.0,
+      "orientation": [
+        0.1456032377551674, -0.48293801024149036, 0.06920220981020023, 0.8606867197631132
+      ]
+    },
+    {
+      "about": "thrusting ahead steers the same way",
+      "ticks": 15,
+      "thrust": [-0.1436739427831727, -0.38313051408846055, 0.2873478855663454],
+      "aim": [-0.2873478855663454, -0.7662610281769211, 0.5746957711326908],
+      "turn": false,
+      "roll": 0.0,
+      "orientation": [
+        0.06667494794933543, -0.9205994418596599, -0.3845777266981756, -0.012291911621038897
+      ]
+    },
+    {
+      "about": "strafing doesn't turn the tug",
+      "ticks": 10,
+      "thrust": [-0.9363291775690444, 0.35112344158839165, 0.0],
+      "aim": [-0.2873478855663454, -0.7662610281769211, 0.5746957711326908],
+      "turn": false,
+      "roll": 0.0,
+      "orientation": [
+        0.06667494794933543, -0.9205994418596599, -0.3845777266981756, -0.012291911621038897
+      ]
+    },
+    {
+      "about": "a roll to starboard eases in while the nose turns and the tug strafes",
+      "ticks": 25,
+      "thrust": [-0.18726583551380893, 0.07022468831767834, 0.0],
+      "aim": [0.19900743804199783, 0.8955334711889903, 0.3980148760839957],
+      "turn": true,
+      "roll": 1.0,
+      "orientation": [
+        0.7398731164007819, -0.4187385431076796, 0.12469589172295545, 0.5115630349535335
+      ]
+    },
+    {
+      "about": "the roll eases out",
+      "ticks": 15,
+      "thrust": [0.0, 0.0, 0.0],
+      "aim": [0.19900743804199783, 0.8955334711889903, 0.3980148760839957],
+      "turn": true,
+      "roll": 0.0,
+      "orientation": [
+        0.7731418097133619, -0.32332551999381975, 0.09222377827949238, 0.5377798108089674
+      ]
+    },
+    {
+      "about": "steering with thrust keeps the roll",
+      "ticks": 30,
+      "thrust": [0.8421519210665189, 0.3368607684266076, -0.42107596053325946],
+      "aim": [0.8421519210665189, 0.3368607684266076, -0.42107596053325946],
+      "turn": false,
+      "roll": 0.0,
+      "orientation": [
+        0.40182834033160036, -0.3681822012927885, -0.35003932201011734, 0.7618715932519375
+      ]
+    },
+    {
+      "about": "half a roll to port, reversed before it is up to speed",
+      "ticks": 5,
+      "thrust": [0.0, 0.0, 0.0],
+      "aim": [0.0, 0.0, 0.0],
+      "turn": false,
+      "roll": -0.5,
+      "orientation": [
+        0.3950685612180728, -0.37542639808560824, -0.3361310207635216, 0.7681092294967045
+      ]
+    },
+    {
+      "about": "full roll the other way, thrusting ahead",
+      "ticks": 12,
+      "thrust": [-0.2873478855663454, -0.7662610281769211, 0.5746957711326908],
+      "aim": [-0.2873478855663454, -0.7662610281769211, 0.5746957711326908],
+      "turn": false,
+      "roll": 1.0,
+      "orientation": [
+        -0.01446107477296907, -0.8659028773429875, -0.4868891089381281, 0.1137632626245474
+      ]
+    },
+    {
+      "about": "a tap to port during a roll to starboard, let go before the tap is up",
+      "ticks": 1,
+      "thrust": [0.0, 0.0, 0.0],
+      "aim": [0.0, 0.0, 0.0],
+      "turn": false,
+      "roll": -1.0,
+      "orientation": [
+        -0.006274420035454439, -0.8660008933757936, -0.4879428378067098, 0.10915526262476269
+      ]
+    },
+    {
+      "about": "everything let go",
+      "ticks": 20,
+      "thrust": [0.0, 0.0, 0.0],
+      "aim": [0.0, 0.0, 0.0],
+      "turn": false,
+      "roll": 0.0,
+      "orientation": [
+        0.016396990672054683, -0.8658683816674185, -0.4906329836500985, 0.09634500340001154
+      ]
+    },
+    {
+      "about": "turning end for end",
+      "ticks": 40,
+      "thrust": [0.0, 0.0, 0.0],
+      "aim": [-0.8421519210665189, -0.3368607684266076, 0.42107596053325946],
+      "turn": true,
+      "roll": 0.0,
+      "orientation": [
+        -0.277571559087318, -0.7965817574072245, -0.35483769706233825, -0.40311504821247907
+      ]
+    }
+  ]
+}

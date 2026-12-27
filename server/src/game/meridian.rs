@@ -120,11 +120,16 @@ pub fn clearance(local: DVec3) -> f64 {
     lerp(lerp(x00, x10, t.y), lerp(x01, x11, t.y), t.z) + beyond
 }
 
+/// How fast `clearance` grows along each axis at `local`, m per m.
+pub fn slope(local: DVec3) -> DVec3 {
+    let h = FIELD.spacing * 0.5;
+    let along = |axis: DVec3| (clearance(local + axis * h) - clearance(local - axis * h)) / (2.0 * h);
+    DVec3::new(along(DVec3::X), along(DVec3::Y), along(DVec3::Z))
+}
+
 /// The way out of the hull at `local`: the distance field's slope.
 pub fn normal(local: DVec3) -> DVec3 {
-    let h = FIELD.spacing * 0.5;
-    let slope = |axis: DVec3| clearance(local + axis * h) - clearance(local - axis * h);
-    DVec3::new(slope(DVec3::X), slope(DVec3::Y), slope(DVec3::Z)).try_normalize().unwrap_or(DVec3::Y)
+    slope(local).try_normalize().unwrap_or(DVec3::Y)
 }
 
 #[cfg(test)]

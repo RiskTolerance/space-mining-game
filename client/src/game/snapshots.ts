@@ -120,6 +120,11 @@ export class SnapshotBuffer {
     return true;
   }
 
+  /** A tug's state in the newest snapshot, about 100 ms ahead of the frame drawn. */
+  latestShip(id: EntityId): ShipState | undefined {
+    return this.snapshots.at(-1)?.ships.find((ship) => ship.id === id);
+  }
+
   /** Adds the snapshot `msg`, which reached us at `now`, with the last `harvest` sent before it. */
   push(msg: SnapshotMsg, harvest: HarvestState | null, now: number): void {
     const latest = this.latestTick;

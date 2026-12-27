@@ -22,7 +22,7 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string; alone?: s
     alone: `Spot out of reach · ${keyLabel("switchSeat")} to fly closer`,
   },
   outOfArc: {
-    pilot: `The face is behind the beam director · look at it and tap ${keyLabel("ahead")}`,
+    pilot: `The face is behind the beam director · look at it and hold ${keyLabel("turn")}`,
     cutter: "The face is behind the beam director · your pilot turns the nose",
     alone: `The face is behind the beam director · ${keyLabel("switchSeat")} to fly`,
   },

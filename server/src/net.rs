@@ -116,8 +116,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                     // Answered here rather than in the game loop so RTT excludes tick latency.
                     let _ = outbound.try_send(protocol::encode(&ServerMsg::Pong { client_time }));
                 }
-                Ok(ClientMsg::Input { thrust, aim, boost }) => {
-                    game.send(Command::Input { player_id, controls: Controls { thrust, aim, boost } }).await;
+                Ok(ClientMsg::Input { thrust, aim, turn, roll, boost }) => {
+                    let controls = Controls { thrust, aim, turn, roll, boost };
+                    game.send(Command::Input { player_id, controls }).await;
                 }
                 Ok(ClientMsg::Cutter { firing, power, sweep, spot, focus, aim, cell: [row, column] }) => {
                     let cell = (row.into(), column.into());

@@ -36,8 +36,8 @@ function game() {
   return {
     count,
     focus,
-    /** Presses R in a situation, then lets a few frames of it pass. */
-    pressR(phase: MissionPhase) {
+    /** Presses M in a situation, then lets a few frames of it pass. */
+    pressM(phase: MissionPhase) {
       actions.perform({ kind: "openSystem", system: null }, at(phase), null);
       this.frames(phase);
     },
@@ -50,7 +50,7 @@ function game() {
 describe("the systems panel", () => {
   it("stays open while the player is aboard at a stop that's still on", () => {
     const g = game();
-    g.pressR("onStation");
+    g.pressM("onStation");
     expect(g.focus.panels).toEqual(["systems"]);
     expect(g.count.left).toBe(0);
   });
@@ -63,7 +63,7 @@ describe("the systems panel", () => {
     ];
     for (const [phase, connected] of changes) {
       const g = game();
-      g.pressR("onStation");
+      g.pressM("onStation");
       g.frames(phase, connected);
       expect(g.focus.state).toBe("flying");
       expect(g.count.left).toBe(1);
@@ -72,7 +72,7 @@ describe("the systems panel", () => {
 
   it("doesn't open over the summary of a stop that's over", () => {
     const g = game();
-    g.pressR("complete");
+    g.pressM("complete");
     expect(g.focus.panels).toEqual([]);
     expect(g.count.left).toBe(0);
   });

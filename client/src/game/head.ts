@@ -1,6 +1,6 @@
 import { Quaternion, type Vector3 } from "three";
 
-import { Attitude } from "./attitude";
+import { Attitude, type ServerAttitude } from "./attitude";
 import type { Intent } from "./controls";
 import { Course } from "./course";
 import { held } from "./dock";
@@ -20,7 +20,11 @@ export class Head {
 
   /** Which seat of which tug the view is in; a new one starts looking straight ahead. */
   private lastSeat = "";
-  private readonly server = new Quaternion();
+  private readonly server: ServerAttitude = {
+    orientation: new Quaternion(),
+    rolled: false,
+    turnBlocked: false,
+  };
 
   /** Forgets the seat, so the next one starts looking straight ahead. */
   reset(): void {
@@ -30,8 +34,9 @@ export class Head {
   /**
    * Predicts our tug's attitude from what we're asking of it (`intent`; see
    * Attitude), writes the prediction into `s.ownShip`, and turns the head by
-   * the mouse movement (CSS pixels). While the Meridian holds the tug, the
-   * attitude is the snapshots', and the gaze turns with the tug.
+   * the mouse movement (CSS pixels). While somebody else flies the tug, the
+   * attitude is the snapshots'. While the Meridian holds the tug, it is too,
+   * and the gaze turns with the tug.
    *
    * `meetsCab` says whether a line of sight from the player's eye, ship-local,
    * lands on part of the cab: the course doesn't follow the gaze there.
@@ -49,10 +54,15 @@ export class Head {
     const seat = me && ownShip ? `${me.ship}:${me.seat}` : "";
     if (seat !== this.lastSeat) this.attitude.reset();
     if (ownShip && rules) {
-      if (berthed || !session.snapshots.latestOrientation(ownShip.id, this.server)) {
-        this.server.copy(ownShip.orientation);
+      const flown = !berthed && s.flies;
+      const { orientation } = this.server;
+      if (!flown || !session.snapshots.latestOrientation(ownShip.id, orientation)) {
+        orientation.copy(ownShip.orientation);
       }
-      this.attitude.update(dt, this.server, intent.thrust, intent.aim, berthed, rules);
+      const newest = session.snapshots.latestShip(ownShip.id);
+      this.server.rolled = newest?.rolled ?? false;
+      this.server.turnBlocked = newest?.turnBlocked ?? false;
+      this.attitude.update(dt, this.server, flown ? intent : null, rules);
       ownShip.orientation.copy(this.attitude.orientation);
     }
     if (seat !== this.lastSeat) {
@@ -66,7 +76,8 @@ export class Head {
     this.look.update(dx, dy, ownShip ? ownShip.orientation : null);
     if (berthed || !ownShip) this.course.reset(this.look.gaze);
     else {
-      const steering = intent.thrust.lengthSq() > 0 || myShip.cutting.mode === "despin";
+      const steering =
+        intent.turn || intent.thrust.lengthSq() > 0 || myShip.cutting.mode === "despin";
       this.course.update(dt, this.look, dx, dy, meetsCab, steering);
     }
   }

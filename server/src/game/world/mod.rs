@@ -10,11 +10,14 @@
 //!
 //! - `ship.rs`: a tug's state, mass and seats;
 //! - `crew.rs`: players joining, leaving and changing seats;
-//! - `flight.rs`: thrust, turning and collisions with the hull;
+//! - `flight.rs`: thrust and collisions with rocks and landmarks;
+//! - `turning.rs`: how a pilot turns and rolls a tug;
+//! - `contact.rs`: a tug's hull against the Meridian's;
 //! - `jets.rs`: what a tug's manoeuvring jets do, for the client to show;
 //! - `impacts.rs`: blows to a tug's hull, reported as events;
 //! - `deck.rs`: the blocks a tug has aboard, from catch to unloading;
 //! - `docking.rs`: the bay's berths, docking and launching, unloading and refuelling;
+//! - `berthing.rs`: the way a berth draws a tug in;
 //! - `mining.rs`: the cutter's jobs, freed blocks and catches;
 //! - `harvest.rs`: cracked ice faces, the drones that work them and the refinery;
 //! - `mission.rs`: starting a stop, its phases and the departure;
@@ -30,6 +33,8 @@
 //! with the Meridian; a system that flies or works a tug skips one whose
 //! berth holds it (`Ship::held`).
 
+mod berthing;
+mod contact;
 mod crew;
 mod deck;
 mod docking;
@@ -46,6 +51,7 @@ mod ship;
 mod shop;
 #[cfg(test)]
 mod test_support;
+mod turning;
 mod upkeep;
 #[cfg(test)]
 mod upkeep_sim;
@@ -78,6 +84,7 @@ use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
 use mission::Mission;
 use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
 pub use shop::catalogue;
+use turning::{ROLL_EASE, ROLL_RATE, ROLL_TAP};
 use upkeep::Private;
 
 /// Two seats in each tug.
@@ -257,6 +264,9 @@ impl World {
             berth_speed: BERTH_SPEED,
             turn_rate: TURN_RATE,
             min_thrust_to_turn: MIN_THRUST_TO_TURN,
+            roll_rate: ROLL_RATE,
+            roll_ease: ROLL_EASE,
+            roll_tap: ROLL_TAP,
             min_loose: cutter::FACE_CRACKED_SHARE,
             drone_cells: DRONE_CELLS.map(Into::into).into(),
             drone_saddles: DRONE_SADDLES.map(Into::into).into(),

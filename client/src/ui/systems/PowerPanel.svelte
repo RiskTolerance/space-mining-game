@@ -35,7 +35,7 @@
     if (circuit) {
       if (e.shiftKey) reroute(circuit);
       else setBreaker(circuit, i);
-    } else if (key === "M") setMain();
+    } else if (key === "P") setMain();
     else if (key === "B") setBus();
   }
 </script>
@@ -46,7 +46,7 @@
   <div class="grid grid-cols-[1fr_1fr_1.3fr] items-start gap-5">
     <div class="flex flex-col gap-1.5">
       <h3 class="label text-dim">Main breaker</h3>
-      <PanelButton key="M" normal={switches.main} disabled={locked} onclick={setMain}>
+      <PanelButton key="P" normal={switches.main} disabled={locked} onclick={setMain}>
         <span>
           Main {switches.main ? "closed" : "open"}
           <span class="block text-[11px] text-dim">

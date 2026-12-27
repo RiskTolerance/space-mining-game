@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -56,10 +56,16 @@ pub enum ClientMsg {
         /// World-space direction with length ≤ 1.
         thrust: Vec3,
         /// World-space unit vector along the pilot's line of sight, or zero.
-        /// While `thrust` leads forward along it, the tug turns its nose onto
-        /// it. Thrust any other way (strafing, reversing, braking) comes from
-        /// jets and doesn't turn the tug.
+        /// While `thrust` leads forward along it, or `turn` is set, the tug
+        /// turns its nose onto it. Thrust any other way (strafing, reversing,
+        /// braking) comes from jets and doesn't turn the tug.
         aim: Vec3,
+        /// Turn the nose onto `aim` whatever the thrust, so a tug can turn in place.
+        turn: bool,
+        /// How fast to roll the tug about its nose, as a share of
+        /// `Rules.roll_rate`: 1 rolls to starboard (clockwise, seen from the
+        /// seats), -1 to port. Other values are clamped to that range.
+        roll: f64,
         /// Burn harder: multiplies thrust. It also pauses the cutter's beam,
         /// which can't hold its spot through a hard burn.
         boost: bool,
@@ -336,6 +342,12 @@ pub struct Rules {
     /// The nose follows the line of sight only while the thrust along it
     /// (thrust · aim, thrust at most 1) is above this.
     pub min_thrust_to_turn: f64,
+    /// How fast a tug rolls about its nose at full roll, rad/s.
+    pub roll_rate: f64,
+    /// How long a roll takes to reach `roll_rate`, and to stop from it, s.
+    pub roll_ease: f64,
+    /// The shortest roll a press gives, s: a shorter press rolls this long too.
+    pub roll_tap: f64,
     /// Share of an ice face that has to be loose before the face counts as
     /// cracked, 0–1.
     pub min_loose: f64,
@@ -456,6 +468,12 @@ pub struct ShipState {
     pub propellant_home: f64,
     /// Flight computer on (set by whoever flies).
     pub assist: bool,
+    /// The pilot has rolled the tug since its launch. A tug that hasn't been
+    /// rolled levels its roof toward world up as it turns; this one doesn't.
+    pub rolled: bool,
+    /// The hull met something that stopped the tug turning or rolling this
+    /// tick, whatever the pilot asks.
+    pub turn_blocked: bool,
     /// The flight computer's speed limit right now, m/s: what full thrust can
     /// stop in a couple of seconds, so a heavier tug is slower. `None` with
     /// the assist off.
@@ -2301,8 +2319,15 @@ mod tests {
     fn decodes_client_messages() {
         assert_eq!(decode_text(r#"{"type":"ping","clientTime":12.5}"#).unwrap(), ClientMsg::Ping { client_time: 12.5 });
         assert_eq!(
-            decode_text(r#"{"type":"input","thrust":[0,0,-1],"aim":[0,0,-1],"boost":true}"#).unwrap(),
-            ClientMsg::Input { thrust: Vec3([0.0, 0.0, -1.0]), aim: Vec3([0.0, 0.0, -1.0]), boost: true }
+            decode_text(r#"{"type":"input","thrust":[0,0,-1],"aim":[0,0,-1],"turn":true,"roll":-1,"boost":true}"#)
+                .unwrap(),
+            ClientMsg::Input {
+                thrust: Vec3([0.0, 0.0, -1.0]),
+                aim: Vec3([0.0, 0.0, -1.0]),
+                turn: true,
+                roll: -1.0,
+                boost: true
+            }
         );
         assert_eq!(
             decode_text(
@@ -2411,6 +2436,9 @@ mod tests {
                 berth_speed: 5.0,
                 turn_rate: 4.0,
                 min_thrust_to_turn: 0.05,
+                roll_rate: 1.0,
+                roll_ease: 0.5,
+                roll_tap: 0.25,
                 min_loose: 0.75,
                 drone_cells: vec![Vec3([3.5, -29.0, 23.0])],
                 drone_saddles: vec![],
@@ -2419,7 +2447,7 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":18,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":20,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"scanRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
@@ -2427,6 +2455,7 @@ mod tests {
                 r#""finePointingAccel":0.15,"#,
                 r#""dockOffset":[0.0,0.0,10.0],"#,
                 r#""dockRange":40.0,"berths":[[1.0,2.0,3.0]],"berthSpeed":5.0,"turnRate":4.0,"minThrustToTurn":0.05,"#,
+                r#""rollRate":1.0,"rollEase":0.5,"rollTap":0.25,"#,
                 r#""minLoose":0.75,"droneCells":[[3.5,-29.0,23.0]],"droneSaddles":[]}}"#
             )
         );

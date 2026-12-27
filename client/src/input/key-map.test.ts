@@ -16,7 +16,7 @@ describe("the game's keys", () => {
       "Bksp Esc Space Tab Shift",
     );
     for (const name of Object.keys(KEYS) as KeyName[]) {
-      expect(keyLabel(name), name).toMatch(/^([A-Z0-9`]|Bksp|Esc|Space|Tab|Shift)$/);
+      expect(keyLabel(name), name).toMatch(/^([A-Z0-9`]|Bksp|Esc|Space|Tab|Shift|right mouse)$/);
     }
   });
 });

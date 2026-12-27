@@ -43,6 +43,11 @@ impl Jets {
         *self = Self::default();
     }
 
+    /// How fast the tug turned last tick, rad/s about each of its own axes.
+    pub(super) fn turn_rate(&self) -> DVec3 {
+        self.rate
+    }
+
     pub(super) fn state(&self) -> JetState {
         JetState { push: self.push.into(), turn: self.turn.into() }
     }

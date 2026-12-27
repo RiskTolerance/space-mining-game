@@ -1,3 +1,6 @@
+/** The right mouse button, as a key code (see `Keyboard.watchRightButton`). */
+export const RIGHT_BUTTON = "MouseRight";
+
 /**
  * The game's keys, by their place on the keyboard (`KeyboardEvent.code`).
  * Whatever reads one of these keys or draws its letter takes the key from
@@ -9,7 +12,7 @@ const EVERYONE = {
   back: "Escape",
   debug: "Backquote",
   help: "KeyK",
-  systems: "KeyR",
+  systems: "KeyM",
   switchSeat: "Tab",
   changeTug: "KeyT",
   camera: "KeyH",
@@ -19,7 +22,7 @@ const EVERYONE = {
   launch: "KeyL",
   assist: "KeyX",
   // The cutter's jobs, which a lone player starts from the pilot's seat too.
-  scan: "KeyF",
+  scan: "KeyV",
   block1: "Digit1",
   block2: "Digit2",
   block3: "Digit3",
@@ -36,8 +39,13 @@ const PILOT = {
   astern: "KeyS",
   left: "KeyA",
   right: "KeyD",
-  up: "KeyE",
-  down: "KeyQ",
+  up: "KeyR",
+  down: "KeyF",
+  rollLeft: "KeyQ",
+  rollRight: "KeyE",
+  // Either one turns the nose to where the pilot looks.
+  turn: "KeyZ",
+  turnButton: RIGHT_BUTTON,
   burn: "ShiftLeft",
   burnRight: "ShiftRight",
 } as const;
@@ -68,6 +76,7 @@ const PRINTED: Readonly<Record<string, string>> = {
   Backspace: "Bksp",
   ShiftLeft: "Shift",
   ShiftRight: "Shift",
+  [RIGHT_BUTTON]: "right mouse",
 };
 
 /** What is printed on the key that does `name`, for the screens and panels to show. */

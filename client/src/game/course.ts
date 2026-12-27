@@ -27,6 +27,9 @@ const EASE = 0.3;
  * A glance is a quick sweep of the head, and on its way to a screen the gaze
  * crosses the view. A sweep heading for the cab therefore stops steering
  * before it lands, and the course goes back to where the sweep began.
+ *
+ * Like the gaze, a course that is held takes its roll from the tug, so up and
+ * right stay the tug's own when the pilot rolls while reading a screen.
  */
 export class Course {
   /** The course in world axes, like `Look.gaze`. */
@@ -111,10 +114,12 @@ export class Course {
       if (share >= 1) this.enter("free");
       else {
         const eased = MathUtils.smoothstep(share, 0, 1);
+        rollWithTug(this.easeFrom, look);
         this.direction.slerpQuaternions(this.easeFrom, look.gaze, eased);
       }
     }
     if (this.phase === "free") this.direction.copy(look.gaze);
+    else rollWithTug(this.direction, look);
   }
 
   /** The way the pilot means to go, in world axes. */
@@ -143,5 +148,15 @@ export class Course {
   }
 }
 
+/** Turns `view` about its own line of sight to the roll a head in the tug's seat would have there. */
+function rollWithTug(view: Quaternion, look: Look): void {
+  const tug = _tug.copy(look.head).invert().premultiply(look.gaze);
+  _euler.setFromQuaternion(view.premultiply(_toTug.copy(tug).invert()), "YXZ");
+  _euler.z = 0;
+  view.setFromEuler(_euler).premultiply(tug);
+}
+
 const _forward = new Vector3();
 const _euler = new Euler(0, 0, 0, "YXZ");
+const _tug = new Quaternion();
+const _toTug = new Quaternion();

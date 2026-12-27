@@ -3,10 +3,11 @@
 
 use glam::{DQuat, DVec3};
 
+use super::contact::depth_over;
 use super::docking::Dock;
-use super::flight::look_rotation;
 use super::mining::CUTTING_HEAD;
 use super::ship::Ship;
+use super::turning::{LEVELLING, turn_onto};
 use super::{Controls, World, WorldConfig};
 use crate::game::cutter::Job;
 use crate::protocol::{CutterJob, DockPhase, EntityId, MissionPhase, PlayerId, Resource, Seat, Tonnes, Vec3};
@@ -37,6 +38,11 @@ pub fn ship_mut(world: &mut World, player: PlayerId) -> &mut Ship {
 /// Where `player`'s tug is with the mothership.
 pub fn dock_phase(world: &World, player: PlayerId) -> DockPhase {
     world.mothership.dock_phase(ship(world, player))
+}
+
+/// How far `player`'s tug is into the margin round the Meridian's hull, m.
+pub fn margin_cut(world: &World, player: PlayerId) -> f64 {
+    depth_over(0.0, world.mothership.local(ship(world, player)))
 }
 
 /// The tug `player` isn't aboard.
@@ -73,15 +79,27 @@ pub fn two_solo_tugs(world: &mut World) {
     fly_out(world, P2);
 }
 
+/// The attitude a tug at `current` that nobody has rolled turns to for its
+/// nose to point along `forward`.
+pub fn look_rotation(forward: DVec3, current: DQuat) -> Option<DQuat> {
+    turn_onto(forward, current, LEVELLING)
+}
+
 /// Input from a pilot looking where they thrust.
 pub fn input(thrust: Vec3, boost: bool) -> Controls {
     let aim = Vec3(DVec3::from(thrust).normalize_or_zero().to_array());
-    Controls { thrust, aim, boost }
+    Controls { thrust, aim, turn: false, roll: 0.0, boost }
 }
 
 /// Thrust `thrust` while looking along `aim`.
 pub fn aimed(thrust: DVec3, aim: DVec3) -> Controls {
-    Controls { thrust: Vec3(thrust.to_array()), aim: Vec3(aim.to_array()), boost: false }
+    let (thrust, aim) = (Vec3(thrust.to_array()), Vec3(aim.to_array()));
+    Controls { thrust, aim, turn: false, roll: 0.0, boost: false }
+}
+
+/// Turn in place to look along `aim`, rolling at the share `roll` of the full rate.
+pub fn turning(aim: DVec3, roll: f64) -> Controls {
+    Controls { turn: true, roll, ..aimed(DVec3::ZERO, aim) }
 }
 
 pub fn steps(world: &mut World, seconds: f64) {

@@ -176,7 +176,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
     if (target.inRange) {
       return {
         text: flies
-          ? `${name} is behind the beam's arc · look at the rock and tap ${keyLabel("ahead")}`
+          ? `${name} is behind the beam's arc · look at the rock and hold ${keyLabel("turn")}`
           : alone
             ? `${name} is behind the beam's arc · ${keyLabel("switchSeat")} to fly`
             : `${name} is behind the beam's arc · your pilot turns the nose`,

@@ -83,6 +83,18 @@ turnRate: number,
  */
 minThrustToTurn: number, 
 /**
+ * How fast a tug rolls about its nose at full roll, rad/s.
+ */
+rollRate: number, 
+/**
+ * How long a roll takes to reach `roll_rate`, and to stop from it, s.
+ */
+rollEase: number, 
+/**
+ * The shortest roll a press gives, s: a shorter press rolls this long too.
+ */
+rollTap: number, 
+/**
  * Share of an ice face that has to be loose before the face counts as
  * cracked, 0–1.
  */

@@ -63,6 +63,7 @@ const focus = new InputFocus<PanelName>((was) => {
 });
 document.addEventListener("focusin", () => syncTyping(focus));
 const keys = new Keyboard(window, (code) => gameHears(focus.state, code));
+keys.watchRightButton(view.canvas);
 const cabControls = new ControlRegistry();
 registerCabControls(cabControls);
 const audio = new ShipAudio();

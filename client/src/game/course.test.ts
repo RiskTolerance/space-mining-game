@@ -1,4 +1,4 @@
-import { MathUtils, Quaternion, Vector3 } from "three";
+import { Euler, MathUtils, Quaternion, Vector3 } from "three";
 import { describe, expect, it } from "vite-plus/test";
 
 import { Course } from "./course";
@@ -120,6 +120,27 @@ describe("Course", () => {
     }
     expect(p.course.held).toBe(true);
     expect(p.off(0, 10)).toBeLessThan(0.01);
+  });
+
+  it("keeps up and right the tug's own when it rolls under a pilot who reads a screen", () => {
+    const p = pilot();
+    p.turn(12, 2, 0.4);
+    p.wait(0.5);
+    p.turn(3, 26, 0.25);
+    p.wait(0.5);
+    // A roll of 90° to the right, about the nose, takes a second and a half. The gaze
+    // stays on the stars, so the pilot turns their head to keep to the screen.
+    const before = p.course.forward();
+    for (let i = 1; i <= 90; i++) {
+      p.attitude.setFromAxisAngle(new Vector3(0, 0, -1), i * DEG);
+      p.look.reset(p.attitude);
+      p.look.update(0, 28 * DEG, p.attitude);
+      p.wait(DT);
+    }
+    expect(p.course.held).toBe(true);
+    expect(p.course.forward().angleTo(before) / DEG).toBeLessThan(0.01);
+    const local = p.course.direction.clone().premultiply(p.attitude.clone().invert());
+    expect(new Euler().setFromQuaternion(local, "YXZ").z).toBeCloseTo(0, 6);
   });
 
   it("goes on steering through a quick turn that stays on the glass", () => {
