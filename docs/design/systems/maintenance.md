@@ -52,8 +52,8 @@ An overhaul does every job the parts allow at once, and resets wear. A tug that 
 | Cabin           | 12 m³ in zones of 5, 4 and 3 m³; choked flow, τ = V ÷ (139·A)                                                                                                            | ship-maintenance                     |
 | A 1 cm hole     | 70 kPa (helmets) in 407 s with no make-up air                                                                                                                            | ship-maintenance (tested)            |
 | Holes           | 1–3 mm, or 3–8 mm for a deep fault; stage 1's slow leak is 2 mm                                                                                                          | tuning, from the hole table          |
-| Solo pacing     | One fault per 18.7 min out of the bay, one open at a time                                                                                                                | measured, 60 simulated hours         |
-| Engineer pacing | One per 7.3 min out of the bay, up to one major and one minor open                                                                                                       | measured, 60 simulated hours         |
+| Solo pacing     | One fault per 12.9 min out of the bay, one open at a time                                                                                                                | measured, 60 simulated hours         |
+| Engineer pacing | One per 4.8 min out of the bay, up to one major and one minor open                                                                                                       | measured, 60 simulated hours         |
 | Turnaround      | A typical sortie (purges, a slide, the vent, a taped hole) turns around in 51 s; a clean one in about 16 s                                                               | measured in the turnaround test      |
 | Solo hint       | After a fault has been open 60 s                                                                                                                                         | tuning                               |
 
@@ -140,18 +140,33 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 
 | Over an hour's shift             | Solo             | Pair           | Without faults |
 | -------------------------------- | ---------------- | -------------- | -------------- |
-| Faults in each half hour         | 1.3 and 1.5      | 3.2 and 3.9    | 0              |
-| Minutes out of the bay per fault | 18.7 (target 20) | 7.3 (target 7) | –              |
-| Time at the panels               | 47 s (1%)        | 107 s (3%)     | 3 s            |
-| Time with a fault open           | 121 s            | 291 s          | 0 s            |
-| Time with the laser out          | 7 s              | 14 s           | 0 s            |
-| Blocks brought home              | 56.9             | 57.5           | 57.5           |
+| Faults in each half hour         | 2.0 and 2.4      | 4.9 and 6.7    | 0              |
+| Minutes out of the bay per fault | 12.9 (target 20) | 4.8 (target 7) | –              |
+| Time at the panels               | 45 s (1%)        | 124 s (3%)     | 2 s            |
+| Time with a fault open           | 162 s            | 454 s          | 0 s            |
+| Time with the laser out          | 15 s             | 43 s           | 0 s            |
+| Blocks brought home              | 19.4             | 18.6           | 19.4           |
 
-The mix over those 60 hours: solo 36 hull leaks, 34 shorts, 32 radiator leaks, 20 splashes, 17 worn pumps, 13 current spikes, 8 jets failed off, 5 bus faults and 3 jets stuck on; pair 95, 67, 88, 59, 35, 30, 5, 40 and 8.
+The mix over those 60 hours:
+
+| Fault           | Solo | Pair |
+| --------------- | ---- | ---- |
+| Current spikes  | 89   | 209  |
+| Worn pumps      | 43   | 93   |
+| Shorts          | 35   | 64   |
+| Jets failed off | 27   | 46   |
+| Jets stuck on   | 3    | 59   |
+| Hull leaks      | 23   | 59   |
+| Splashes        | 22   | 74   |
+| Radiator leaks  | 17   | 56   |
+| Bus faults      | 3    | 35   |
+
+The test `every_kind_of_fault_comes_over_a_dozen_shifts` works twelve of the pair's shifts in the ordinary test run and fails when a kind never comes.
 
 **Noticed in play:**
 
-- **Faults cost little time.** The rates meet their targets, but the robot crews spend 1–3% of a shift at the panels, against the [research note's](../../research/ship-maintenance.md) target of 10–20% of play. People will be slower than the robots; whether maintenance should fill an engineer's time is a question for the owner.
+- **Faults come too often.** The robot crews meet a fault about one and a half times as often as the targets ask, because long cuts run the loop and the jets hot. The gaps in `SOLO` and `PAIR` (1,000 and 330 s) are still to be retuned; about 1,600 and 520 s would meet both targets.
+- **Faults cost little time.** The robot crews spend 1–3% of a shift at the panels, against the [research note's](../../research/ship-maintenance.md) target of 10–20% of play. People will be slower than the robots; whether maintenance should fill an engineer's time is a question for the owner.
 - **Grit and frost build slowly.** Ordinary cutting coats the window with metal film; grit and frost arrive mostly as splashes.
 - **A crew can run out of spares.** With no laser crystals or electronics left in the ledger, a cracked window or a burnt laser circuit stays broken, and that tug can't cut.
 
