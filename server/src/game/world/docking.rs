@@ -700,25 +700,29 @@ mod tests {
     }
 
     /// Follows P1's tug from the catch into its berth, and checks its way in.
-    fn watch_it_in(world: &mut World, whose: &str) {
+    /// Returns how deep into the margin round the Meridian's hull the way went, m.
+    fn watch_it_in(world: &mut World, whose: &str) -> f64 {
         let other = &world.ships[&other_tug(world, P1)];
         let docked = matches!(other.dock, Dock::Docked).then(|| world.mothership.local(other));
-        let mut seconds = 0.0;
+        let (mut seconds, mut deepest) = (0.0, 0.0_f64);
         while !matches!(ship(world, P1).dock, Dock::Docked) {
-            assert!(ship(world, P1).held() && seconds < 25.0, "{whose}: the berth draws the tug in");
+            assert!(ship(world, P1).held() && seconds < 22.0, "{whose}: the berth draws the tug in");
             for _ in 0..3 {
                 world.work_berths(DT);
                 seconds += DT;
             }
             let cut = margin_cut(world, P1);
             assert!(cut < HULL_MARGIN, "{whose}, {seconds:.1} s in: {cut} m into the Meridian's hull");
+            deepest = deepest.max(cut);
             let tug = world.mothership.local(ship(world, P1));
             assert!(!docked.is_some_and(|other| hull_gap(tug, other) <= 0.0), "{whose}: it meets the other tug");
         }
+        deepest
     }
 
     #[test]
     fn a_berth_takes_a_slow_tug_with_an_end_in_the_mouth_at_any_roll() {
+        let (mut ways, mut deep) = (0, 0);
         for tug in [0, 1] {
             let mut world = alone_in(tug);
             for (berth, nose_first, roll) in (0..32).map(|i| (i / 16, i / 8 % 2 == 0, i % 8)) {
@@ -731,9 +735,76 @@ mod tests {
                     continue; // the other tug is docked there
                 }
                 world.work_berths(DT);
-                watch_it_in(&mut world, &whose);
+                ways += 1;
+                deep += u32::from(watch_it_in(&mut world, &whose) > 0.3);
             }
         }
+        // The distance field reads the umbilical arm between the berths, and other
+        // thin parts, about a metre shallower than they are drawn.
+        assert!(ways >= 30 && deep * 10 <= ways, "{deep} of {ways} ways in go through something thin");
+    }
+
+    #[test]
+    fn a_tug_flown_into_the_docked_one_is_drawn_out_of_it_and_docks() {
+        for tug in [0, 1] {
+            let mut world = alone_in(tug);
+            let other = LAYOUT.berth(tug + 1);
+            for (side, lift, out) in [(0.0, 3.0, 9.0), (0.0, 4.5, 6.0), (4.0, 3.0, 8.0), (-4.0, 3.0, 8.0)] {
+                reach_in(&mut world, tug + 1, true, [side, lift, out], 0.0);
+                let gap = |world: &World| hull_gap(world.mothership.local(ship(world, P1)), other);
+                let start = gap(&world);
+                assert!(start < 0.0, "tug {tug} at {side}, {lift}, {out} is {start} m from the docked one");
+                world.work_berths(DT);
+                let mut widest = start;
+                let docks = (0..(22.0 / DT) as usize).any(|_| {
+                    world.work_berths(DT);
+                    assert!(gap(&world) > widest.min(0.0) - 0.05, "tug {tug} at {side}, {lift}, {out} goes back in");
+                    widest = widest.max(gap(&world));
+                    matches!(ship(&world, P1).dock, Dock::Docked)
+                });
+                assert!(docks, "tug {tug} at {side}, {lift}, {out} is left where it is");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pilot_whose_way_out_the_other_tug_crosses_is_told_so_and_stays_docked() {
+        let (mut refused, mut launched) = (0, 0);
+        for (side, lift, out) in [(-14.0, 4.5, 24.0), (-20.0, 4.0, 24.0), (-11.0, 5.0, 22.0), (0.0, 5.0, 24.0)] {
+            for wait in 0..6 {
+                let mut world = world();
+                two_solo_tugs(&mut world);
+                ship_mut(&mut world, P2).dock = Dock::Docked;
+                world.carry_docked_ships();
+                let (berth, facing) = world.mothership.berth(0);
+                let s = ship_mut(&mut world, P1);
+                s.position = berth + facing * DVec3::new(side, lift, -out);
+                s.orientation = look_rotation(facing * DVec3::Z, facing).unwrap();
+                assert!(step_until(&mut world, 1.0, |w| dock_phase(w, P1) == DockPhase::Berthing));
+                steps(&mut world, f64::from(wait));
+
+                world.private.outbox.clear();
+                let (whose, by) = (format!("{side}, {lift}, {out}, {wait} s in"), tug_of(&world, P1));
+                if world.launch(P2) {
+                    launched += 1;
+                    assert!(world.private.outbox.is_empty(), "{whose}");
+                    for _ in 0..(10.0 / DT) as usize {
+                        world.step(DT);
+                        let [a, b] = [P1, P2].map(|player| world.mothership.local(ship(&world, player)));
+                        assert!(hull_gap(a, b) > 0.0, "{whose}: the tugs meet");
+                    }
+                } else {
+                    refused += 1;
+                    assert_eq!(dock_phase(&world, P2), DockPhase::Docked, "{whose}");
+                    let told = &world.private.outbox[..];
+                    let why = matches!(told, [(P2, ServerMsg::LaunchRefused { by: tug })] if *tug == by);
+                    assert!(why, "{whose}: its pilot is told {told:?}");
+                    assert!(step_until(&mut world, 22.0, |w| dock_phase(w, P1) == DockPhase::Docked));
+                    assert!(world.launch(P2), "{whose}: the way out is clear again");
+                }
+            }
+        }
+        assert!(refused >= 3 && launched >= 3, "{refused} refused, {launched} launched");
     }
 
     #[test]
@@ -861,19 +932,19 @@ mod tests {
     #[test]
     fn a_tug_tapped_in_over_the_guide_booms_docks_at_any_roll() {
         // The pilot lines up 70 m out in the delivery zone, looks into the bay
-        // and taps W. A tug that lies across the berth's attitude meets the
-        // bar at the booms' far end with its lower side.
-        for tug in [0, 1] {
+        // and taps W. A tug that lies across the berth's attitude, or comes in
+        // low, meets the bar at the booms' far end and can't get over it.
+        for (tug, lift) in [(0, 0.7), (1, 0.7), (0, -4.0), (1, -4.0)] {
             let mut world = alone_in(tug);
             let inwards = world.mothership.berth(tug).1 * DVec3::Z;
             for roll in 0..8 {
-                reach_in(&mut world, tug, true, [0.0, 0.7, 45.0], f64::from(roll) * PI / 4.0);
+                reach_in(&mut world, tug, true, [0.0, lift, 45.0], f64::from(roll) * PI / 4.0);
                 ship_mut(&mut world, P1).propellant = 12.0;
                 let caught = (0..80)
                     .any(|_| fly(&mut world, inwards, inwards, 0.2) || fly(&mut world, DVec3::ZERO, inwards, 0.3));
                 let left = ship(&world, P1).position.distance(world.mothership.berth(tug).0);
-                assert!(caught, "tug {tug}, roll {roll}/8: it stops {left} m from its berth");
-                watch_it_in(&mut world, &format!("tug {tug}, roll {roll}/8"));
+                assert!(caught, "tug {tug}, lift {lift}, roll {roll}/8: it stops {left} m from its berth");
+                watch_it_in(&mut world, &format!("tug {tug}, lift {lift}, roll {roll}/8"));
             }
         }
     }

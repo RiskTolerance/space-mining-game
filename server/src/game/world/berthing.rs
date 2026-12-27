@@ -1,10 +1,15 @@
-//! The way a berth draws a tug in: planned when the berth catches the tug,
-//! so that the hull keeps clear of the Meridian's and of the other tug's.
+//! The way a berth draws a tug in, planned when the berth catches the tug.
 //!
 //! A tug that fits as it came goes in along one smooth curve, turning as it
 //! goes. A tug that doesn't, say one with its nose in the bay's mouth and its
-//! wide side across the opening, first backs out of the mouth, turns there,
-//! and then goes straight in.
+//! wide side across the opening, goes by a place outside the mouth where it has
+//! room to turn, backing out to there first if it has to.
+//!
+//! The berth takes the quickest way that the distance field round the
+//! Meridian's hull shows to be clear, and that keeps the tug off the other one.
+//! If there's no such way, the berth takes the least bad one rather than leave
+//! the tug outside. A clear way may still brush a thin part of the hull that
+//! the field doesn't show.
 
 use std::f64::consts::PI;
 
@@ -15,8 +20,9 @@ use super::turning::{ROLL_EASE, ROLL_RATE};
 use crate::game::meridian::Pose;
 
 /// A way in is clear if it goes no deeper than this into the margin round the
-/// Meridian's hull, m. The distance field is 2 m coarse, so inside thin parts
-/// such as a guide boom or the umbilical arm it may read no deeper than this.
+/// Meridian's hull, m. The distance field is 2 m coarse, and reads thin parts
+/// such as a guide boom or the umbilical arm up to a metre shallower than they
+/// are: a way allowed much deeper than this could go right through one.
 const DEEPEST: f64 = 0.1;
 
 /// A leg takes `LEG_TIME`, `TURN_TIME` more for turning a tug end for end
@@ -165,7 +171,7 @@ impl Leg {
 impl Berthing {
     /// Plans a tug's way from `from`, where it has `motion`, into its berth at
     /// `to`: the quickest way that's clear of the Meridian's hull and of the
-    /// other tug's, or the one that comes nearest to it. `aside` points away
+    /// other tug's, or the one that comes nearest to being clear. `aside` points away
     /// from the other berth. Each of `other` is where the other tug may be some
     /// seconds from now, and `it_stays` is whether that's its own berth.
     /// `None`: the other tug is in every way, and will move on.

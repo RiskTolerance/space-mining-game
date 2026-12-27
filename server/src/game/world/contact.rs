@@ -256,8 +256,8 @@ impl Contact {
 
 /// Moves `ship` for a tick near the Meridian, turning it to `turned` on the way.
 ///
-/// The tug moves and turns by turns, in steps short enough not to miss a thin
-/// part. A tug that turns against a wall pushes itself off, and turns no
+/// The tug goes in steps short enough not to miss a thin part. Each step moves
+/// the tug, then turns it where it is. A tug that turns against a wall pushes itself off, and turns no
 /// faster than `SHOVE` allows. If a step can't turn without jamming the hull,
 /// say with the tail between the bay's walls, the tug flies on without
 /// turning. If a step can't move, the tug stays where it was, at rest. A tug
@@ -437,9 +437,9 @@ pub(super) fn hull_points() -> impl Iterator<Item = DVec3> {
 mod tests {
     use super::*;
     use crate::game::field::Rng;
-    use crate::game::world::World;
     use crate::game::world::docking::Dock;
     use crate::game::world::test_support::*;
+    use crate::game::world::{Controls, World};
     use crate::protocol::MiningEvent;
 
     /// A number from 0 to 1.
@@ -661,13 +661,125 @@ mod tests {
         }
     }
 
+    /// A place off the flat plate at the Meridian's bow, which faces -Z, for a tug broadside to the plate.
+    const OFF_THE_PLATE: DVec3 = DVec3::new(20.0, -8.0, -227.0);
+
+    /// A tick of flight. Returns the fastest blow it reports, m/s: 0 for none.
+    fn blow(world: &mut World) -> f64 {
+        world.events.clear();
+        tick(world);
+        world.report_impacts(DT);
+        let speeds = world.events.iter().map(|event| match event {
+            MiningEvent::Impact { speed, .. } => *speed,
+            _ => 0.0,
+        });
+        speeds.fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn a_tug_that_slides_fast_still_reports_a_hard_blow() {
+        let mut world = world();
+        world.add_player(P1);
+        put(&mut world, OFF_THE_PLATE, DVec3::X, DVec3::ZERO);
+        world.set_input(P1, aimed(DVec3::Z, DVec3::X));
+        for _ in 0..60 {
+            blow(&mut world);
+        }
+        assert!(ship(&world, P1).strikes.in_touch(), "the tug leans on the plate");
+        ship_mut(&mut world, P1).assist = false;
+        ship_mut(&mut world, P1).velocity = DVec3::new(-99.0, 0.0, 15.0);
+        let told = blow(&mut world);
+        assert!(told > 14.0, "a blow of 15 m/s at 99 m/s along the plate is reported as {told} m/s");
+    }
+
+    #[test]
+    fn a_tug_that_the_hull_stops_dead_reports_the_blow() {
+        let mut world = world();
+        world.add_player(P1);
+        let mut rng = Rng::new(17);
+        let mut stopped = 0;
+        for run in 0..1600 {
+            // Coasting, however the tug lies, at the clutter by the neck or by the stern, which jams some tugs.
+            let clutter = [DVec3::new(20.0, 0.0, 0.0), DVec3::new(15.0, 0.0, 105.0)][run % 2];
+            let at = clutter + direction(&mut rng) * 44.0;
+            let course = (clutter + direction(&mut rng) * 14.0 * share(&mut rng) - at).normalize();
+            put(&mut world, at, direction(&mut rng), course * (30.0 + 80.0 * share(&mut rng)));
+            if margin_cut(&world, P1) > 0.0 {
+                continue;
+            }
+            let s = ship_mut(&mut world, P1);
+            (s.assist, s.strikes) = (false, Default::default());
+            let nose = s.orientation * DVec3::NEG_Z;
+            world.set_input(P1, aimed(DVec3::ZERO, nose));
+            for _ in 0..45 {
+                let before = ship(&world, P1).velocity.length();
+                if before < 12.0 {
+                    break;
+                }
+                let told = blow(&mut world);
+                if ship(&world, P1).velocity == world.mothership.velocity {
+                    stopped += 1;
+                    assert!(told > 0.0, "run {run}: stopped dead from {before} m/s without a word");
+                    break;
+                }
+            }
+        }
+        assert!(stopped >= 5, "the hull should stop some of these tugs dead, not {stopped}");
+    }
+
+    #[test]
+    fn a_light_tug_on_boost_leans_on_the_hull_without_bouncing() {
+        let mut world = world();
+        world.add_player(P1);
+        put(&mut world, OFF_THE_PLATE, DVec3::X, DVec3::ZERO);
+        let push = Controls { boost: true, ..aimed(DVec3::Z, DVec3::X) };
+        for i in 0..150 {
+            ship_mut(&mut world, P1).propellant = 1.0;
+            world.set_input(P1, push);
+            let told = blow(&mut world);
+            if i > 60 {
+                assert_eq!(told, 0.0, "tick {i}: leaning is not a blow");
+                assert!(ship(&world, P1).velocity.z > -0.01, "tick {i}: the plate throws the tug back");
+            }
+        }
+        assert!(ship(&world, P1).strikes.in_touch());
+    }
+
+    #[test]
+    fn a_tug_turning_against_a_wall_pushes_itself_off_smoothly() {
+        let mut world = world();
+        world.add_player(P1);
+        // From broadside to the plate, nose to it and then tail to it.
+        for way in [DVec3::Z, DVec3::NEG_Z] {
+            put(&mut world, OFF_THE_PLATE, DVec3::X, DVec3::ZERO);
+            world.set_input(P1, aimed(DVec3::Z, DVec3::X));
+            for _ in 0..60 {
+                tick(&mut world);
+            }
+            world.set_input(P1, turning(way, 0.0));
+            let start = ship(&world, P1).position;
+            for i in 0..150 {
+                let s = ship(&world, P1);
+                let (from, coasting) = (s.position, s.velocity.length() * DT);
+                tick(&mut world);
+                let step = ship(&world, P1).position.distance(from);
+                assert!(step < 0.12 + coasting, "towards {way}, tick {i}: the tug jumps {step} m");
+                let cut = margin_cut(&world, P1);
+                assert!(cut < ship(&world, P1).hull_slack + MOVE_SLOP, "towards {way}, tick {i}: {cut} m in");
+            }
+            let s = ship(&world, P1);
+            assert!((s.orientation * DVec3::NEG_Z).dot(way) > 0.99, "towards {way}: the tug gets round in 5 s");
+            assert!(s.position.distance(start) > 2.0, "towards {way}: it had to push itself off");
+        }
+    }
+
     #[test]
     fn a_tug_sliding_along_the_hull_neither_shakes_nor_strikes_it_again() {
         let mut world = world();
         world.add_player(P1);
         // Broadside to the flat plate at the Meridian's bow, pushed against it at a slant.
         for slant in [0.3, 1.0, 3.0] {
-            put(&mut world, DVec3::new(20.0, -8.0, -227.0), DVec3::X, DVec3::ZERO);
+            put(&mut world, OFF_THE_PLATE, DVec3::X, DVec3::ZERO);
             world.set_input(P1, aimed(DVec3::new(-slant, 0.0, 1.0).normalize(), DVec3::X));
             let (mut blows, mut last) = (0, DVec3::ZERO);
             for i in 0..60 {

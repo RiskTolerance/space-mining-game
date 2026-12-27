@@ -266,6 +266,10 @@ mod tests {
         }
         strikes.hardest = Some(strike(6.0));
         assert!(strikes.take_blow(DT).is_some(), "0.4 s later the tug is thrown back against the rock");
+        strikes.hardest = Some(strike(23.0));
+        assert!(strikes.take_blow(DT).is_some(), "a second crash");
+        strikes.hardest = Some(strike(10.0));
+        assert!(strikes.take_blow(DT).is_some(), "too hard to be the tug leaning, however soon after the crash");
     }
 
     #[test]
