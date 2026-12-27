@@ -2,16 +2,16 @@
 
 First drafts, 2026-11-19, of the systems still to come in the build order (§9 of [the core loop](../core-loop.md)).
 
-**Where they live.** Each draft is one module in `server/src/game/`. Rocks and the cutter (2026-11-21), and the burn window with the campaign's stage plan, maintenance and the harvesters (all 2026-12-24), are wired into the world. The campaign's shop, research, saves and ending are built but nothing in the game reaches them yet. No draft is behind a Cargo feature. Each note below says how its system plugs in.
+**Where they live.** Each draft is one module in `server/src/game/`. Rocks and the cutter (2026-11-21), and the burn window, maintenance, the harvesters and the campaign's stops, shop, research and saves (all 2026-12-24), are wired into the world. The campaign's projection, failure choice and ending are built but nothing in the game reaches them yet. No draft is behind a Cargo feature. Each note below says how its system plugs in.
 
-| System                                                                        | Module           | Note                             | Replaces in `world/`                         |
-| ----------------------------------------------------------------------------- | ---------------- | -------------------------------- | -------------------------------------------- |
-| Burn window: waits, floors and targets, board, crew votes                     | `burn_window.rs` | [burn-window.md](burn-window.md) | `MissionPhase` Mining → Recall (wired)       |
-| Rocks and blocks: spin, dynamic mass, freed blocks, catching, field generator | `rocks.rs`       | [rocks.md](rocks.md)             | `Asteroid` (wired; `field.rs` stays for now) |
-| Cutter: beam, charge window, scan, Kerf Line, Despin and Catch, Crazing       | `cutter.rs`      | [cutter.md](cutter.md)           | `mine()` (wired)                             |
-| Harvesters and refinery: the water line                                       | `harvesters.rs`  | [harvesters.md](harvesters.md)   | nothing (new; wired in `world/harvest.rs`)   |
-| Maintenance: tug systems, fault director, four minigames                      | `maintenance.rs` | [maintenance.md](maintenance.md) | nothing (new; wired in `world/upkeep.rs`)    |
-| Campaign: stages, ledger, upgrades, failure, saves                            | `campaign.rs`    | [campaign.md](campaign.md)       | `start_level`'s quotas (stage plan wired)    |
+| System                                                                        | Module           | Note                             | Replaces in `world/`                                    |
+| ----------------------------------------------------------------------------- | ---------------- | -------------------------------- | ------------------------------------------------------- |
+| Burn window: waits, floors and targets, board, crew votes                     | `burn_window.rs` | [burn-window.md](burn-window.md) | `MissionPhase` Mining → Recall (wired)                  |
+| Rocks and blocks: spin, dynamic mass, freed blocks, catching, field generator | `rocks.rs`       | [rocks.md](rocks.md)             | `Asteroid` (wired; `field.rs` stays for now)            |
+| Cutter: beam, charge window, scan, Kerf Line, Despin and Catch, Crazing       | `cutter.rs`      | [cutter.md](cutter.md)           | `mine()` (wired)                                        |
+| Harvesters and refinery: the water line                                       | `harvesters.rs`  | [harvesters.md](harvesters.md)   | nothing (new; wired in `world/harvest.rs`)              |
+| Maintenance: tug systems, fault director, four minigames                      | `maintenance.rs` | [maintenance.md](maintenance.md) | nothing (new; wired in `world/upkeep.rs`)               |
+| Campaign: stages, ledger, upgrades, failure, saves                            | `campaign.rs`    | [campaign.md](campaign.md)       | `start_level`'s quotas (wired; no projection or ending) |
 
 ## Seams
 
@@ -61,7 +61,7 @@ The user went through every open question. Each note's last section lists its an
 - **Voyage:** fixed arrival dates, about 6.6 years.
 - **Cutting:** the 600× is renamed the cut-rate bend (done in code). Cut energies follow the physics (done in code): ice 17 s, PGM ore 22 s and nickel-iron 87 s for a stock block. Heat is metal's problem, and the sink stays as sized.
 
-**Code status:** all six drafts are reworked to these decisions; each note's Decisions section marks what's done. Rocks and the cutter (2026-11-21), the burn window, maintenance and the harvesters (2026-12-24) are wired into the world, the protocol and the client; see their notes' "In the game" sections. The mid belt's metal and ore still play on [interim numbers](burn-window.md#interim-numbers-for-the-mid-belt). The rest of the campaign isn't wired yet.
+**Code status:** all six drafts are reworked to these decisions; each note's Decisions section marks what's done. Rocks and the cutter (2026-11-21), and the burn window, maintenance, the harvesters and the campaign's shop, research and saves (2026-12-24) are wired into the world, the protocol and the client; see their notes' "In the game" sections. The mid belt's metal and ore still play on [interim numbers](burn-window.md#interim-numbers-for-the-mid-belt). The campaign's projection, failure choice and ending aren't wired yet.
 
 **Results worth knowing:**
 
@@ -86,4 +86,4 @@ Follows the build order. Each step is one change to the `world/` modules and the
 3. **Cutter** (done 2026-11-21, Crazing 2026-12-24). Replaces `mine()`; the hold fills only from caught blocks, counted as mass × grade.
 4. **Harvesters** (done 2026-12-24). The cutter's Crazing gives each face and its loose share, and the burn window's waits run the harvest forward.
 5. **Maintenance** (done 2026-12-24). The cutter's hazard events feed the tugs' systems, and the four minigames are Svelte panels that the cab's screens can open.
-6. **Campaign shop, projection and saves**, between stages.
+6. **Campaign shop and saves** (done 2026-12-24), between stops. The projection, the failure choice and the ending wait for the stages after the mid belt.

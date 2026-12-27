@@ -1,6 +1,7 @@
 import type { TugJets } from "../game/jets";
 import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
+import type { CampaignState } from "../net/protocol/CampaignState";
 import type { HarvestState } from "../net/protocol/HarvestState";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { Rules } from "../net/protocol/Rules";
@@ -23,6 +24,8 @@ export interface Heard {
   rules: Rules;
   /** The stop and its departure board. */
   mission: MissionState | null;
+  /** What the expedition owns and researches. */
+  campaign: CampaignState | null;
   /** The Meridian's ice drones: a docked tug feels one land on her. */
   harvest: HarvestState | null;
   /** The Meridian's drive: 0 is off, 1 lit, 2 full thrust. */
@@ -59,6 +62,7 @@ export function hear(
     seat: me.seat,
     rules,
     mission: s.mission,
+    campaign: s.campaign,
     harvest,
     meridianDrive: s.mothership?.throttle ?? 0,
     throttle: ownShip.throttle,

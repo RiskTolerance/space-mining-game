@@ -7,10 +7,9 @@ use glam::{DQuat, DVec3};
 use super::World;
 use super::docking::Dock;
 use super::harvest::DRONE_SADDLES;
-use super::ship::PROPELLANT_CAPACITY;
-use super::window::{new_expedition, open_window};
+use super::window::{STOP, begin_stop, new_expedition};
 use crate::game::burn_window::BurnWindow;
-use crate::game::campaign::Lines;
+use crate::game::campaign::{Lines, Phase, StagePlan};
 use crate::game::field::{self, Rng};
 use crate::game::harvesters::{Harvest, HarvestConfig};
 use crate::game::rocks::{self, Rocks};
@@ -20,8 +19,9 @@ const DEPART_TIME: f64 = 14.0;
 const DEPART_SPOOL_TIME: f64 = 3.0; // s of drive glow before it moves
 const DEPART_ACCEL: f64 = 60.0; // m/s² at full burn
 const COMPLETE_TIME: f64 = 25.0;
-/// An abandoned expedition starts over after the server has been empty this long.
-const EMPTY_RESET_TIME: f64 = 60.0;
+/// The world stands still once the server has been empty this long: time for a
+/// tug left out in the belt to brake, and for a departure to reach the shop.
+const EMPTY_PAUSE_TIME: f64 = 60.0;
 /// Rocks' spins and faces draw from their own streams, so neither moves a rock.
 const SPIN_SALT: u64 = 0x7370_696E;
 
@@ -66,27 +66,45 @@ impl Mission {
 }
 
 impl World {
-    /// Counts the stop's time while anyone is connected, and starts a new
-    /// expedition once one has been left empty too long.
-    pub(super) fn keep_time(&mut self, dt: f64) {
+    /// Counts the stop's time while anyone is connected. Returns whether the
+    /// world stands still: nobody has been connected for a while, and the
+    /// expedition waits as it is for someone to join.
+    pub(super) fn keep_time(&mut self, dt: f64) -> bool {
         if let Some(empty) = &mut self.empty_for {
             *empty += dt;
-            let begun = self.mission.elapsed > 0.0 || self.campaign.ledger().history.len() > 1;
-            if *empty >= EMPTY_RESET_TIME && begun {
-                self.campaign = new_expedition();
-                self.start_stop();
-            }
-        } else if self.mission.on_station() {
+            return *empty >= EMPTY_PAUSE_TIME;
+        }
+        if self.mission.on_station() {
             self.mission.elapsed += dt;
         }
+        false
     }
 
-    /// The expedition's next stop: a fresh belt, the mothership on station,
-    /// holds empty and the window open.
+    /// The Meridian arrives at the expedition's next stop, or a new
+    /// expedition's first if the last one has ended.
     pub(super) fn start_stop(&mut self) {
+        if self.campaign.phase() != Phase::Shop {
+            self.renew_campaign();
+        }
+        self.campaign.visit(STOP);
+        let plan = begin_stop(&mut self.campaign, self.quota_scale);
+        self.set_up_stop(plan);
+    }
+
+    /// Puts a new voyage in the campaign's place, on the server's own
+    /// `QUOTA_SCALE`. An expedition from a save kept the scale it began with.
+    pub(super) fn renew_campaign(&mut self) {
+        self.campaign = new_expedition();
+        self.quota_scale = self.next_quota_scale;
+    }
+
+    /// The start of the stop `plan` describes: a fresh belt, the mothership on
+    /// station, holds empty and the window open.
+    pub(super) fn set_up_stop(&mut self, plan: StagePlan) {
         let seed = self.seed;
         self.seed = self.seed.wrapping_add(1);
 
+        self.clear_space();
         let rocks = field::generate(seed);
         self.landmarks = field::landmarks(seed, &rocks);
         self.rocks = Rocks::new(rocks::swarm_around(&rocks));
@@ -95,38 +113,58 @@ impl World {
             let id = self.allocate_id();
             self.rocks.add_parent(id, rocks::parent_from(id, rock, &mut spin));
         }
+
+        self.lay_water_line(&plan);
+        self.mission = Mission::new(BurnWindow::new(plan));
+        self.start_vote.clear();
+        self.renew_vote.clear();
+        // A Meridian that comes late finds the swarm already wider.
+        self.spread_belt(self.mission.window.spread());
+        self.berth_tugs();
+        self.ready_systems(seed);
+        self.campaign_changed();
+    }
+
+    /// The water line for the stop `plan` describes: every drone in its cell,
+    /// no face cracked, and in the tanks what the Meridian arrives with.
+    pub(super) fn lay_water_line(&mut self, plan: &StagePlan) {
+        let config = HarvestConfig::for_plan(plan, self.quota_scale);
+        self.harvest = Harvest::new(config, self.mothership.to_world(DRONE_SADDLES[0]));
+        self.harvest_sent = None;
+    }
+
+    /// Leaves nothing around the mothership, which rests at the origin. The
+    /// client gets the emptied field, or the next one if it follows at once.
+    pub(super) fn clear_space(&mut self) {
+        self.rocks = Rocks::new(rocks::swarm_around(&[]));
+        self.landmarks.clear();
         self.events.clear();
         self.changed.clear();
+        self.drop_scans();
+        self.field_reset = true;
 
         let ms = &mut self.mothership;
         ms.position = DVec3::ZERO;
         ms.velocity = DVec3::ZERO;
         ms.orientation = DQuat::IDENTITY;
         ms.throttle = 0.0;
+    }
 
-        self.mission = Mission::new(open_window(&mut self.campaign, self.quota_scale));
-        let water_line = HarvestConfig::for_plan(self.mission.window.plan(), self.quota_scale);
-        self.harvest = Harvest::new(water_line, self.mothership.to_world(DRONE_SADDLES[0]));
-        self.harvest_sent = None;
-        // A Meridian that comes late finds the swarm already wider.
-        self.spread_belt(self.mission.window.spread());
-
+    /// Both tugs in their berths, empty, fuelled and fitted out.
+    pub(super) fn berth_tugs(&mut self) {
+        self.fit_out();
         for ship in self.ships.values_mut() {
             ship.cargo = Tonnes::default();
             ship.deck.clear();
             ship.haul = Tonnes::default();
-            ship.propellant = PROPELLANT_CAPACITY;
+            ship.fill_tanks();
             ship.delivered = Tonnes::default();
             ship.thrust = DVec3::ZERO;
             ship.boost = false;
             ship.throttle = 0.0;
             ship.dock = Dock::Docked;
         }
-        self.ready_systems(seed);
         self.carry_docked_ships();
-        if self.players.is_empty() {
-            self.empty_for = Some(0.0);
-        }
     }
 
     /// Starts the burn, with every tug stowed.
@@ -135,10 +173,14 @@ impl World {
         self.mission.timer = Some(DEPART_TIME);
     }
 
-    /// Runs the burn window on station, then the departure's clock and drive.
+    /// Runs the burn window on station, then the departure's clock and drive,
+    /// then the shop.
     pub(super) fn advance_mission(&mut self, dt: f64) {
         if self.mission.on_station() {
             self.work_window(dt);
+        }
+        if matches!(self.mission.phase, MissionPhase::OnStation | MissionPhase::Shop) {
+            self.count_votes(dt);
             return;
         }
         let m = &mut self.mission;
@@ -164,7 +206,7 @@ impl World {
             m.phase = MissionPhase::Complete;
             m.timer = Some(COMPLETE_TIME);
         } else {
-            self.start_stop();
+            self.open_shop();
         }
     }
 }
@@ -218,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vote_to_leave_burns_out_of_the_belt_and_opens_the_next_stop() {
+    fn a_vote_to_leave_burns_out_of_the_belt_to_the_shop_and_then_the_next_stop() {
         let mut world = world();
         world.add_player(P1);
         world.add_player(P2);
@@ -242,6 +284,16 @@ mod tests {
         assert!(ship(&world, P1).position.distance(berth) < 1e-9, "carried along in its berth");
 
         steps(&mut world, COMPLETE_TIME + 0.1);
+        assert_eq!(world.mission.phase, MissionPhase::Shop);
+        assert!(world.mission.departure.is_some(), "the crew can still look back at the last stop");
+        assert!(world.take_field_reset() && world.rocks.parents().next().is_none(), "the belt is far behind");
+        assert_eq!(dock_phase(&world, P1), DockPhase::Docked);
+        assert!(!world.launch(P1), "nobody launches on the leg");
+        steps(&mut world, 30.0);
+        assert_eq!((world.mission.phase, world.mission.window.day()), (MissionPhase::Shop, 0.0), "the shop waits");
+
+        assert!(world.vote_start(P1, true) && world.vote_start(P2, true));
+        world.step(DT);
         assert_eq!(world.mission.phase, MissionPhase::OnStation);
         assert!(world.mission.departure.is_none());
         assert!(world.take_field_reset(), "a new stop sends a new field");
@@ -278,34 +330,43 @@ mod tests {
     }
 
     #[test]
-    fn an_abandoned_expedition_starts_over() {
+    fn an_empty_server_stands_still_and_keeps_the_expedition() {
         let mut world = world();
         world.add_player(P1);
-        steps(&mut world, 1.0);
+        ready_to_leave(&mut world);
+        steps(&mut world, 5.0);
+        world.propose_wait(P1, 3.0);
+        world.step(DT);
         world.remove_player(P1);
-        world.take_field_reset();
+        steps(&mut world, EMPTY_PAUSE_TIME + 1.0);
+        let (elapsed, held, campaign) = (world.mission.elapsed, world.held(), world.campaign.clone());
+        steps(&mut world, 600.0);
+        assert_eq!((world.mission.elapsed, world.held()), (elapsed, held));
+        assert_eq!(world.campaign, campaign, "ten minutes alone change nothing");
 
-        steps(&mut world, EMPTY_RESET_TIME - 1.0);
-        assert!(!world.take_field_reset(), "too early");
-        steps(&mut world, 2.0);
-        assert!(world.take_field_reset());
-        assert_eq!(world.mission.elapsed, 0.0);
-
-        steps(&mut world, EMPTY_RESET_TIME + 1.0);
-        assert!(!world.take_field_reset(), "an untouched expedition isn't reset again");
+        world.add_player(P2);
+        steps(&mut world, 1.0);
+        assert!(world.mission.elapsed > elapsed, "the stop goes on when someone joins");
+        assert!(world.mission.window.day() > 3.0, "on the day it had reached");
     }
 
     #[test]
-    fn an_expedition_abandoned_between_stops_starts_over_too() {
+    fn a_crew_that_drops_out_during_the_burn_comes_back_to_the_shop() {
         let mut world = world();
         world.add_player(P1);
         ready_to_leave(&mut world);
         world.vote_leave(P1, true);
         world.step(DT);
         world.remove_player(P1);
-        steps(&mut world, DEPART_TIME + COMPLETE_TIME + 1.0);
-        assert_eq!(world.campaign.ledger().history.len(), 2, "the Meridian arrives without them");
-        steps(&mut world, EMPTY_RESET_TIME + 1.0);
-        assert_eq!(world.campaign.ledger().history.len(), 1);
+        steps(&mut world, 600.0);
+        assert_eq!(world.mission.phase, MissionPhase::Shop);
+        assert_eq!(world.campaign.ledger().history.len(), 1, "the next stop waits for a crew");
+        world.add_player(P1);
+        world.step(DT);
+        assert_eq!(world.mission.phase, MissionPhase::Shop);
+        assert!(world.vote_start(P1, true));
+        world.step(DT);
+        assert!(world.mission.on_station());
+        assert_eq!(world.campaign.ledger().history.len(), 2);
     }
 }

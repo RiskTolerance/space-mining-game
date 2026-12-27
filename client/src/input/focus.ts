@@ -48,6 +48,14 @@ export class InputFocus<P extends string = string> {
     });
   }
 
+  /** Opens `panel` behind the open ones, for a panel that comes up by itself. */
+  openBehind(panel: P): void {
+    if (this.panels.includes(panel)) return;
+    this.change(() => {
+      this.panels = [panel, ...this.panels];
+    });
+  }
+
   closePanel(panel: P): void {
     if (!this.panels.includes(panel)) return;
     this.change(() => {

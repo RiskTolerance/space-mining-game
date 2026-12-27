@@ -1,10 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
+  import type { ballot as ballotOf } from "../game/board";
+  import Ballot from "./Ballot.svelte";
+
   interface Props {
     title: string;
     /** Each connected player, whether they voted for this, and whether they are idle. */
-    ballot: readonly { id: number; name: string; voted: boolean; idle: boolean }[];
+    ballot: ReturnType<typeof ballotOf>;
     /** Why nobody can vote for this now; empty when the vote is open. */
     holds: readonly string[];
     /** The player has voted for this, which they can take back whatever holds it. */
@@ -28,17 +31,7 @@
     {@render children()}
   </div>
 
-  <ul class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label="Votes: {title}">
-    {#each ballot as player (player.id)}
-      <li class={player.voted ? "text-ink" : "text-faint"}>
-        <span class={["font-mono", player.voted && "text-accent"]} aria-hidden="true"
-          >{player.voted ? "■" : "□"}</span
-        >
-        {player.name}{#if player.idle}<span class="ml-1 text-faint">· idle, skipped</span>{/if}
-        <span class="sr-only">{player.voted ? "voted for this" : "has not voted for this"}</span>
-      </li>
-    {/each}
-  </ul>
+  <div class="mt-3"><Ballot label="Votes: {title}" players={ballot} /></div>
 
   {#if holds.length > 0}
     <ul class="mt-2.5 border-t border-line pt-2 text-xs leading-relaxed text-caution">

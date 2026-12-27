@@ -309,7 +309,7 @@ impl Head {
     /// staying within √2 of its size: z_R, widened by adaptive focus. This is
     /// the focal band the pilot holds.
     pub fn focal_depth(&self, spot: f64, focus: f64) -> f64 {
-        self.rayleigh(self.waist(spot, focus)) / (1.0 - self.tracking())
+        self.rayleigh(self.waist(spot, focus)) * self.focal_scale()
     }
 
     fn tracking(&self) -> f64 {
@@ -335,7 +335,39 @@ impl Head {
     /// The material's charge window with this head: surface ΔT, K.
     pub fn window(&self, material: Material) -> (f64, f64) {
         let (lo, hi) = material.spec().window;
-        (lo, if self.pulsed { hi * PULSED_WINDOW } else { hi })
+        (lo, hi * self.window_scale())
+    }
+
+    /// Seconds of full beam to cut a block of `tonnes` free, mid-window, with
+    /// no cracks to help.
+    pub fn cut_time(&self, material: Material, tonnes: f64) -> f64 {
+        let spec = material.spec();
+        spec.cut_energy * tonnes / (spec.absorptance[self.laser.index()] * self.power * CUT_RATE_BEND)
+    }
+
+    /// Share of an ice block that stays whole as this head frees it.
+    pub fn ice_yield(&self) -> f64 {
+        if self.laser == Laser::Ytterbium { SHATTER_YIELD } else { 1.0 }
+    }
+
+    /// Waste heat for each watt of beam, W.
+    pub fn waste_per_watt(&self) -> f64 {
+        1.0 / self.laser.efficiency() - 1.0
+    }
+
+    /// The top of the charge window as a multiple of a continuous beam's.
+    pub fn window_scale(&self) -> f64 {
+        if self.pulsed { PULSED_WINDOW } else { 1.0 }
+    }
+
+    /// The beam's push on metal as a multiple of a continuous beam's.
+    pub fn metal_push(&self) -> f64 {
+        if self.pulsed { PULSED_METAL_PUSH } else { 1.0 }
+    }
+
+    /// How much wider adaptive focus makes the focal band.
+    pub fn focal_scale(&self) -> f64 {
+        1.0 / (1.0 - self.tracking())
     }
 
     /// Whether some focus and sweep put the charge in the window at
@@ -1090,7 +1122,14 @@ pub struct Readout {
 /// One tug's cutter: the head fitted, the seat's controls, and the job under way.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cutter {
+    /// The head on the beam now. Each job fits the one its material absorbs
+    /// best ([`Cutter::head_for`]).
     pub head: Head,
+    /// The head the tug always has.
+    stock: Head,
+    /// Other lasers in the rack, which take the stock head's place on the
+    /// same optics, at the same power.
+    rack: Vec<Laser>,
     /// The auto-cutter is covering the seat (solo).
     pub auto: bool,
     /// The auto-cutter is letting the heat sink cool (see [`AUTO_HOLD_HEAT`]).
@@ -1108,6 +1147,8 @@ impl Cutter {
     pub fn new(head: Head) -> Self {
         Self {
             head,
+            stock: head,
+            rack: Vec::new(),
             auto: false,
             cooling: false,
             controls: Controls::default(),
@@ -1116,6 +1157,26 @@ impl Cutter {
             spikes_due: 0.0,
             readout: Readout::default(),
         }
+    }
+
+    /// Fits the campaign's upgrades: the tug's own head, and the other lasers
+    /// in its rack.
+    pub fn fit_out(&mut self, stock: Head, rack: Vec<Laser>) {
+        (self.head, self.stock, self.rack) = (stock, stock, rack);
+        self.set_controls(self.controls);
+    }
+
+    /// The head a job on `material` runs on: the one whose light it absorbs
+    /// best, or the stock one where they tie.
+    pub fn head_for(&self, material: Material) -> Head {
+        let absorbs = |laser: Laser| material.spec().absorptance[laser.index()];
+        let laser = self.rack.iter().fold(
+            self.stock.laser,
+            |best, &laser| {
+                if absorbs(laser) > absorbs(best) { laser } else { best }
+            },
+        );
+        Head { laser, ..self.stock }
     }
 
     pub fn controls(&self) -> &Controls {
@@ -1165,9 +1226,10 @@ impl Cutter {
     /// this kit can do it, and blocks to choose from.
     pub fn scan(&self, face: &Face) -> Scan {
         let spec = face.material.spec();
-        let band = self.head.band(face.material);
+        let head = self.head_for(face.material);
+        let band = head.band(face.material);
         let middle = (band.0 + band.1) / 2.0;
-        let ready = band.0 <= band.1 && self.head.can_reach_window(face.material, middle);
+        let ready = band.0 <= band.1 && head.can_reach_window(face.material, middle);
         let mut rng = Rng::new(face.seed.wrapping_add(1));
         let blocks = (0..CANDIDATE_BLOCKS)
             .map(|_| {
@@ -1187,7 +1249,7 @@ impl Cutter {
             .collect();
         Scan {
             material: face.material,
-            resistance: spec.effusivity / spec.absorptance[self.head.laser.index()],
+            resistance: spec.effusivity / spec.absorptance[head.laser.index()],
             crack_density: face.crack_density,
             instability: face.instability,
             grade: face.grade,
@@ -1201,6 +1263,7 @@ impl Cutter {
     /// with stretches along cracks at `CRACK_WORK_SHARE`. Veins make the block
     /// richer, slower to cut and pull the band in to the metal cliff.
     pub fn plan(&self, material: Material, tonnes: f64, grade: f64, mut segments: Vec<Segment>) -> BlockPlan {
+        let head = self.head_for(material);
         let length: f64 = segments.iter().map(|s| s.length).sum();
         let per_metre = if length > 0.0 { material.spec().cut_energy * tonnes / length } else { 0.0 };
         let (mut veins, mut estimate) = (0.0, 0.0);
@@ -1210,12 +1273,12 @@ impl Cutter {
             if s.grain {
                 veins += s.length;
             }
-            let absorbed = under.spec().absorptance[self.head.laser.index()] * self.head.power;
+            let absorbed = under.spec().absorptance[head.laser.index()] * head.power;
             estimate += s.work / (absorbed * CUT_RATE_BEND);
         }
-        let mut band = self.head.band(material);
+        let mut band = head.band(material);
         if veins > 0.0 {
-            band.1 = band.1.min(self.head.clearing_reach());
+            band.1 = band.1.min(head.clearing_reach());
         }
         let grade = (grade + GRAIN_GRADE * veins / length.max(f64::EPSILON)).min(1.0);
         BlockPlan { material, tonnes, grade, segments, estimate, band }
@@ -1226,6 +1289,7 @@ impl Cutter {
         if plan.segments.is_empty() {
             return Err(Refusal::EmptyPlan);
         }
+        self.head = self.head_for(plan.material);
         self.job = Job::Kerf(Kerf {
             rock,
             plan,
@@ -1252,6 +1316,7 @@ impl Cutter {
         if face.material != Material::Ice {
             return Err(Refusal::WontCraze);
         }
+        self.head = self.head_for(Material::Ice);
         self.job = Job::Crazing(Crazing::new(rock, face));
         Ok(())
     }
@@ -1285,7 +1350,8 @@ impl Cutter {
     /// `rocks::Block::despin_aim`, so the aim it hands back in the
     /// [`BlockView`] doesn't overshoot.
     pub fn pulse_impulse(&self, material: Material, at: &Conditions) -> f64 {
-        push_force(&self.head, material, at.delivered(&self.head, self.head.power), Regime::Window) * PULSE_TIME
+        let head = self.head_for(material);
+        push_force(&head, material, at.delivered(&head, head.power), Regime::Window) * PULSE_TIME
     }
 
     /// Advances the job by `dt` seconds. `block` is the freed block's state
@@ -1375,12 +1441,12 @@ impl Cutter {
     /// head shattered ice (losing some of the block).
     fn release(&self, kerf: &Kerf, at: &Conditions) -> Event {
         let material = kerf.plan.material;
-        let shattered = material == Material::Ice && self.head.laser == Laser::Ytterbium;
+        let shattered = material == Material::Ice && self.head.ice_yield() < 1.0;
         let push = push_force(&self.head, material, at.delivered(&self.head, self.controls.power), Regime::Window);
         Event::BlockFreed {
             rock: kerf.rock,
             material,
-            tonnes: kerf.plan.tonnes * if shattered { SHATTER_YIELD } else { 1.0 },
+            tonnes: kerf.plan.tonnes * if shattered { self.head.ice_yield() } else { 1.0 },
             grade: kerf.plan.grade,
             at: at.target,
             direction: at.beam(),
@@ -1406,6 +1472,7 @@ impl Cutter {
             events.push(Event::OutOfReach { block: view.id });
             return Job::Idle;
         }
+        self.head = self.head_for(view.material);
         let spin = view.spin.length();
         let initial = *despin.initial.get_or_insert(spin);
         if spin <= DESPUN_SPIN {
@@ -1565,7 +1632,7 @@ impl Cutter {
         let spec = material.spec();
         let beam = at.capped(&self.head, self.controls.power);
         // Heat and fouling follow the cut onto the cut-rate bend.
-        let waste = beam * (1.0 / self.head.laser.efficiency() - 1.0) + beam * (1.0 - at.optics());
+        let waste = beam * self.head.waste_per_watt() + beam * (1.0 - at.optics());
         events.push(Event::WasteHeat { megajoules: waste * CUT_RATE_BEND * dt });
 
         let standoff = at.standoff();
@@ -1692,7 +1759,7 @@ fn push_force(head: &Head, material: Material, power: f64, regime: Regime) -> f6
     if regime.efficiency() <= 0.0 {
         return 0.0;
     }
-    let pulsed = if head.pulsed && spec.metal { PULSED_METAL_PUSH } else { 1.0 };
+    let pulsed = if spec.metal { head.metal_push() } else { 1.0 };
     let overdrive = if regime.overdriven() { OVERDRIVE_PUSH } else { 1.0 };
     spec.push[head.laser.index()] * pulsed * overdrive * power * CUT_RATE_BEND / 1000.0
 }
@@ -2314,6 +2381,57 @@ mod tests {
         assert_eq!(loose, skilled_loose, "both stop at the first share past 85%");
         let pace = skilled_time / auto_time;
         assert!((pace - AUTO_SPEED).abs() < 0.05, "pace {pace}: {skilled_time} s against {auto_time} s");
+    }
+
+    /// Every head the shop can put on a tug.
+    fn outfits() -> impl Iterator<Item = (Head, Vec<Laser>)> {
+        [0.15, 0.4, 1.0].into_iter().flat_map(|power| {
+            [false, true].into_iter().flat_map(move |pulsed| {
+                [vec![], vec![Laser::Thulium]].map(|rack| (Head { power, pulsed, ..Head::STOCK }, rack))
+            })
+        })
+    }
+
+    #[test]
+    fn each_job_fits_the_head_its_material_absorbs_best() {
+        let mut cutter = Cutter::new(Head::STOCK);
+        cutter.fit_out(Head { power: 0.4, ..Head::STOCK }, vec![Laser::Thulium]);
+        let start = |cutter: &mut Cutter, material| {
+            let face = face(material);
+            let plan = cutter.scan(&face).blocks.remove(0);
+            cutter.start_kerf(ROCK, &face, plan).unwrap();
+            cutter.head
+        };
+        for (material, laser) in [
+            (Material::Ice, Laser::Thulium),
+            (Material::NickelIron, Laser::Ytterbium),
+            (Material::PgmOre, Laser::Ytterbium),
+        ] {
+            assert_eq!(start(&mut cutter, material), Head { power: 0.4, laser, ..Head::STOCK }, "{material:?}");
+        }
+    }
+
+    #[test]
+    fn the_auto_cutter_holds_the_window_with_every_head_the_shop_sells() {
+        for (head, rack) in outfits() {
+            for material in [Material::Ice, Material::NickelIron, Material::PgmOre] {
+                let mut cutter = Cutter::new(Head::STOCK);
+                cutter.auto = true;
+                cutter.fit_out(head, rack.clone());
+                let face = face(material);
+                let scan = cutter.scan(&face);
+                assert_eq!(scan.kit, Verdict::Ready, "{head:?} on {material:?}");
+                let plan = scan.blocks[0].clone();
+                let standoff = (plan.band.0 + plan.band.1) / 2.0;
+                cutter.start_kerf(ROCK, &face, plan).unwrap();
+                let (_, events) = run(&mut cutter, &at(standoff), 600.0, |_| {});
+                let freed = events.iter().find_map(|e| match e {
+                    Event::BlockFreed { sloppiness, .. } => Some(*sloppiness),
+                    _ => None,
+                });
+                assert!(freed.is_some_and(|s| s < 1e-9), "{head:?}, {rack:?} on {material:?}: {freed:?}");
+            }
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { BoardState } from "../net/protocol/BoardState";
 import type { DepartureState } from "../net/protocol/DepartureState";
+import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
 import type { WaitPreview } from "../net/protocol/WaitPreview";
@@ -104,11 +104,18 @@ describe("the votes", () => {
   });
 
   it("are called out to docked crew, both sides of a disagreement at once", () => {
-    const board = { wait: 10, waitVotes: [12], leaveVotes: [11] } as unknown as BoardState;
-    expect(voteCall(board, PLAYERS, 11)).toBe("P2 voted to wait 10 days · You voted to leave");
-    expect(voteCall({ ...board, wait: null, waitVotes: [], leaveVotes: [] }, PLAYERS, 11)).toBe(
-      null,
+    const votes = (wait: number[], leave: number[], newExpedition: number[]) =>
+      ({
+        board: { wait: wait.length > 0 ? 10 : null, waitVotes: wait, leaveVotes: leave },
+        votes: { start: [], newExpedition, countHeld: null },
+      }) as unknown as MissionState;
+    expect(voteCall(votes([12], [11], []), PLAYERS, 11)).toBe(
+      "P2 voted to wait 10 days · You voted to leave · B to vote",
     );
+    expect(voteCall(votes([], [], [13]), PLAYERS, 11)).toBe(
+      "P3 voted for a new expedition · U to vote",
+    );
+    expect(voteCall(votes([], [], []), PLAYERS, 11)).toBe(null);
   });
 });
 
@@ -134,6 +141,7 @@ describe("what leaving means", () => {
     const line = { floor: 0, target: 0, held: 0, standing: "metTarget" as const };
     const leave: DepartureState = {
       reason: "voted",
+      researched: [],
       day: 10,
       waited: 10,
       shieldLoan: 75,
@@ -149,7 +157,7 @@ describe("what leaving means", () => {
         text: "75.0 t of water borrowed from the radiation shield, owed at the next stop",
         cost: true,
       },
-      { text: "Nickel-iron: 12.5 t to spare, kept for the next stop", cost: false },
+      { text: "Nickel-iron: 12.5 t to spare, for the shop or kept for the next stop", cost: false },
     ]);
     const again = [
       { ...line, line: "water" as const, surplus: 0, owed: 195 },

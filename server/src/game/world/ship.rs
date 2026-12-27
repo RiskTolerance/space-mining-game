@@ -14,18 +14,23 @@ use super::docking::Dock;
 use super::impacts::Strikes;
 use super::jets::Jets;
 use super::mining::{JobSite, ScanSite};
+use super::outfit::{Outfit, systems_fit};
 use super::upkeep::Strain;
+use crate::game::campaign::Loadout;
 use crate::game::cutter::{self, Cutter, Head};
-use crate::game::maintenance::{Director, Effects, Fit, ShipSystems};
+use crate::game::maintenance::{Director, Effects, ShipSystems};
 use crate::protocol::{Blocked, EntityId, PlayerId, Seat, ShipState, Tonnes};
 
-// Mass and propellant. Tugs burn hydrogen and oxygen made from mined water.
+// Mass and propellant, as the tugs leave Earth: upgrades change the first two
+// (`Outfit`). Tugs burn hydrogen and oxygen made from mined water.
 pub(super) const DRY_MASS: f64 = 27.0; // t
 pub(super) const PROPELLANT_CAPACITY: f64 = 18.0; // t
 pub(super) const CARGO_CAPACITY: f64 = 60.0; // t
 
 pub(super) struct Ship {
     pub(super) tug: u32,
+    /// What the shop's upgrades have made of the tug.
+    pub(super) outfit: Outfit,
     pub(super) pilot: Option<PlayerId>,
     pub(super) cutter: Option<PlayerId>,
     pub(super) position: DVec3,
@@ -91,9 +96,12 @@ pub(super) struct Ship {
 
 impl Ship {
     pub(super) fn new(tug: u32) -> Self {
-        let systems = ShipSystems::new(u64::from(tug), Fit::STOCK, Director::Random);
+        let loadout = Loadout::stock();
+        let outfit = Outfit::of(&loadout);
+        let systems = ShipSystems::new(u64::from(tug), systems_fit(&loadout), Director::Random);
         Self {
             tug,
+            outfit,
             pilot: None,
             cutter: None,
             position: DVec3::ZERO,
@@ -108,7 +116,7 @@ impl Ship {
             strikes: Strikes::default(),
             cargo: Tonnes::default(),
             deck: Deck::default(),
-            propellant: PROPELLANT_CAPACITY,
+            propellant: outfit.propellant_capacity,
             haul: Tonnes::default(),
             delivered: Tonnes::default(),
             laser: Cutter::new(Head::STOCK),
@@ -137,7 +145,7 @@ impl Ship {
 
     /// Hull, propellant and cargo, in tonnes.
     pub(super) fn mass(&self) -> f64 {
-        DRY_MASS + self.propellant + self.cargo.total()
+        self.outfit.dry_mass + self.propellant + self.cargo.total()
     }
 
     pub(super) fn seat(&self, seat: Seat) -> Option<PlayerId> {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { SETTLE_TIME } from "../game/deck";
 import { TugJets } from "../game/jets";
 import type { BoardState } from "../net/protocol/BoardState";
+import type { CampaignState } from "../net/protocol/CampaignState";
 import type { HarvestState } from "../net/protocol/HarvestState";
 import type { LeaveReason } from "../net/protocol/LeaveReason";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
@@ -58,6 +59,7 @@ function tug({ ship, ...rest }: Change = {}): Heard {
     seat: "pilot",
     rules: RULES,
     mission: MISSION,
+    campaign: null,
     harvest: null,
     meridianDrive: 0,
     throttle: 0,
@@ -99,6 +101,25 @@ describe("Ears", () => {
     // Nor for changing to another tug, or coming back after a lost connection.
     const other = tug({ ship: { id: 2 } });
     expect(heardIn(still(), [busy, other, null, busy])).toEqual([[], [], [], []]);
+  });
+
+  it("marks a bought upgrade and a started stop, and no other change in the shop", () => {
+    const shop = (bought: (number | null)[], votes: number[] = []) => ({
+      ...docked({
+        phase: "shop",
+        votes: { start: votes, newExpedition: [], countHeld: null },
+      }),
+      campaign: {
+        upgrades: bought.map((boughtBy) => ({ boughtBy })),
+      } as unknown as CampaignState,
+    });
+    const next = { ...shop([null, 0]), mission: docked().mission };
+    const ears = still();
+    // Joining a crew that owns an upgrade is no purchase.
+    expect(heardIn(ears, [shop([null, 1]), shop([null, 1], [1])])).toEqual([[], []]);
+    expect(heardIn(ears, [shop([0, 1]), shop([0, 1])])).toEqual([["toneBought"], []]);
+    // A new expedition owns nothing, which isn't a purchase either.
+    expect(heardIn(ears, [next, next])).toEqual([["toneStop"], []]);
   });
 
   it("falls silent when nobody is aboard", () => {
