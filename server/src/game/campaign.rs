@@ -1013,7 +1013,7 @@ pub struct Loadout {
     /// Beam power. The stock diodes shed about 1.2 W of waste heat per W of beam.
     pub cutter_power_kw: f64,
     /// The cutter's `Head::diodes`. A save from before the 400 kW cutter had
-    /// diodes of its own holds none.
+    /// diodes of its own holds none, and `Campaign::of_this_version` adds them.
     #[serde(default = "stock_diodes")]
     pub diodes: f64,
     pub head_2um: bool,
@@ -2445,8 +2445,12 @@ impl Campaign {
     }
 
     /// The campaign, if this version of the game saved it.
-    pub fn of_this_version(self) -> Result<Self, CampaignError> {
+    pub fn of_this_version(mut self) -> Result<Self, CampaignError> {
         if self.version == SAVE_VERSION {
+            // Upgrades are bought between stages, so a stage under way flies on every one owned.
+            if let Some(plan) = &mut self.active {
+                plan.loadout.diodes = Loadout::with(&self.owned, &BTreeSet::new(), &Lines::ZERO).diodes;
+            }
             Ok(self)
         } else {
             Err(CampaignError::BadSave(format!("version {}, expected {SAVE_VERSION}", self.version)))
@@ -3397,6 +3401,19 @@ mod tests {
         let wrong_version = json.replacen(&format!("\"version\":{SAVE_VERSION}"), "\"version\":999", 1);
         assert!(matches!(Campaign::from_json(&wrong_version), Err(CampaignError::BadSave(_))));
         assert!(matches!(Campaign::from_json("{\"phase\":"), Err(CampaignError::BadSave(_))));
+    }
+
+    #[test]
+    fn a_stage_saved_before_the_cutter_had_diodes_gets_them_on_loading() {
+        let mut c = Campaign::new();
+        c.begin_stage().unwrap();
+        c.owned.insert(UpgradeId::Cutter400);
+        c.active.as_mut().unwrap().loadout = Loadout::having(&[UpgradeId::Cutter400]);
+        let mut old: serde_json::Value = serde_json::from_str(&c.to_json()).unwrap();
+        old["active"]["loadout"].as_object_mut().unwrap().remove("diodes").expect("a save holds the diodes");
+        let loaded = Campaign::from_json(&old.to_string()).unwrap();
+        assert_eq!(loaded.loadout().diodes, COOL_DIODES);
+        assert_eq!(loaded, c);
     }
 
     /// The research queue the briefings point at: machining for the mid
