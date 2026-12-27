@@ -128,7 +128,7 @@ The rules never touch the campaign's ledger. The world fills a `RepairStock` wit
 
 **Fairness.** No random fault comes until the tug has been out for four minutes and everyone at work aboard has flown for four. A solo crew has one fault open at a time, and a pair at most one major and one minor. The director plants only faults the crew can answer with what is left aboard, and never two that lock each other out. No fault destroys a tug.
 
-**On screen.** **R** opens the systems panel. The five lights sit at the top of the HUD, with the two worst warnings spelled out as far as the sensors know. In the panel, **0** is the overview and **1–5** are the systems, **O** reads the other tug, **C** gives or takes the auto-cutter's beam, and each switch shows its own key. The side of the panel lists the steps for the worst alert, and keeps them up while the search is under way. The overview carries the bay's job board while alongside.
+**On screen.** **M** opens the systems panel, and closes it again. The five lights sit at the top of the HUD, with the two worst warnings spelled out as far as the sensors know. In the panel, **0** is the overview and **1–5** are the systems, **O** reads the other tug, **C** gives or takes the auto-cutter's beam, and each switch shows its own key. The side of the panel lists the steps for the worst alert, and keeps them up while the search is under way. The overview carries the bay's job board while alongside.
 
 **In the ears.** The alarms, breakers, valves, hatches, pumps, window work and hull probe each have a sound; see [Sound](../sound.md).
 

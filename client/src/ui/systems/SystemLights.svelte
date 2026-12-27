@@ -50,7 +50,7 @@
         </p>
       {/if}
       <p class="mt-0.5 text-xs text-dim">
-        <kbd class="mr-0.5 border border-faint px-1 font-mono text-[10px]">R</kbd> systems, then
+        <kbd class="mr-0.5 border border-faint px-1 font-mono text-[10px]">M</kbd> systems, then
         <kbd class="mr-0.5 border border-faint px-1 font-mono text-[10px]"
           >{SYSTEMS.indexOf(worst.system) + 1}</kbd
         >

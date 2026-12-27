@@ -243,8 +243,8 @@ impl World {
                     value: "needs an overhaul".into(),
                     detail: match short {
                         0 => bus.into(),
-                        1 => format!("{bus}; another repair is short of parts, and R shows which"),
-                        _ => format!("{bus}; {short} other repairs are short of parts, and R shows which"),
+                        1 => format!("{bus}; another repair is short of parts, and M shows which"),
+                        _ => format!("{bus}; {short} other repairs are short of parts, and M shows which"),
                     },
                     caution: true,
                 });

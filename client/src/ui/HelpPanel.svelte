@@ -34,7 +34,7 @@
   const BOARD: Control = { keys: ["B"], action: "departure board · wait or leave" };
   const SHOP: Control = { keys: ["U"], action: "shop · research · spare parts" };
   const CUT: Control[] = [
-    { keys: ["F"], action: "scan the rock you look at" },
+    { keys: ["V"], action: "scan the rock you look at" },
     { keys: ["1 2 3"], action: "cut a block" },
     { keys: ["4"], action: "craze an ice face · call it done" },
     { keys: ["Space"], action: "fire the beam · despin pulses" },
@@ -54,7 +54,7 @@
     cutter: { keys: ["Tab"], action: "switch seat · to fly" },
   };
   const CREW: Control[] = [
-    { keys: ["R"], action: "tug systems · repairs" },
+    { keys: ["M"], action: "tug systems · repairs" },
     { keys: ["T"], action: "change tug · at the Meridian" },
     { keys: ["Esc"], action: "free the mouse · settings" },
     { keys: ["`"], action: "debug" },

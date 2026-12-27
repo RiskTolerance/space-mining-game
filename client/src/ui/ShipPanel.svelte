@@ -127,7 +127,7 @@
     }
     if (target?.inRange && target.inArc) {
       return cutter
-        ? { text: "In reach · F to scan the face", tone: "ready" }
+        ? { text: "In reach · V to scan the face", tone: "ready" }
         : { text: "In reach · hold the tug here while your cutter scans", tone: "idle" };
     }
     if (target?.inRange) {

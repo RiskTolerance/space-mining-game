@@ -81,7 +81,7 @@
 
   function onkeydown(e: KeyboardEvent) {
     const key = panelKey(e);
-    if (key === "KeyR") close();
+    if (key === "KeyM") close();
     else if (key === "KeyO") patch();
     else if (key === "KeyC") toggleAuto();
     else if (key?.startsWith("Digit")) {

@@ -70,7 +70,7 @@ Stage 2's water target is 19.6 kt on day 0, rising to 30.7 kt at the 60-day clos
 
 **A stop, from the first face to the burn.** The Meridian arrives with 3 kt of water, a floor of 9.6 kt and a target of 19.6 kt that rises every day.
 
-1. A tug holds station 35–90 m off an ice rock, on a side the rock is slow to turn away. The cutter scans the face (**F**) and picks crazing with **4**. In a tug with one player, the auto-cutter crazes the face the pilot scanned.
+1. A tug holds station 35–90 m off an ice rock, on a side the rock is slow to turn away. The cutter scans the face (**V**) and picks crazing with **4**. In a tug with one player, the auto-cutter crazes the face the pilot scanned.
 2. The beam works a grid of 8 × 8 cells. Heating every other cell cracks the ice between hot and cold, so a checkerboard loosens the whole face. From 75% loose the cutter can call the face done with **4** again. Crazing on is worth up to a third more ice, and overheating a gas pocket costs 5%.
 3. The cracked face goes to the drones. The eight of them leave their cells under the Meridian's keel, fly out at 0.25 m/s, scoop 15 t each, fly home, and hand the bag over on one of the two saddles by the ice gantry. A face 650 m out is 43 minutes away at that pace, so the first bag lands about two hours after the first face cracks: longer than a whole stop. Before the first wait a crew sees the drones leave, fly and perhaps scoop. A wait ends with the drones wherever their trips have got to, so after one the crew sees them load, fly home and unload too.
 4. The crew docks and waits. The departure board gives, for every length of wait, the water aboard at the end of it, each face's share and the day the last face runs dry.
