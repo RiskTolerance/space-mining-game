@@ -7,8 +7,11 @@ export const CATCH_NEAR = 40;
 /** How a readout should look: fine, needs a hand soon, or nothing to say. */
 export type Tone = "ok" | "caution" | "idle";
 
-/** Why the beam is off its spot, as the seat that can fix it should hear it. */
-export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
+/**
+ * Why the beam is off its spot, as the seat that can fix it should hear it. `alone` is for a player in
+ * the cutter's seat with nobody in the pilot's, where the cutter's words don't fit.
+ */
+export const BLOCKED: Record<Blocked, { pilot: string; cutter: string; alone?: string }> = {
   faceTurnedAway: {
     pilot: "The face has turned away · follow it round",
     cutter: "The face has turned away · it comes round again",
@@ -16,10 +19,12 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
   outOfRange: {
     pilot: "Spot out of reach · close in",
     cutter: "Spot out of reach · your pilot closes in",
+    alone: `Spot out of reach · ${keyLabel("switchSeat")} to fly closer`,
   },
   outOfArc: {
     pilot: `The face is behind the beam director · look at it and tap ${keyLabel("ahead")}`,
     cutter: "The face is behind the beam director · your pilot turns the nose",
+    alone: `The face is behind the beam director · ${keyLabel("switchSeat")} to fly`,
   },
   rockSpent: { pilot: "Nothing left to cut here", cutter: "Nothing left to cut here" },
   faceCracked: {
@@ -29,6 +34,7 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
   unsteady: {
     pilot: "Boosting · the beam is paused",
     cutter: "Your pilot is boosting · the beam is paused",
+    alone: "Boosting · the beam is paused",
   },
   cooling: {
     pilot: "Heat sink hot · the auto-cutter waits",

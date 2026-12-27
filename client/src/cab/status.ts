@@ -2,6 +2,7 @@ import { voteCall } from "../game/board";
 import { dronesIdle } from "../game/harvest";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
 import { keyLabel } from "../input/key-map";
+import type { Blocked } from "../net/protocol/Blocked";
 import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
@@ -34,6 +35,13 @@ function repairOf({ s: { systems } }: CabData): Status | null {
   };
 }
 
+/** Why the beam is paused, and what whoever reads it can do. */
+function blockedText(blocked: Blocked, flies: boolean, alone: boolean): string {
+  const words = BLOCKED[blocked];
+  if (flies) return words.pilot;
+  return alone ? (words.alone ?? words.cutter) : words.cutter;
+}
+
 /** The one line on `seat`'s Main screen that tells its crew what to do next. */
 export function statusOf(data: CabData, seat: Seat): Status {
   const { s, ship, target, approach, tasks } = data;
@@ -43,6 +51,8 @@ export function statusOf(data: CabData, seat: Seat): Status {
   const flies = seat === "pilot";
   const pilot = flies || lone;
   const cutter = !flies || lone;
+  /** The cutter's Main with one player aboard: the line can't send a pilot who isn't there. */
+  const alone = lone && !flies;
   if (ship.dock === "docked") {
     const phase = s.mission?.phase;
     if (phase === "departing" || phase === "complete") {
@@ -76,13 +86,13 @@ export function statusOf(data: CabData, seat: Seat): Status {
   // Whoever has the beam on a job keeps that job's line.
   if (repair && (c.mode === "idle" || !cutter)) return repair;
   if (c.mode === "kerf") {
-    if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "caution" };
+    if (c.blocked) return { text: blockedText(c.blocked, flies, alone), tone: "caution" };
     if (!cutter) return { text: "Your cutter is cutting · hold the tug here", tone: "ink" };
     const auto = c.auto ? "The auto-cutter holds the window" : REGIME[c.regime].cue;
     return { text: auto, tone: c.regime === "window" ? "ink" : "caution" };
   }
   if (c.mode === "crazing") {
-    if (c.blocked) return { text: BLOCKED[c.blocked][flies ? "pilot" : "cutter"], tone: "caution" };
+    if (c.blocked) return { text: blockedText(c.blocked, flies, alone), tone: "caution" };
     if (!cutter) return { text: "Your cutter crazes the face · hold the tug here", tone: "ink" };
     if (c.progress >= (rules?.minLoose ?? 1)) {
       return {
@@ -103,7 +113,9 @@ export function statusOf(data: CabData, seat: Seat): Status {
       return {
         text: flies
           ? "Block spins along the beam · fly round it"
-          : "Block spins along the beam · your pilot moves",
+          : alone
+            ? `Block spins along the beam · ${keyLabel("switchSeat")} to fly round`
+            : "Block spins along the beam · your pilot moves",
         tone: "caution",
       };
     }
@@ -165,14 +177,16 @@ export function statusOf(data: CabData, seat: Seat): Status {
       return {
         text: flies
           ? `${name} is behind the beam's arc · look at the rock and tap ${keyLabel("ahead")}`
-          : `${name} is behind the beam's arc · your pilot turns the nose`,
+          : alone
+            ? `${name} is behind the beam's arc · ${keyLabel("switchSeat")} to fly`
+            : `${name} is behind the beam's arc · your pilot turns the nose`,
         tone: "ink",
       };
     }
     const left = `${name} · ${formatTonnes(target.asteroid.remaining)} t`;
     const range = `${Math.round(target.reach)} m`;
     return {
-      text: flies
+      text: pilot
         ? `${left} · close to ${range} to scan`
         : `${left} · your pilot closes to ${range}`,
       tone: "ink",
