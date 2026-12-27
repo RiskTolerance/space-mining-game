@@ -17,12 +17,14 @@ import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./gam
 import { JetWorks } from "./game/jets";
 import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
-import { findRocks, type Target } from "./game/targeting";
+import { findRocks, type Rocks } from "./game/targeting";
 import { workOf } from "./game/watch";
+import { wayRound } from "./game/way-round";
 import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
+import type { EntityId } from "./net/protocol/EntityId";
 import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
@@ -143,8 +145,8 @@ if (import.meta.env.DEV) {
 }
 
 let lastHudAt = -Infinity;
-/** The target as of the last frame. */
-let lastTarget: Target | null = null;
+/** The rocks as of the last frame. */
+let rocks: Rocks = { target: null, scanned: null, prospect: null };
 const _sight = new Vector3();
 
 view.start((dt, now) => {
@@ -166,7 +168,7 @@ view.start((dt, now) => {
   const { me, ownShip } = s;
   const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);
   const eye = me ? view.cab.eye(me.seat) : _sight.set(0, 0, 0);
-  const work = workOf(s, session.field, lastTarget);
+  const work = workOf(s, session.field, rocks.target);
   head.update(dt, s, session, controls.intent, pointer.take(), meetsCab, eye, work);
   display.look(me?.seat ?? null, _sight.set(0, 0, -1).applyQuaternion(head.look.head));
   if (ui.onCab !== display.onCab) ui.onCab = display.onCab;
@@ -195,11 +197,10 @@ view.start((dt, now) => {
   );
   cab.update(s, pointer.locked, pointer.cursor);
 
-  const rocks = findRocks(s, session.field, head.course, (rock, from) =>
-    view.rock(rock)?.surface(from),
-  );
+  const surface = (rock: EntityId, from: Vector3) => view.rock(rock)?.surface(from);
+  const nearest = rocks.prospect?.asteroid.id ?? null;
+  rocks = findRocks(s, session.field, head.course, surface, nearest);
   const { target } = rocks;
-  lastTarget = target;
   for (const action of [...controls.takeActions(), ...ui.takeActions()]) {
     actions.perform(action, s, target);
   }
@@ -208,7 +209,9 @@ view.start((dt, now) => {
   const notches = pointer.takeNotches();
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
-  display.update(s, rocks, ui.hud.harvest, head.course.direction, dt, now);
+  const way = head.course.direction;
+  const round = wayRound(s, rocks.scanned, session.field, way, session.tickSeconds, surface);
+  display.update(s, rocks, round, ui.hud.harvest, way, dt, now);
   for (const { ship, key } of switchWatch.worked(s.ships)) {
     cab.pushKey(ship, key, ship === s.myShip?.id);
   }
@@ -219,7 +222,8 @@ view.start((dt, now) => {
   audio.update(hear(s, ownJets, head.look.yaw, target, session.upkeep.at(now)), events, dt);
 
   const dock = dockPoint(s);
-  ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)), (x, y) => {
+  const marks = markerInput(s, rocks, dock, faceMarks(s, session));
+  ui.markers = buildMarkers(view, marks, (x, y) => {
     const { innerWidth: w, innerHeight: h } = window;
     return meetsCab(view.cab.sight((x / w) * 2 - 1, 1 - (y / h) * 2, _sight));
   });

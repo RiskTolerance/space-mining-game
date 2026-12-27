@@ -10,7 +10,8 @@ import { crewLabel } from "./crew";
 import { held } from "./dock";
 import { facePoint, harvestView } from "./harvest";
 import type { Session, Situation } from "./session";
-import type { Target } from "./targeting";
+import { errandOf } from "./errand";
+import type { Rocks } from "./targeting";
 
 /**
  * How squarely a tug has to be in front of the bay for its berth to be the
@@ -71,7 +72,7 @@ export function faceMarks({ frame, flying }: Situation, session: Session): FaceM
 /** What the marker layer points at this frame, in world coordinates (`buildMarkers` projects it). */
 export function markerInput(
   s: Situation,
-  target: Target | null,
+  { target, prospect }: Pick<Rocks, "target" | "prospect">,
   dock: DockPoint | null,
   faces: readonly FaceMark[],
 ): MarkerInput {
@@ -85,6 +86,7 @@ export function markerInput(
   const blockState = blockId !== null ? frame?.blocks.find((b) => b.id === blockId) : undefined;
   const watched = near?.block === blockId ? near : null;
   const working = cutting?.mode === "kerf" || cutting?.mode === "crazing";
+  const errand = errandOf(s, { target, prospect }, dock?.distance ?? null);
   return {
     target,
     scanned: s.scan?.rock ?? null,
@@ -130,7 +132,8 @@ export function markerInput(
         ? new Vector3().fromArray(cutting.aim).add(blockEntity.position)
         : null,
     dock: flying ? dock : null,
-    dockUrgent: s.hauling,
+    dockUrgent: s.hauling || errand === "home",
+    prospect: errand === "rock" ? prospect : null,
     faces: flying ? faces : [],
     tugs: ships
       .filter((ship) => ship.id !== ownShipId && !held(ship.dock))

@@ -1,4 +1,4 @@
-import type { Vector3 } from "three";
+import { Vector3 } from "three";
 
 import { besideReadouts, clearOfReadouts, visorScaleOver } from "../cab/visor-layout";
 import { tugName } from "../game/crew";
@@ -10,7 +10,7 @@ import type { DockPhase } from "../net/protocol/DockPhase";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { Resource } from "../net/protocol/Resource";
 import type { ScreenPoint, View } from "../render/view";
-import { FACE, URGENT, WAYPOINT } from "./marks";
+import { FACE, PROSPECT, URGENT, WAYPOINT } from "./marks";
 import type { CatchCheck, MarkerView } from "./state.svelte";
 
 /** A cracked ice face to mark: its middle, and the middle of its rock (world). */
@@ -48,8 +48,10 @@ export interface MarkerInput {
    * berth once it's in front of the bay. `distance` is to the berth, m.
    */
   dock: { phase: DockPhase; position: Vector3; distance: number } | null;
-  /** Make the dock marker loud: hold full, or the crew is recalled. */
+  /** Make the dock marker loud: the hold is full, or home is the nearest place worth flying to. */
   dockUrgent: boolean;
+  /** The nearest rock worth cutting, while the crew has nothing at hand. */
+  prospect: Target | null;
   faces: readonly FaceMark[];
   /** Other tugs out in the belt, to tag. */
   tugs: {
@@ -89,15 +91,17 @@ const BRACKET_MOST = 0.45;
 export function buildMarkers(view: View, input: MarkerInput, onCab: OnCab): MarkerView {
   const pin = (at: Vector3) =>
     ontoGlass(clampToEdge(view.project(at), window.innerWidth, window.innerHeight), onCab);
+  const home = input.dock
+    ? waypoint(view, input.dock, input.dockUrgent, pin, onCab, kerfOn(input))
+    : null;
   return {
     bracket: bracket(view, input, onCab),
     block: block(view, input),
     capture: input.capture ? { ...pin(input.capture.position), ready: input.capture.ready } : null,
     spot: spot(view, input),
     despinAim: onScreen(view, input.despinAim),
-    waypoint: input.dock
-      ? waypoint(view, input.dock, input.dockUrgent, pin, onCab, kerfOn(input))
-      : null,
+    waypoint: home,
+    prospect: input.prospect && prospect(view, input.prospect, home, pin, onCab),
     faces: faces(view, input, onCab),
     tags: tags(view, input, onCab),
   };
@@ -118,6 +122,32 @@ function waypoint(
       : `Meridian · ${dockReadout(dock.phase, null)}`;
   const words = wordsUnder(view, at, (urgent ? URGENT : WAYPOINT) + 6, [label], kerf);
   return { ...at, urgent, label: onGlass(onCab, at.x, at.y + words, [label])[0] ?? "", words };
+}
+
+/**
+ * The way to the nearest rock worth cutting. Its words go over the mark where
+ * they would run into the words of the way `home`.
+ */
+function prospect(
+  view: View,
+  { asteroid, distance }: Target,
+  home: MarkerView["waypoint"],
+  pin: (at: Vector3) => { x: number; y: number },
+  onCab: OnCab,
+): MarkerView["prospect"] {
+  const at = pin(new Vector3().fromArray(asteroid.position));
+  const label = `Nearest rock · ${formatDistance(distance)}`;
+  const under = wordsUnder(view, at, PROSPECT + 6, [label], false);
+  const apart =
+    home && Math.abs(home.x - at.x) >= ((home.label.length + label.length) * LETTER) / 2;
+  const meets = home && !apart && Math.abs(home.y + home.words - at.y - under) < LINE;
+  const words = meets ? -PROSPECT - 6 - LINE : under;
+  return {
+    ...at,
+    color: RESOURCE_INFO[asteroid.resource].color,
+    label: onGlass(onCab, at.x, at.y + words, [label])[0] ?? "",
+    words,
+  };
 }
 
 /** Whether a kerf is under way, so its outline is round the crosshair. */

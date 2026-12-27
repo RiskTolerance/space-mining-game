@@ -1,6 +1,6 @@
 <script lang="ts">
   import { RESOURCE_INFO } from "../game/resources";
-  import { FACE, URGENT, WAYPOINT } from "./marks";
+  import { FACE, PROSPECT, URGENT, WAYPOINT } from "./marks";
   import type { MarkerView } from "./state.svelte";
 
   let { markers }: { markers: MarkerView } = $props();
@@ -108,6 +108,13 @@
   {@const r = w.urgent ? URGENT : WAYPOINT}
   {@render mark(w, `M0 ${-r}L${r} 0L0 ${r}L${-r} 0Z`, "var(--color-nominal)", w.urgent ? 3 : 2)}
   {@render words(w, w.words, w.label, "var(--color-nominal)")}
+{/if}
+
+{#if markers.prospect}
+  {@const p = markers.prospect}
+  <!-- The nearest rock worth cutting: a small rock's corners round a dot. -->
+  {@render mark(p, `${corners(2 * PROSPECT, 5)}M-1 0H1`, p.color)}
+  {@render words(p, p.words, p.label, p.color)}
 {/if}
 
 {#each markers.faces as face (face.number)}

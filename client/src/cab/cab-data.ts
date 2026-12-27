@@ -1,9 +1,11 @@
 import type { Quaternion } from "three";
 
 import { held } from "../game/dock";
+import { type Errand, errandOf } from "../game/errand";
 import type { HarvestView } from "../game/harvest";
 import type { Situation } from "../game/session";
 import type { Rocks, Target } from "../game/targeting";
+import type { WayRound } from "../game/way-round";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import { CATCH_NEAR } from "../ui/cutting";
@@ -45,6 +47,12 @@ export interface CabData {
   target: Target | null;
   /** The rock of the tug's last scan, whose blocks the cutter's keys pick (see `Rocks`). */
   scanned: Target | null;
+  /** The nearest rock worth cutting (see `Rocks`). */
+  prospect: Target | null;
+  /** Where to fly next with nothing at hand. */
+  errand: Errand | null;
+  /** The way round the scanned rock to ice clear of its cracked faces, once a scan was too near one. */
+  round: WayRound | null;
   /** The cracked ice faces and the Meridian's drones; null at a stop without a water line. */
   harvest: HarvestView | null;
   approach: Approach | null;
@@ -103,7 +111,8 @@ export function taskOf(
 /** Works out the cab's data for one refresh; null while the player isn't aboard a tug. */
 export function cabDataOf(
   s: Situation,
-  { target, scanned }: Rocks,
+  { target, scanned, prospect }: Rocks,
+  round: WayRound | null,
   harvest: HarvestView | null,
   view: Quaternion,
   cabinLights: boolean,
@@ -120,6 +129,9 @@ export function cabDataOf(
     seat: me.seat,
     target,
     scanned,
+    prospect,
+    errand: errandOf(s, { target, prospect }, approach?.distance ?? null),
+    round,
     harvest: harvest?.limit === "off" ? null : harvest,
     approach,
     tasks: { pilot: task("pilot"), cutter: task("cutter") },

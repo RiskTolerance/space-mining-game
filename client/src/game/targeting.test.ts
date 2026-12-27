@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import { AsteroidField } from "./field";
-import { situation, SCAN } from "../cab/testing";
+import { situation, SCAN, type TugLike } from "../cab/testing";
 import { findRocks, pickTarget } from "./targeting";
 
 /** A 20 m rock `distance` metres from the cutting head to its surface, `angle` radians off -Z. */
@@ -47,11 +47,12 @@ describe("the rocks the cab tells of", () => {
   const looking = (angle: number) => ({
     forward: () => new Vector3(Math.sin(angle), 0, -Math.cos(angle)),
   });
-  const find = (angle: number, s: Parameters<typeof situation>[0] = {}) => {
+  const find = (angle: number, s: TugLike = {}, was: number | null = null) => {
     const { rules, ownShip, ...rest } = situation(s);
     ownShip!.position.set(0, 0, 0);
     const reach = { ...rules!, cuttingHead: [0, 0, 0], laserArc: 2 } as typeof rules;
-    return findRocks({ ...rest, ownShip, rules: reach }, field, looking(angle), () => undefined);
+    const all = { ...rest, ownShip, rules: reach };
+    return findRocks(all, field, looking(angle), () => undefined, was);
   };
 
   it("have the rock in a pilot's sights too, whoever cuts", () => {
@@ -70,5 +71,36 @@ describe("the rocks the cab tells of", () => {
     expect(scanned!.distance).toBeCloseTo(48);
     const both = find(0, { s: { scan: SCAN } });
     expect(both.scanned).toBe(both.target);
+  });
+
+  it("have the nearest rock worth cutting, wherever the player looks", () => {
+    const board = {
+      lines: [
+        { line: "nickelIron", held: 40, target: 40 },
+        { line: "water", held: 0, target: 900 },
+      ],
+    };
+    const like = (id: number, distance: number, resource: string, remaining: number) =>
+      ({ ...rock(id, distance, 3), resource, remaining, facesLeft: 0 }) as unknown as AsteroidState;
+    const belt = [
+      like(5, 200, "ice", 0),
+      like(6, 240, "iron", 120),
+      like(7, 500, "ice", 90),
+      like(8, 540, "ice", 90),
+      like(9, 380, "ice", 90),
+    ];
+    const near = (rocks: AsteroidState[], was: number | null, s: TugLike["s"] = {}) => {
+      field.replace(rocks, [], 0);
+      return find(0, { s }, was).prospect?.asteroid.id;
+    };
+    const mission = { phase: "onStation", board } as unknown as NonNullable<
+      TugLike["s"]
+    >["mission"];
+    // Rock 5 is worked out, and the Meridian has all the nickel-iron it wants.
+    expect(near(belt, null, { mission })).toBe(9);
+    expect(near(belt, null)).toBe(6);
+    // Of two rocks about as near, the one that was nearest stays.
+    expect(near(belt.slice(2, 4), 8, { mission })).toBe(8);
+    expect(near(belt, 8, { mission })).toBe(9);
   });
 });

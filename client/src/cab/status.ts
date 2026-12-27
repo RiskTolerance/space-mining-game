@@ -1,6 +1,8 @@
 import { voteCall } from "../game/board";
+import { fits, holdRoom, workedOut } from "../game/errand";
 import { dronesIdle } from "../game/harvest";
 import { formatDistance, formatTonnes, RESOURCE_INFO } from "../game/resources";
+import type { WayRound } from "../game/way-round";
 import { keyLabel } from "../input/key-map";
 import type { Blocked } from "../net/protocol/Blocked";
 import type { CutterState } from "../net/protocol/CutterState";
@@ -18,6 +20,15 @@ export interface Status {
 
 /** The keys that pick a block. */
 const BLOCKS = `${keyLabel("block1")}, ${keyLabel("block2")} or ${keyLabel("block3")}`;
+
+const SWITCH = keyLabel("switchSeat");
+
+/** The way round a rock to ice that can be crazed, for whoever flies there. */
+function roundText({ way, degrees }: WayRound, flies: boolean, alone: boolean): string {
+  if (degrees === 0) return `Clear of the cracked face · ${keyLabel("scan")} scans this side`;
+  const who = flies ? "fly" : alone ? `${SWITCH}, fly` : "pilot flies";
+  return `Too near a cracked face · ${who} ${degrees}° ${way}`;
+}
 
 /** Where to look when one of the tug's systems wants a hand. */
 function repairOf({ s: { systems } }: CabData): Status | null {
@@ -160,7 +171,7 @@ export function statusOf(data: CabData, seat: Seat): Status {
   if (block && block.distance <= CATCH_NEAR) {
     const text = {
       ready: "Catching the block",
-      noRoom: "The hold is too full for the block",
+      noRoom: "The block doesn't fit · take the load home",
       outOfReach: `Bring the deck under the block · ${formatDistance(block.distance)} to go`,
       tooFast: `Match the block's drift · under ${rules?.catchSpeed ?? 0.5} m/s`,
       tumbling: cutter
@@ -174,6 +185,15 @@ export function statusOf(data: CabData, seat: Seat): Status {
   }
   if (s.hauling)
     return { text: "Hold full · take the load to the Meridian's bay", tone: "caution" };
+  // A crew's cutter picks the next block meanwhile.
+  if (block && block.check !== "noRoom" && (pilot || !scan)) {
+    const act = flies
+      ? "bring the deck to it"
+      : pilot
+        ? `${SWITCH} to fly there`
+        : "your pilot flies there";
+    return { text: `Freed block ${formatDistance(block.distance)} off · ${act}`, tone: "accent" };
+  }
   if (tasks[seat] === "blocks" && data.scanned && !onScanned(data)) {
     // The page lists the scanned rock's blocks, whatever is at the crosshair.
     const reach = target?.inRange && target.inArc;
@@ -185,6 +205,10 @@ export function statusOf(data: CabData, seat: Seat): Status {
   if (scan && target?.asteroid.id === scan.rock) {
     const name = RESOURCE_INFO[scan.resource].name;
     const ice = c.crazeCheck === "ready";
+    const room = holdRoom(s);
+    if (!ice && load > 0 && scan.blocks.length > 0 && scan.blocks.every((b) => b.tonnes > room)) {
+      return { text: "No block here fits · take the load home", tone: "ink" };
+    }
     if (scan.blocks.length > 0 || ice) {
       if (rules && !inBeam(target, s)) {
         const range = `${rules.beamRange} m`;
@@ -202,9 +226,12 @@ export function statusOf(data: CabData, seat: Seat): Status {
           : `· ${keyLabel("craze")} crazes the face for the drones`;
       return { text: `${name} ${keys}`, tone: "nominal" };
     }
-    if (c.crazeCheck) return { text: CRAZE_CHECK[c.crazeCheck], tone: "ink" };
+    if (data.round) return { text: roundText(data.round, flies, alone), tone: "ink" };
+    if (c.crazeCheck && !workedOut(target.asteroid)) {
+      return { text: CRAZE_CHECK[c.crazeCheck], tone: "ink" };
+    }
   }
-  if (target) {
+  if (target && !workedOut(target.asteroid) && data.errand !== "home") {
     const name = RESOURCE_INFO[target.asteroid.resource].name;
     if (target.inRange && target.inArc) {
       return cutter
@@ -229,6 +256,25 @@ export function statusOf(data: CabData, seat: Seat): Status {
         : `${left} · your pilot closes to ${range}`,
       tone: "ink",
     };
+  }
+  if (data.errand === "home") {
+    const rock = target ?? data.prospect;
+    const why =
+      rock && !fits(holdRoom(s), rock.asteroid) ? "No more blocks fit" : "Nothing near to cut";
+    const act = pilot ? `take the ${formatTonnes(load)} t home` : "your pilot takes it home";
+    return { text: `${why} · ${act}`, tone: "accent" };
+  }
+  if (data.errand === "rock" && data.prospect) {
+    const metres = formatDistance(data.prospect.distance);
+    if (target) {
+      return { text: `Worked out · the nearest other is ${metres} off`, tone: "ink" };
+    }
+    const act = flies
+      ? `look to its mark, hold ${keyLabel("ahead")}`
+      : pilot
+        ? `${SWITCH} to fly there`
+        : "your pilot flies there";
+    return { text: `Nearest rock ${metres} · ${act}`, tone: "ink" };
   }
   if (ship.dock === "alongside" && flies) {
     return {

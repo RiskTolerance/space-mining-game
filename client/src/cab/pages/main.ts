@@ -311,7 +311,8 @@ function roofs(d: Drawing, roll: number): void {
 }
 
 /** Under way: speed against the limit, and which way the tug drifts from its nose. */
-function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
+function flight(d: Drawing, data: CabData): void {
+  const { s, ship, target, approach } = data;
   const own = s.ownShip;
   if (!own) return;
   const speed = own.velocity.length();
@@ -339,7 +340,7 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
         foot: `${formatTonnes(target.asteroid.remaining)} t LEFT`,
         tone: "dim",
       }
-    : { label: "ROCK", value: "–", foot: "NONE IN SIGHT", tone: "dim" };
+    : nearestRock(data);
   figure(d, rock, right, TOP, { align: "right", width: 180 });
   if (approach) {
     const berth = { label: "TO THE BERTH", ...distance(approach.distance) };
@@ -364,6 +365,13 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
   const mark = [mx, my - 13, mx + 13, my, mx, my + 13, mx - 13, my];
   if (ahead) d.solid(mark, INK.accent);
   else d.shape(mark, INK.accent, WEIGHT.mid);
+}
+
+/** The nearest rock worth cutting, for a crew with none in sight. */
+function nearestRock({ prospect }: CabData): FigureText {
+  if (!prospect) return { label: "ROCK", value: "–", foot: "NONE IN SIGHT", tone: "dim" };
+  const foot = RESOURCE_INFO[prospect.asteroid.resource].name.toUpperCase();
+  return { label: "NEAREST ROCK", ...distance(prospect.distance), foot, tone: "dim" };
 }
 
 /** The pilot's part of a cut: to hold the tug in the band the cut needs. */
@@ -711,12 +719,14 @@ function catching(d: Drawing, { ship, s }: CabData): void {
 }
 
 /** Nothing on the beam: the rock in sight, against the reach of the scanners. */
-function search(d: Drawing, { target, s }: CabData): void {
+function search(d: Drawing, data: CabData): void {
+  const { target, s, prospect } = data;
   const reach = target?.reach ?? s.rules?.beamRange ?? 100;
   if (!target) {
     d.text("NO ROCK IN SIGHT", MARGIN, TOP + 40, { cap: 24, color: INK.dim });
     const style = { cap: MAIN.text, color: INK.dim };
     d.text("LOOK AT A ROCK WITHIN 3.5 km", MARGIN, TOP + 80, style);
+    if (prospect) figure(d, nearestRock(data), MARGIN, TOP + 126, { width: 260 });
     return;
   }
   const ready = target.inRange && target.inArc;

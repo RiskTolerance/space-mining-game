@@ -279,6 +279,8 @@ export interface MarkerView {
     /** How far under the middle of the mark its words start, px. */
     words: number;
   } | null;
+  /** The way to the nearest rock worth cutting, while the crew has nothing at hand; pinned like `waypoint`. */
+  prospect: { x: number; y: number; color: string; label: string; words: number } | null;
   /** The cracked ice faces with ice left on them. */
   faces: {
     number: number;
@@ -329,6 +331,7 @@ const NO_MARKERS: MarkerView = {
   spot: null,
   despinAim: null,
   waypoint: null,
+  prospect: null,
   faces: [],
   tags: [],
 };

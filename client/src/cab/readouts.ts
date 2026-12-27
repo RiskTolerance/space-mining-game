@@ -1,5 +1,6 @@
 import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
+import type { WayRound } from "../game/way-round";
 import { keyLabel } from "../input/key-map";
 import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
@@ -193,7 +194,7 @@ function elsewhere({ s, ship, scanned }: CabData): Readout | null {
 }
 
 /** How many blocks the scanned face offers, or for shattered ice, how many faces its rock still has. */
-function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
+function offers({ s: { scan }, ship, target: rock, round }: CabData): Readout | null {
   if (!scan) return null;
   const check = ship.cutting.crazeCheck;
   if (scan.blocks.length > 0 || !check) {
@@ -208,7 +209,13 @@ function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
   }
   const left = rock?.asteroid.id === scan.rock ? String(rock.asteroid.facesLeft) : "–";
   const tone = check === "ready" ? "nominal" : "ink";
-  return { label: "ICE FACES", value: left, unit: "", foot: CRAZE_SHORT[check], tone };
+  const foot = round ? roundShort(round) : CRAZE_SHORT[check];
+  return { label: "ICE FACES", value: left, unit: "", foot, tone };
+}
+
+/** The way round a rock to ice that can be crazed, or the key that scans it from there. */
+function roundShort({ way, degrees }: WayRound): string {
+  return degrees > 0 ? `${degrees}° ${way.toUpperCase()}` : `${keyLabel("scan")} SCANS`;
 }
 
 /** What the crew should know of an ice face next to the crosshair's own numbers. */

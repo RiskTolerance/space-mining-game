@@ -3,6 +3,7 @@ import { Quaternion, Vector3 } from "three";
 import type { HarvestView } from "../game/harvest";
 import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
+import type { WayRound } from "../game/way-round";
 import type { CatchState } from "../net/protocol/CatchState";
 import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
@@ -22,6 +23,9 @@ export interface TugLike {
   target?: Target | null;
   /** The rock of the scan in `s`, where that isn't the target. */
   scanned?: Target | null;
+  /** The nearest rock worth cutting. */
+  prospect?: Target | null;
+  round?: WayRound | null;
   harvest?: HarvestView | null;
   /** Which way the pilot means to go; along the axes of the world if left out. */
   view?: Quaternion;
@@ -273,9 +277,10 @@ export function inbound(roll: number, below = 60, closing = 3): Partial<Situatio
 }
 
 export function cab(like: TugLike = {}): CabData {
-  const { target = null, harvest = null, view = new Quaternion(), was = null } = like;
+  const { target = null, prospect = null, round = null } = like;
+  const { harvest = null, view = new Quaternion(), was = null } = like;
   const s = situation(like);
   const inSight = target !== null && target.asteroid.id === s.scan?.rock;
   const scanned = inSight ? target : (like.scanned ?? null);
-  return cabDataOf(s, { target, scanned }, harvest, view, true, was)!;
+  return cabDataOf(s, { target, scanned, prospect }, round, harvest, view, true, was)!;
 }

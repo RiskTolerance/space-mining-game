@@ -183,6 +183,38 @@ const SCENES: Record<string, TugLike> = {
   "level under the bay": { s: { load: 40, ...under() } },
   "going up the bay with a look aside": { ...homeward(38), view: undefined },
   flying: { target: rock(1240) },
+  ...Object.fromEntries(
+    [true, false].flatMap((lone) => {
+      const s = { canPilot: true, canCut: lone, load: 58.8 };
+      const crew = lone ? "alone" : "with a pilot and a cutter";
+      const spent = { ...rock(48), asteroid: { ...rock(48).asteroid, remaining: 0 } };
+      return Object.entries({
+        "the nearest rock far off": { s: { ...s, load: 0 }, prospect: rock(1240) },
+        "a worked-out rock and another far off": {
+          s: { ...s, load: 0 },
+          target: spent,
+          prospect: rock(1240),
+        },
+        "a load and nothing near to cut": { s, target: spent },
+        "a hold that takes no more blocks": { s, target: rock(48) },
+        "a freed block adrift": {
+          s: { ...s, load: 0 },
+          ship: { catch: { ...BLOCK, distance: 64 } },
+        },
+        ...Object.fromEntries(
+          ([80, 0] as const).map((degrees) => [
+            `a face cracked before, ${degrees}° from the next`,
+            {
+              s: { ...s, scan: { ...ICE, blocks: [] } },
+              target: iceRock(48),
+              cutting: { crazeCheck: "alreadyCracked" },
+              round: { way: "right", degrees },
+            } satisfies TugLike,
+          ]),
+        ),
+      } satisfies Record<string, TugLike>).map(([scene, like]) => [`${scene}, ${crew}`, like]);
+    }),
+  ),
   "flying without assist": { ship: { assist: false, speedLimit: null } },
   "over a scanned face": { s: { scan: SCAN }, target: rock(48) },
   "over a scanned face, looking at the next rock": {

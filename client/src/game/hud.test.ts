@@ -60,7 +60,7 @@ describe("the other tug's tag", () => {
       players: [11, 12, 13].map((id, slot) => ({ id, slot })),
       ships: crew,
     } as unknown as Situation;
-    return markerInput(s, null, null, []).tugs;
+    return markerInput(s, { target: null, prospect: null }, null, []).tugs;
   };
 
   it("tells both crews the same distance, and who flies the tug", () => {

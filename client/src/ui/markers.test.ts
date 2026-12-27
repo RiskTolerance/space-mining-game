@@ -1,6 +1,7 @@
 import { Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { rock } from "../cab/testing";
 import { KERF_TEXT, NUMBERS, SCALE, SCALE_TEXT, visorScale, WARNINGS } from "../cab/visor-layout";
 import type { View } from "../render/view";
 import { buildMarkers, type MarkerInput, onGlass } from "./markers";
@@ -15,6 +16,7 @@ const NOTHING: MarkerInput = {
   despinAim: null,
   dock: null,
   dockUrgent: false,
+  prospect: null,
   faces: [],
   tugs: [],
 };
@@ -144,6 +146,45 @@ describe("the label of a freed block", () => {
         const across = half > box.x && -half < box.x + box.width;
         const over = at + 16 / scale > box.y && at < box.y + box.height;
         expect(across && over, `${radius} px`).toBe(false);
+      }
+    }
+  });
+});
+
+describe("the mark on the nearest rock", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("stays on the glass wherever the rock is, its words apart from the way home's", () => {
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 720 });
+    const berth = new Vector3(1, 0, 0);
+    const input = {
+      ...NOTHING,
+      prospect: rock(640),
+      dock: { phase: "out", position: berth, distance: 1240 },
+    } satisfies MarkerInput;
+    for (const behind of [false, true]) {
+      for (const [x, y] of [
+        [2400, 400],
+        [-900, 90],
+        [640, -500],
+        [640, 5000],
+        [900, 300],
+      ] as const) {
+        const view = {
+          // The way home lies a little under the way to the rock.
+          project: (at: Vector3) => ({ x, y: at === berth ? y + 9 : y, behind }),
+          renderSize: { width: 1280, height: 720 },
+          camera: { fov: 70 },
+          cameraWorld: () => new Vector3(),
+        } as unknown as View;
+        const { prospect, waypoint } = buildMarkers(view, input, () => false);
+        expect(prospect!.label).toBe("Nearest rock · 640 m");
+        expect(prospect!.x).toBeGreaterThanOrEqual(0);
+        expect(prospect!.x).toBeLessThanOrEqual(1280);
+        expect(prospect!.y).toBeGreaterThanOrEqual(0);
+        expect(prospect!.y).toBeLessThanOrEqual(720);
+        const [mine, home] = [prospect!.y + prospect!.words, waypoint!.y + waypoint!.words];
+        expect(Math.abs(mine - home), `${x}, ${y}`).toBeGreaterThanOrEqual(14);
       }
     }
   });

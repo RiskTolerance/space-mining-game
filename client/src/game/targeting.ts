@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
+import { wanted, workedOut } from "./errand";
 import type { AsteroidField } from "./field";
 import type { Situation } from "./session";
 
@@ -46,15 +47,25 @@ export interface Rocks {
   target: Target | null;
   /** The rock of our tug's last scan, whose blocks the cutter's keys pick, wherever the player looks. */
   scanned: Target | null;
+  /** The nearest rock with something left that the Meridian still needs, wherever the player looks. */
+  prospect: Target | null;
 }
 
+/** Another rock has to be this much nearer to become the prospect, so the prospect doesn't flick between two. */
+const NEARER = 0.85;
+
+/** `was` is the prospect at the last look. */
 export function findRocks(
-  { flying, ownShip, myShip, rules, systems, scan }: Situation,
+  s: Situation,
   field: AsteroidField,
   sight: { forward(): Vector3 },
   surface: RockSurface,
+  was: EntityId | null,
 ): Rocks {
-  if (!flying || !ownShip || !myShip || !rules) return { target: null, scanned: null };
+  const { flying, ownShip, myShip, rules, systems, scan } = s;
+  if (!flying || !ownShip || !myShip || !rules) {
+    return { target: null, scanned: null, prospect: null };
+  }
   // Range and arc are measured from the tug's cutting head.
   const head = new Vector3()
     .fromArray(rules.cuttingHead)
@@ -80,9 +91,20 @@ export function findRocks(
     return { ...rock, distance, inRange: distance <= laser.range };
   };
   const target = measured(pickTarget(field, head, sight.forward(), laser, job));
-  if (!scan || target?.asteroid.id === scan.rock) return { target, scanned: scan && target };
+  let prospect: Target | null = null;
+  let least = Infinity;
+  for (const { state } of field.asteroids.values()) {
+    if (workedOut(state) || !wanted(s, state)) continue;
+    const seen = seenFrom(head, state, laser);
+    const score = seen.distance * (state.id === was ? NEARER : 1);
+    if (score < least) [prospect, least] = [seen, score];
+  }
+  if (!scan || target?.asteroid.id === scan.rock) {
+    return { target, scanned: scan && target, prospect };
+  }
   const rock = field.asteroids.get(scan.rock);
-  return { target, scanned: measured(rock ? seenFrom(head, rock.state, laser) : null) };
+  const scanned = measured(rock ? seenFrom(head, rock.state, laser) : null);
+  return { target, scanned, prospect };
 }
 
 /**
