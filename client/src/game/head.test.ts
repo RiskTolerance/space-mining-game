@@ -35,6 +35,13 @@ function aboard(down: number) {
     roll: () => {
       for (let i = 1; i <= 90; i++) frame(new Quaternion().setFromAxisAngle(NOSE, i * DEG));
     },
+    /** Pitches the tug's nose up from `from` to `to` degrees, then holds it there for a second. */
+    pitch: (from: number, to: number) => {
+      for (let i = 1; i <= 90; i++) {
+        const up = MathUtils.lerp(from, to, Math.min(i / 30, 1));
+        frame(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), up * DEG));
+      }
+    },
   };
 }
 
@@ -45,7 +52,7 @@ describe("the head of a player whose tug rolls", () => {
     const before = head.look.head.clone();
     roll();
     expect(head.look.head.angleTo(before) / DEG).toBeLessThan(0.1);
-    expect(head.course.onCab).toBe(true);
+    expect(head.course.reading).toBe(true);
     expect(head.course.forward().angleTo(course) / DEG).toBeLessThan(0.1);
   });
 
@@ -53,6 +60,17 @@ describe("the head of a player whose tug rolls", () => {
     const { head, roll } = aboard(12);
     const seen = head.look.forward();
     roll();
+    expect(head.look.forward().angleTo(seen) / DEG).toBeLessThan(0.1);
+  });
+
+  it("stays on the world when the tug's own turn brings a screen under the player's gaze", () => {
+    const { head, pitch } = aboard(12);
+    const seen = head.look.forward();
+    // The turn stops with the screen in view, and goes on.
+    pitch(0, 15);
+    expect(head.course.held).toBe(true);
+    pitch(15, 30);
+    expect(head.course.reading).toBe(false);
     expect(head.look.forward().angleTo(seen) / DEG).toBeLessThan(0.1);
   });
 });

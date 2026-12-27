@@ -71,8 +71,8 @@ export class Head {
       this.course.reset(this.look.gaze);
     }
     // Eyes on a screen stay on the screen when the tug turns or rolls; eyes on
-    // the world outside stay on the world.
-    if (ownShip && (berthed || this.course.onCab)) this.look.ride(ownShip.orientation);
+    // the world outside stay on the world, also while the cab passes under them.
+    if (ownShip && (berthed || this.course.reading)) this.look.ride(ownShip.orientation);
     const dx = mouse.dx * MOUSE_SENSITIVITY;
     const dy = mouse.dy * MOUSE_SENSITIVITY;
     this.look.update(dx, dy, ownShip ? ownShip.orientation : null);

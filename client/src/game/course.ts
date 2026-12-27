@@ -4,6 +4,8 @@ import type { Look } from "./look";
 
 /** A head turning faster than this is sweeping from one thing to another, rad/s. */
 const SWEEP = 0.5;
+/** A head turning slower than this is as good as still, rad/s. */
+const STILL = 0.1;
 /** Evens out the mouse's uneven reports, s. */
 const RATE_SMOOTHING = 0.035;
 /** A sweep is taken to land where it would be this much later, s. */
@@ -45,21 +47,29 @@ export class Course {
   /** Where the gaze has been since the head last kept still, newest first. */
   private trail: { age: number; gaze: Quaternion }[] = [];
   private readonly easeFrom = new Quaternion();
+  /** The tug's attitude at the last update. */
+  private readonly tug = new Quaternion();
+  private eyesOnCab = false;
 
   /** The course isn't the gaze: the player is looking at part of the cab, or just has. */
   get held(): boolean {
     return this.phase !== "free";
   }
 
-  /** The player's eyes rest on part of the cab. */
-  get onCab(): boolean {
-    return this.phase === "held";
+  /**
+   * The player has turned their eyes to part of the cab. False when the tug's
+   * own turn or roll brought the cab under a still gaze: those eyes are on
+   * the world outside.
+   */
+  get reading(): boolean {
+    return this.eyesOnCab;
   }
 
   /** Puts the course on `gaze` and forgets what came before. */
   reset(gaze: Quaternion): void {
     this.enter("free");
     this.direction.copy(gaze);
+    this.eyesOnCab = false;
     this.trail = [];
     this.yawRate = this.pitchRate = 0;
   }
@@ -82,7 +92,11 @@ export class Course {
     const follow = 1 - Math.exp(-dt / RATE_SMOOTHING);
     this.yawRate += (dx / dt - this.yawRate) * follow;
     this.pitchRate += (dy / dt - this.pitchRate) * follow;
-    const sweeping = Math.hypot(this.yawRate, this.pitchRate) > SWEEP;
+    const headRate = Math.hypot(this.yawRate, this.pitchRate);
+    const sweeping = headRate > SWEEP;
+    const tug = tugOf(look, _tug);
+    const tugRate = tug.angleTo(this.tug) / dt;
+    this.tug.copy(tug);
     this.remember(dt, look.gaze, sweeping);
     this.time += dt;
 
@@ -112,6 +126,9 @@ export class Course {
         if (looking) this.enter("held");
         break;
     }
+
+    if (this.phase !== "held") this.eyesOnCab = false;
+    else if (sweeping || headRate > Math.max(STILL, tugRate)) this.eyesOnCab = true;
 
     if (this.phase === "easing") {
       // With nothing under way there's nothing to turn smoothly.
@@ -153,9 +170,14 @@ export class Course {
   }
 }
 
+/** The attitude of the tug that `look`'s head sits in. */
+function tugOf(look: Look, out: Quaternion): Quaternion {
+  return out.copy(look.head).invert().premultiply(look.gaze);
+}
+
 /** Turns `view` about its own line of sight to the roll a head in the tug's seat would have there. */
 function rollWithTug(view: Quaternion, look: Look): void {
-  const tug = _tug.copy(look.head).invert().premultiply(look.gaze);
+  const tug = tugOf(look, _tug);
   _euler.setFromQuaternion(view.premultiply(_toTug.copy(tug).invert()), "YXZ");
   _euler.z = 0;
   view.setFromEuler(_euler).premultiply(tug);
