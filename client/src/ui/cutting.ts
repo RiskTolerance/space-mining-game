@@ -21,6 +21,10 @@ export const BLOCKED: Record<Blocked, { pilot: string; cutter: string }> = {
     cutter: "The face is behind the beam director · your pilot turns the nose",
   },
   rockSpent: { pilot: "Nothing left to cut here", cutter: "Nothing left to cut here" },
+  faceCracked: {
+    pilot: "The other tug cracked this face · find a fresh one",
+    cutter: "The other tug cracked this face · stop, and scan a fresh one",
+  },
   unsteady: {
     pilot: "Boosting · the beam is paused",
     cutter: "Your pilot is boosting · the beam is paused",

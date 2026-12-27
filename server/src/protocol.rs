@@ -756,6 +756,8 @@ pub enum Blocked {
     Unsteady,
     /// The auto-cutter has stopped until the heat sink has cooled.
     Cooling,
+    /// The other tug cracked the face under the kerf: no clean block is left in it.
+    FaceCracked,
 }
 
 /// The free block nearest a tug's catch point, and whether it would be caught.

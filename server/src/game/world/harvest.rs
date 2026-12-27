@@ -483,6 +483,29 @@ mod tests {
     }
 
     #[test]
+    fn cracking_a_face_stops_the_other_tugs_kerf_on_it() {
+        let mut world = world();
+        two_solo_tugs(&mut world);
+        let rock = nearest_rock(&world, Resource::Ice);
+        hold_still(&mut world, rock);
+        for player in [P1, P2] {
+            face_rock(&mut world, player, rock, 50.0);
+            world.cutter_job(player, CutterJob::Scan { rock });
+        }
+        // P2 has begun a kerf on the face, and leaves it standing while P1 cracks the face.
+        world.cutter_job(P2, CutterJob::Kerf { rock, block: 0 });
+        steps(&mut world, 2.0);
+        assert!(ship(&world, P2).beam_on);
+        world.cutter_job(P2, CutterJob::Auto { on: false });
+        crack_face(&mut world, P1, rock);
+        world.cutter_job(P2, CutterJob::Auto { on: true });
+        let freed = step_until(&mut world, 240.0, |w| w.rocks.blocks().count() > 0);
+        assert!(!freed, "a clean block came out of shattered ice");
+        assert!(!ship(&world, P2).beam_on);
+        assert_eq!(ship(&world, P2).blocked, Some(Blocked::FaceCracked), "the cutter reads why");
+    }
+
+    #[test]
     fn the_beam_follows_the_cells_across_the_rock_as_it_turns() {
         let (mut world, rock) = at_ice();
         world.cutter_job(P1, CutterJob::Auto { on: false });
