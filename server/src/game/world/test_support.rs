@@ -9,6 +9,7 @@ use super::mining::CUTTING_HEAD;
 use super::ship::Ship;
 use super::turning::{LEVELLING, turn_onto};
 use super::{Controls, World, WorldConfig};
+use crate::game::campaign::Lines;
 use crate::game::cutter::Job;
 use crate::protocol::{CutterJob, DockPhase, EntityId, MissionPhase, PlayerId, Resource, Seat, Tonnes, Vec3};
 
@@ -129,6 +130,35 @@ pub fn fly_on(world: &mut World) {
     }
     world.step(DT);
     assert!(world.mission.on_station(), "the crew agreed to start");
+}
+
+/// Leaves the stop with `extra` t of nickel-iron and of ore over the
+/// targets, and a tenth as many kt of water, and steps to the shop.
+pub fn to_the_shop(world: &mut World, extra: f64) {
+    for ship in world.ships.values_mut() {
+        ship.dock = Dock::Docked;
+    }
+    let (plan, held) = (world.mission.window.plan().clone(), world.held());
+    let mut brought = Lines::ZERO;
+    for &line in plan.lines() {
+        brought[line] = plan.target(line, world.mission.window.day()) - held[line];
+    }
+    world.bring_in(brought + Lines { water: extra / 10.0, nickel_iron: extra, pgm_ore: extra, ..Lines::ZERO });
+    world.step(DT);
+    let crew: Vec<PlayerId> = world.players.keys().copied().collect();
+    for player in crew {
+        assert!(world.vote_leave(player, true));
+    }
+    assert!(step_until(world, 60.0, |w| w.mission.phase == MissionPhase::Shop));
+}
+
+/// P1 and P2 in the shop with `extra` t of metal and of ore banked.
+pub fn shop(extra: f64) -> World {
+    let mut world = world();
+    world.add_player(P1);
+    world.add_player(P2);
+    to_the_shop(&mut world, extra);
+    world
 }
 
 /// The rock of `resource` nearest the mothership.

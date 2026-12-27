@@ -4,6 +4,7 @@ import type { CrewVotes } from "./CrewVotes";
 import type { DepartureState } from "./DepartureState";
 import type { MissionPhase } from "./MissionPhase";
 import type { Tonnes } from "./Tonnes";
+import type { VoteCount } from "./VoteCount";
 import type { WaitRecord } from "./WaitRecord";
 
 /**
@@ -27,6 +28,10 @@ delivered: Tonnes,
  * Tonnes of propellant the mothership has pumped into tugs at this stop.
  */
 propellantIssued: number, board: BoardState, votes: CrewVotes, 
+/**
+ * The vote that is about to pass without an idle player, if one is.
+ */
+count: VoteCount | null, 
 /**
  * The last wait at this stop, if the crew has waited.
  */

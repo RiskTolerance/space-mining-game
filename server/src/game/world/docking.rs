@@ -244,12 +244,14 @@ impl World {
             }
             for (r, counted) in ship.take_off(DELIVERY_RATE * dt) {
                 ship.delivered[r] += counted;
+                ship.unloaded[r] += counted;
                 self.mission.delivered[r] += counted;
                 if r == Resource::Ice {
                     self.harvest.deposit(counted / TONNES_PER_KILOTONNE);
                 }
             }
         }
+        self.report_deliveries();
     }
 
     /// Tops up the tanks of tugs docked, being drawn in, or alongside in the

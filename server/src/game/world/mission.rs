@@ -118,6 +118,7 @@ impl World {
         self.mission = Mission::new(BurnWindow::new(plan));
         self.start_vote.clear();
         self.renew_vote.clear();
+        self.known.stop_is_over();
         // A Meridian that comes late finds the swarm already wider.
         self.spread_belt(self.mission.window.spread());
         self.berth_tugs();
@@ -159,6 +160,7 @@ impl World {
             ship.haul = Tonnes::default();
             ship.fill_tanks();
             ship.delivered = Tonnes::default();
+            ship.unloaded = Tonnes::default();
             ship.thrust = DVec3::ZERO;
             ship.boost = false;
             ship.throttle = 0.0;

@@ -25,8 +25,9 @@ use crate::game::harvesters::{HarvestProjection, Limit, ProjectedDay};
 use crate::game::mid_belt;
 use crate::game::rocks::RockEvent;
 use crate::protocol::{
-    BoardLine, BoardNote, BoardState, DepartureLine, DepartureState, DockPhase, Hold, LeaveReason, Line, MissionPhase,
-    MissionState, PlayerId, Resource, ServerMsg, Standing, Tonnes, WaitChange, WaitLine, WaitPreview, WaitRecord,
+    BoardLine, BoardNote, BoardState, CountedVote, CrewVotes, DepartureLine, DepartureState, DockPhase, Hold,
+    LeaveReason, Line, MissionPhase, MissionState, PlayerId, Resource, ServerMsg, Standing, Tonnes, VoteCount,
+    WaitChange, WaitLine, WaitPreview, WaitRecord,
 };
 
 /// The stop an expedition starts at, and goes round until the stops after it
@@ -212,17 +213,34 @@ impl World {
     /// The stop as clients see it: the board, the last wait and the departure.
     pub(super) fn mission_state(&self) -> MissionState {
         let m = &self.mission;
+        let (board, votes) = (self.board_state(), self.crew_votes());
         MissionState {
             phase: m.phase,
             elapsed: m.elapsed,
             timer: m.timer,
             delivered: m.delivered,
             propellant_issued: m.propellant_issued,
-            board: self.board_state(),
-            votes: self.crew_votes(),
+            count: self.vote_count(&board, &votes),
+            board,
+            votes,
             last_wait: m.last_wait.clone(),
             departure: m.departure.clone(),
         }
+    }
+
+    /// The vote that is about to pass without an idle player, if one is.
+    fn vote_count(&self, board: &BoardState, votes: &CrewVotes) -> Option<VoteCount> {
+        let start = self.start_vote.count().map(|left| (CountedVote::Start, left));
+        let renew = || self.renew_vote.count().map(|left| (CountedVote::NewExpedition, left));
+        let (vote, seconds) = self.mission.window.count().or(start).or_else(renew)?;
+        let voters = match vote {
+            CountedVote::Leave => &board.leave_votes,
+            CountedVote::Wait { .. } => &board.wait_votes,
+            CountedVote::Start => &votes.start,
+            CountedVote::NewExpedition => &votes.new_expedition,
+        };
+        let idle = self.roll_call().1.into_iter().filter(|p| !voters.contains(p)).collect();
+        Some(VoteCount { vote, seconds, idle })
     }
 
     /// HOOK. Rows under the board's lines. A system adds its own here.
@@ -302,7 +320,7 @@ impl World {
         let before = self.held();
 
         self.stow_tugs();
-        self.overhaul();
+        let repairs = self.overhaul();
         let window = &self.mission.window;
         self.harvest.advance(days, |t| window.spread_on(from_day + t));
         self.spread_belt(skip.spread[1]);
@@ -311,7 +329,9 @@ impl World {
         for ship in self.ships.values_mut() {
             top_up += ship.fill_tanks();
         }
+        let water = self.harvest.water();
         self.issue_propellant(top_up);
+        let used = Lines { water: water - self.harvest.water(), nickel_iron: repairs.nickel_iron, ..Lines::ZERO };
         let researched = self.campaign.research_days(skip.days).expect("a stop is under way");
         self.campaign_changed();
 
@@ -320,6 +340,7 @@ impl World {
         let change = |&line: &Line| WaitChange {
             line,
             gained: tonnes(line, after[line] - before[line]),
+            used: tonnes(line, used[line]),
             target_rise: tonnes(line, rise(line)),
         };
         self.mission.last_wait = Some(WaitRecord {
@@ -363,12 +384,14 @@ impl World {
             self.harvest.deposit(Lines::from(ship.haul).water);
             for r in Resource::ALL {
                 ship.delivered[r] += ship.haul[r];
+                ship.unloaded[r] += ship.haul[r];
                 self.mission.delivered[r] += ship.haul[r];
             }
             ship.cargo = Tonnes::default();
             ship.deck.clear();
             ship.haul = Tonnes::default();
         }
+        self.report_deliveries();
     }
 
     /// The burn: every tug and drone is called in with what it carries, and
@@ -535,6 +558,7 @@ mod tests {
     use glam::DVec3;
 
     use super::*;
+    use crate::game::maintenance::FaultKind;
     use crate::game::world::WorldConfig;
     use crate::game::world::ship::PROPELLANT_CAPACITY;
     use crate::game::world::test_support::*;
@@ -694,13 +718,64 @@ mod tests {
         steps(&mut world, 55.0);
         assert!(world.board_state().day < 0.01, "P2 may only be thinking it over");
         steps(&mut world, 10.0);
-        assert!((world.board_state().day - 5.0).abs() < 0.01, "P2 has been away for two minutes");
+        assert!(world.board_state().day < 0.01, "P2 has been away for two minutes, and the vote counts down");
+        let count = world.mission_state().count.unwrap();
+        assert_eq!((count.vote, count.idle), (CountedVote::Wait { days: 5.0 }, vec![P2]));
+        assert!((count.seconds - 5.0).abs() < 0.1, "{} s left", count.seconds);
+        steps(&mut world, 5.1);
+        assert!((world.board_state().day - 5.0).abs() < 0.01);
+        assert_eq!(world.mission_state().count, None);
 
         // Back at the keys, P2 has a say again.
         world.touch(P2);
         world.propose_wait(P1, 5.0);
         steps(&mut world, 60.0);
         assert!(world.board_state().day < 5.01, "P2 is back and hasn't agreed");
+    }
+
+    #[test]
+    fn anything_an_idle_player_does_stops_a_vote_that_counts_down_without_them() {
+        let mut world = pair();
+        stock(&mut world, 1.0);
+        world.step(DT);
+        steps(&mut world, 118.0);
+        world.vote_leave(P1, true);
+        steps(&mut world, 11.0);
+        let count = world.mission_state().count.unwrap();
+        assert_eq!((count.vote, count.idle), (CountedVote::Leave, vec![P2]));
+        assert!(count.seconds < 1.5 && world.mission.on_station(), "{} s left", count.seconds);
+        world.touch(P2);
+        steps(&mut world, 60.0);
+        assert!(world.mission.on_station() && world.mission_state().count.is_none(), "P2 is back and has a say");
+        world.vote_leave(P2, true);
+        world.step(DT);
+        assert_eq!(world.mission.phase, MissionPhase::Departing, "a vote that everyone answered passes at once");
+    }
+
+    #[test]
+    fn a_wait_says_how_much_of_each_line_the_tugs_used() {
+        let mut world = pair();
+        world.propose_wait(P1, 1.0).unwrap();
+        world.vote_wait(P2, true, 1.0);
+        // The tanks take 0.2 t in the tick before the days pass.
+        ship_mut(&mut world, P1).propellant = 17.4;
+        ship_mut(&mut world, P1).dock = Dock::Docked;
+        world.step(DT);
+        let wait = world.mission.last_wait.clone().unwrap();
+        let water = &wait.lines[0];
+        assert!((water.used - 0.4).abs() < 1e-6, "{water:?}");
+        assert!((water.gained + water.used).abs() < 1e-6, "no ice came in, so the water fell by just that: {water:?}");
+        assert_eq!(wait.lines[1].used, 0.0);
+
+        // Heavy work takes parts and iron.
+        world.bring_in(Lines { nickel_iron: 50.0, ..Lines::ZERO });
+        ship_mut(&mut world, P1).systems.inject(FaultKind::PumpWear);
+        world.step(DT);
+        world.propose_wait(P1, 1.0).unwrap();
+        world.vote_wait(P2, true, 1.0);
+        world.step(DT);
+        let iron = world.mission.last_wait.as_ref().unwrap().lines[1];
+        assert!(iron.used > 1.0 && (iron.gained + iron.used).abs() < 1e-6, "{iron:?}");
     }
 
     #[test]

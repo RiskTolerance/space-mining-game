@@ -6,10 +6,11 @@ use super::docking::Dock;
 use super::ship::Ship;
 use super::upkeep::Desk;
 use super::{MAX_PLAYERS, World};
-use crate::protocol::{DockPhase, EntityId, PlayerId, Seat};
+use crate::game::saves::Place;
+use crate::protocol::{CrewSlot, DockPhase, EntityId, News, PlayerId, Seat, SeatRefusal, SeatToken, ServerMsg};
 
 /// A player who hasn't touched the game for this long is idle, and the crew's
-/// votes pass without them, s.
+/// votes pass without them after a countdown, s.
 const IDLE_AFTER: f64 = 120.0;
 
 #[derive(Clone, Copy)]
@@ -18,6 +19,9 @@ pub(super) struct Player {
     pub(super) ship: EntityId,
     pub(super) seat: Seat,
     pub(super) desk: Desk,
+    /// What the server knows this player by when they come back. Tests seat
+    /// players without one.
+    pub(super) token: Option<SeatToken>,
     /// Seconds since the player last touched the game.
     untouched: f64,
     /// Which way the player's head is turned (`PlayerState::head`).
@@ -58,47 +62,83 @@ impl World {
         self.players.len()
     }
 
-    /// Seats `player` in the first free seat, filling one tug (pilot, then
-    /// cutter) before the next, so a pair shares a tug. A free seat beside
-    /// someone comes before an empty tug, which may have been left out in the
-    /// belt. Replaces any seat they already had. Returns their tug, or `None`
-    /// if every seat is taken.
+    /// Seats a player the server hasn't met. Replaces any seat they already
+    /// had. Returns their tug, or `None` if every seat is taken.
+    #[cfg(test)]
     pub fn add_player(&mut self, player: PlayerId) -> Option<EntityId> {
         self.remove_player(player);
-        let slot = (0..MAX_PLAYERS).find(|s| self.players.values().all(|p| p.slot != *s))?;
-        let free_seat = |s: &Ship| Seat::ALL.into_iter().find(|&seat| s.seat(seat).is_none());
-        let (ship, seat) = self
-            .ships
-            .iter()
-            .filter(|(_, s)| s.is_crewed())
-            .chain(self.ships.iter().filter(|(_, s)| !s.is_crewed()))
-            .find_map(|(&id, s)| free_seat(s).map(|seat| (id, seat)))?;
+        let ship = self.seat(player, None, None)?;
+        let (who, seat) = (CrewSlot(self.players[&player].slot), self.players[&player].seat);
+        self.tell_others(player, News::Arrived { who, tug: self.ships[&ship].tug, seat, back: false });
+        Some(ship)
+    }
+
+    /// Seats `player` where they sat before (`place`), or else in the other
+    /// seat of that tug. Anyone else gets the first free seat, filling one tug
+    /// (pilot, then cutter) before the next, so a pair shares a tug. A free
+    /// seat beside someone comes before an empty tug, which may have been left
+    /// out in the belt. Returns the player's tug, or `None` if every seat is
+    /// taken.
+    pub(super) fn seat(
+        &mut self,
+        player: PlayerId,
+        token: Option<SeatToken>,
+        place: Option<Place>,
+    ) -> Option<EntityId> {
+        let slots = place.map(|p| p.slot).into_iter().chain(0..MAX_PLAYERS);
+        let slot = slots.into_iter().find(|s| self.players.values().all(|p| p.slot != *s))?;
+        let free_seat = |s: &Ship, first: Seat| [first, first.other()].into_iter().find(|&seat| s.seat(seat).is_none());
+        let their_own = place.and_then(|p| {
+            let (&id, tug) = self.ships.iter().find(|(_, s)| s.tug == p.tug)?;
+            free_seat(tug, p.seat).map(|seat| (id, seat))
+        });
+        let first_free = || {
+            let crewed = self.ships.iter().filter(|(_, s)| s.is_crewed());
+            let empty = self.ships.iter().filter(|(_, s)| !s.is_crewed());
+            crewed.chain(empty).find_map(|(&id, s)| free_seat(s, Seat::Pilot).map(|seat| (id, seat)))
+        };
+        let (ship, seat) = their_own.or_else(first_free)?;
 
         self.board(player, ship, seat);
         let desk = Desk::default();
-        self.players.insert(player, Player { slot, ship, seat, desk, untouched: 0.0, head: [0.0; 2] });
+        self.players.insert(player, Player { slot, ship, seat, desk, token, untouched: 0.0, head: [0.0; 2] });
         self.empty_for = None;
         Some(ship)
     }
 
-    pub fn remove_player(&mut self, player: PlayerId) {
-        if let Some(p) = self.players.remove(&player) {
+    /// Takes `player` out of the game, and tells the others. Returns whether
+    /// they were in it.
+    pub fn remove_player(&mut self, player: PlayerId) -> bool {
+        let Some(p) = self.take_off(player) else { return false };
+        let tug = &self.ships[&p.ship];
+        let left = News::Left { who: CrewSlot(p.slot), tug: tug.tug, seat: p.seat, empty: !tug.is_crewed() };
+        self.tell_everyone(left);
+        true
+    }
+
+    /// Takes `player` out of the game without a word.
+    pub(super) fn take_off(&mut self, player: PlayerId) -> Option<Player> {
+        let left = self.players.remove(&player);
+        if let Some(p) = &left {
             self.leave_seat(player, p.ship, p.seat);
         }
         if self.players.is_empty() && self.empty_for.is_none() {
             self.empty_for = Some(0.0);
         }
+        left
     }
 
     /// Moves `player` to `seat` in `ship`. Within their own tug the move always
     /// works, swapping with whoever sits there. Changing tugs needs a free seat
-    /// and both tugs at the mothership. Returns whether the player moved.
+    /// and both tugs at the mothership; a player who can't is told why, and the
+    /// crew is told of a move. Returns whether the player moved.
     pub fn take_seat(&mut self, player: PlayerId, ship: EntityId, seat: Seat) -> bool {
         let Some(&p) = self.players.get(&player) else { return false };
         if !self.ships.contains_key(&ship) || (p.ship == ship && p.seat == seat) {
             return false;
         }
 
+        let who = CrewSlot(p.slot);
         if p.ship == ship {
             let tug = self.ships.get_mut(&ship).expect("checked above");
             let other = tug.seat(seat);
@@ -106,19 +146,20 @@ impl World {
             *tug.seat_mut(p.seat) = other;
             tug.clear_controls(Seat::Pilot);
             tug.clear_controls(Seat::Cutter);
-            if let Some(other) = other.and_then(|o| self.players.get_mut(&o)) {
-                other.seat = p.seat;
+            if let Some(other) = other {
+                self.players.get_mut(&other).expect("a seat holds a player").seat = p.seat;
+                self.tell_player(other, News::Swapped { who, seat: p.seat });
             }
         } else {
-            let (here, there) = (&self.ships[&p.ship], &self.ships[&ship]);
-            if there.seat(seat).is_some()
-                || self.mothership.dock_phase(here) == DockPhase::Out
-                || self.mothership.dock_phase(there) == DockPhase::Out
-            {
+            if let Some(reason) = self.change_refused(p.ship, ship, seat) {
+                self.private.outbox.push((player, ServerMsg::SeatRefused { reason }));
                 return false;
             }
             self.leave_seat(player, p.ship, p.seat);
             self.board(player, ship, seat);
+            let (from, tug) = (&self.ships[&p.ship], self.ships[&ship].tug);
+            let moved = News::Moved { who, from: from.tug, left: p.seat, empty: !from.is_crewed(), tug, seat };
+            self.tell_others(player, moved);
         }
         let moved = self.players.get_mut(&player).expect("checked above");
         if moved.ship != ship {
@@ -126,7 +167,23 @@ impl World {
         }
         moved.ship = ship;
         moved.seat = seat;
+        self.note_seats();
         true
+    }
+
+    /// Why nobody can move from the tug `from` to `seat` in the tug `to`, or
+    /// `None` if they can.
+    fn change_refused(&self, from: EntityId, to: EntityId, seat: Seat) -> Option<SeatRefusal> {
+        let (here, there) = (&self.ships[&from], &self.ships[&to]);
+        let is_out = |s: &&Ship| self.mothership.dock_phase(s) == DockPhase::Out;
+        if let Some(out) = [here, there].into_iter().find(is_out) {
+            return Some(SeatRefusal::TugOut { tug: out.tug });
+        }
+        let tug = there.tug;
+        if Seat::ALL.into_iter().all(|seat| there.seat(seat).is_some()) {
+            return Some(SeatRefusal::TugFull { tug });
+        }
+        there.seat(seat).is_some().then_some(SeatRefusal::SeatTaken { tug, seat })
     }
 
     /// Puts `player` in an empty `seat`. The tug stays where it is: a docked

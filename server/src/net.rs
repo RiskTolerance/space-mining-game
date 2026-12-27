@@ -9,14 +9,14 @@ use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, Stream, StreamExt};
 use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, warn};
 
 use crate::AppState;
-use crate::game::{Command, Controls, CutterControls};
-use crate::protocol::{self, ClientMsg, ServerMsg};
+use crate::game::{self, Command, Controls, CutterControls};
+use crate::protocol::{self, ClientMsg, PROTOCOL_VERSION, SeatToken, ServerMsg};
 
 /// Client messages are tiny; anything bigger is a bug or abuse. Capping the
 /// frame as well as the message stops a frame header from reserving more.
@@ -33,6 +33,8 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 /// dead: a dropped network or a sleeping laptop. Closing it frees the seat
 /// and stops the tug flying on its last input.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a new connection may take to say who is there.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// A client that won't take a frame for this long has stopped reading.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -80,12 +82,24 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
         }
     });
 
-    let (joined, answer) = oneshot::channel();
-    state.game.send(Command::Join { player_id, outbound: outbound.clone(), joined }).await;
-    if !answer.await.unwrap_or(false) {
-        // Turned away (the crew is full). The writer flushes the refusal and
-        // the close frame, then ends once both senders are gone; nothing the
-        // client sends is read.
+    let seated = match time::timeout(HELLO_TIMEOUT, first_message(&mut stream)).await {
+        Ok(Some(Greeting::Hello { token, was })) => {
+            let (joined, answer) = oneshot::channel();
+            state.game.send(Command::Join { player_id, token, was, outbound: outbound.clone(), joined }).await;
+            answer.await.unwrap_or(false)
+        }
+        Ok(Some(Greeting::Outdated)) => {
+            // The client reads the version in the welcome and tells its player.
+            let _ = outbound.try_send(protocol::encode(&game::welcome(player_id)));
+            let _ = outbound.try_send(protocol::close());
+            false
+        }
+        Ok(None) | Err(_) => false,
+    };
+    if !seated {
+        // Turned away: the crew is full, or the page isn't one of this
+        // version's. The writer flushes the reason and the close frame, then
+        // ends once both senders are gone; nothing more is read.
         drop(outbound);
         if time::timeout(WRITE_TIMEOUT, &mut writer).await.is_err() {
             writer.abort();
@@ -162,6 +176,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                 }
                 Ok(ClientMsg::Active) => game.send(Command::Active { player_id }).await,
                 Ok(ClientMsg::Look { head }) => game.send(Command::Look { player_id, head }).await,
+                Ok(ClientMsg::Hello { .. }) => debug!(player = player_id.0, "a second hello; ignored"),
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }
         }
@@ -177,6 +192,34 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
 
     state.game.send(Command::Leave { player_id }).await;
     debug!(player = player_id.0, "connection closed");
+}
+
+/// How a connection opens.
+#[derive(Debug, PartialEq)]
+enum Greeting {
+    Hello {
+        token: SeatToken,
+        was: Option<SeatToken>,
+    },
+    /// The page was built for another version of the protocol: it said so, or
+    /// it began with something other than a hello that this server can read.
+    Outdated,
+}
+
+/// Reads what a new connection says first. `None` if the connection ends before that.
+async fn first_message<E>(stream: &mut (impl Stream<Item = Result<Message, E>> + Unpin)) -> Option<Greeting> {
+    loop {
+        let msg = stream.next().await?.ok()?;
+        if let Message::Close(_) = msg {
+            return None;
+        }
+        // Pings and pongs carry no message.
+        let Some(decoded) = protocol::decode(&msg) else { continue };
+        return Some(match decoded {
+            Ok(ClientMsg::Hello { protocol_version: PROTOCOL_VERSION, token, was }) => Greeting::Hello { token, was },
+            _ => Greeting::Outdated,
+        });
+    }
 }
 
 /// Browsers send `Origin` with every WebSocket handshake, so checking it stops
@@ -201,7 +244,40 @@ fn origin_allowed(origin: Option<&str>, host: Option<&str>, allowed: &[String]) 
 
 #[cfg(test)]
 mod tests {
-    use super::origin_allowed;
+    use std::convert::Infallible;
+
+    use axum::extract::ws::Message;
+    use futures_util::stream;
+
+    use super::{Greeting, first_message, origin_allowed};
+    use crate::protocol::{PROTOCOL_VERSION, SeatToken};
+
+    async fn greeting(frames: &[Message]) -> Option<Greeting> {
+        let frames: Vec<Result<Message, Infallible>> = frames.iter().cloned().map(Ok).collect();
+        first_message(&mut stream::iter(frames)).await
+    }
+
+    #[tokio::test]
+    async fn a_connection_says_who_is_there_before_it_gets_a_seat() {
+        let hello = |version: u32| {
+            let digits = "0".repeat(31);
+            let text =
+                format!(r#"{{"type":"hello","protocolVersion":{version},"token":"{digits}a","was":"{digits}b"}}"#);
+            Message::Text(text.into())
+        };
+        let token = SeatToken::test;
+        let known = Some(Greeting::Hello { token: token(0xa), was: Some(token(0xb)) });
+        assert_eq!(greeting(&[hello(PROTOCOL_VERSION)]).await, known);
+        assert_eq!(greeting(&[Message::Ping(Default::default()), hello(PROTOCOL_VERSION)]).await, known);
+
+        // A page from before there was a hello opens with a ping of its own.
+        let old = Message::Text(r#"{"type":"ping","clientTime":1}"#.into());
+        assert_eq!(greeting(&[old]).await, Some(Greeting::Outdated));
+        assert_eq!(greeting(&[hello(PROTOCOL_VERSION + 1)]).await, Some(Greeting::Outdated));
+        assert_eq!(greeting(&[Message::Text("nonsense".into())]).await, Some(Greeting::Outdated));
+        assert_eq!(greeting(&[Message::Close(None)]).await, None);
+        assert_eq!(greeting(&[]).await, None);
+    }
 
     #[test]
     fn only_this_site_loopback_or_listed_origins_may_connect() {

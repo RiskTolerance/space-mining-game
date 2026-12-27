@@ -16,6 +16,7 @@ import type { SystemsState } from "../net/protocol/SystemsState";
 import type { TugSystem } from "../net/protocol/TugSystem";
 import type { WaitRecord } from "../net/protocol/WaitRecord";
 import { Connection, type ConnectionStatus, type InboundMsg } from "../net/connection";
+import { SeatPass } from "../net/seat-pass";
 import { controls } from "./crew";
 import { held } from "./dock";
 import { AsteroidField } from "./field";
@@ -137,6 +138,7 @@ export class Session {
   mismatch: { server: number; client: number } | null = null;
 
   private readonly connection: Connection;
+  private readonly pass = new SeatPass();
   private readonly onWelcome: (rules: Rules) => void;
   /** Each tug's last scan, by tug. */
   private readonly scans = new Map<EntityId, ScanState | null>();
@@ -250,6 +252,7 @@ export class Session {
           break;
         }
         this.mismatch = null;
+        this.pass.seated();
         this.playerId = msg.playerId;
         this.rules = msg.rules;
         this.inputIntervalMs = 1000 / msg.tickRate;
@@ -326,6 +329,11 @@ export class Session {
 
   private statusChanged(status: ConnectionStatus): void {
     if (status === "connecting") this.answered = false;
+    // The server seats nobody before it has read this greeting.
+    if (status === "open") {
+      const { token, was } = this.pass;
+      this.connection.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, token, was });
+    }
     if (status !== "open") this.playerId = null;
     if (status === "closed" && !this.answered) {
       this.full = false;

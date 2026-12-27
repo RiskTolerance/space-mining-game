@@ -10,6 +10,8 @@
 //!
 //! - `ship.rs`: a tug's state, mass and seats;
 //! - `crew.rs`: players joining, leaving and changing seats;
+//! - `returning.rs`: players who come back, and the seat each gets;
+//! - `news.rs`: what players are told of each other and of the Meridian's stores;
 //! - `flight.rs`: thrust and collisions with rocks and landmarks;
 //! - `turning.rs`: how a pilot turns and rolls a tug;
 //! - `contact.rs`: a tug's hull against the Meridian's;
@@ -44,9 +46,11 @@ mod impacts;
 mod jets;
 mod mining;
 mod mission;
+mod news;
 mod outfit;
 #[cfg(test)]
 mod pacing;
+mod returning;
 mod ship;
 mod shop;
 #[cfg(test)]
@@ -71,6 +75,7 @@ use super::maintenance::Director;
 use super::meridian::LAYOUT;
 use super::rocks::{self, Rocks};
 use super::saves::Save;
+use super::tally::IDLE_COUNT;
 use crate::protocol::{
     BlockState, CutterLimits, EntityId, EntityKind, EntityState, LandmarkCrater, LandmarkCut, LandmarkLobe,
     LandmarkShape, LandmarkState, MiningEvent, PlayerId, PlayerState, Rules, ServerMsg, ShipScan,
@@ -82,6 +87,7 @@ use flight::{MIN_THRUST_TO_TURN, TURN_RATE};
 use harvest::{DRONE_CELLS, DRONE_SADDLES};
 use mining::{CATCH_POINT, CUTTING_HEAD, LASER_ARC, asteroid_state, scan_state};
 use mission::Mission;
+use returning::Known;
 use ship::{CARGO_CAPACITY, PROPELLANT_CAPACITY, Ship};
 pub use shop::catalogue;
 use turning::{ROLL_EASE, ROLL_RATE, ROLL_TAP};
@@ -108,6 +114,8 @@ pub struct World {
     mothership: Mothership,
     // BTreeMaps so snapshots list things in a stable order.
     players: BTreeMap<PlayerId, Player>,
+    /// Where each player the server has met sat last.
+    known: Known,
     /// The tugs, in tug-number order. They live as long as the world.
     ships: BTreeMap<EntityId, Ship>,
     /// Parent rocks and freed blocks.
@@ -175,6 +183,7 @@ impl World {
         world.quota_scale = save.quota_scale;
         world.seed = save.belt_seed;
         world.campaign = save.campaign;
+        world.known = Known::from_save(save.crew);
         // The save doesn't hold the tugs' systems. New ones draw their faults
         // from the belt's seed, so each stop's restart brings its own.
         world.renew_systems(world.seed);
@@ -182,6 +191,7 @@ impl World {
             Phase::Stage => {
                 let plan = world.campaign.restart_stage().expect("a stop is under way");
                 world.set_up_stop(plan);
+                world.known.stop_started_over();
             }
             Phase::Shop => world.open_shop(),
             // The voyage is over.
@@ -210,6 +220,7 @@ impl World {
                 throttle: 0.0,
             },
             players: BTreeMap::new(),
+            known: Known::default(),
             ships: BTreeMap::new(),
             rocks: Rocks::new(rocks::swarm_around(&[])),
             landmarks: Vec::new(),
@@ -268,6 +279,7 @@ impl World {
             roll_ease: ROLL_EASE,
             roll_tap: ROLL_TAP,
             min_loose: cutter::FACE_CRACKED_SHARE,
+            idle_count: IDLE_COUNT,
             drone_cells: DRONE_CELLS.map(Into::into).into(),
             drone_saddles: DRONE_SADDLES.map(Into::into).into(),
         }

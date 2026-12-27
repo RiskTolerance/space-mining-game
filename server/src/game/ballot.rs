@@ -1,11 +1,10 @@
-//! A yes-or-no vote of the connected crew, by the departure board's rules
-//! (burn_window.rs): everyone who isn't idle has to agree, a solo player
-//! decides alone, nothing passes while the whole crew is idle, and nothing
-//! passes for a few seconds after a player drops out of a vote.
+//! A yes-or-no vote of the connected crew, by the rules in tally.rs. Like a
+//! vote at the departure board, a ballot passes nothing for a few seconds
+//! after a player drops out of it.
 
 use std::collections::BTreeSet;
 
-use super::burn_window::{RETURN_GRACE, agreed};
+use super::tally::{RETURN_GRACE, Tally};
 use crate::protocol::PlayerId;
 
 #[derive(Debug, Default)]
@@ -16,6 +15,7 @@ pub struct Ballot {
     crew: Vec<PlayerId>,
     /// Seconds until votes count again after a player dropped out.
     grace: f64,
+    tally: Tally,
 }
 
 impl Ballot {
@@ -28,6 +28,7 @@ impl Ballot {
     pub fn clear(&mut self) {
         self.votes.clear();
         self.grace = 0.0;
+        self.tally.stop();
     }
 
     /// Drops the votes of anyone who left, and returns whether the crew agrees.
@@ -38,7 +39,11 @@ impl Ballot {
         }
         self.crew = crew.to_vec();
         self.votes.retain(|p| crew.contains(p));
-        self.grace <= 0.0 && agreed(&self.votes, crew, idle)
+        if self.grace > 0.0 {
+            self.tally.stop();
+            return false;
+        }
+        self.tally.step(dt, &self.votes, crew, idle)
     }
 
     /// Who has voted, in id order.
@@ -50,10 +55,16 @@ impl Ballot {
     pub fn count_held(&self) -> Option<f64> {
         (!self.votes.is_empty() && self.grace > 0.0).then_some(self.grace)
     }
+
+    /// Seconds until the vote passes without an idle player, while it counts down.
+    pub fn count(&self) -> Option<f64> {
+        self.tally.seconds()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tally::IDLE_COUNT;
     use super::*;
 
     const P1: PlayerId = PlayerId(1);
@@ -66,7 +77,12 @@ mod tests {
         assert!(!ballot.step(DT, &[P1, P2], &[]), "nobody has voted");
         assert!(ballot.vote(P1, true) && !ballot.vote(P1, true));
         assert!(!ballot.step(DT, &[P1, P2], &[]), "P2 hasn't agreed");
-        assert!(ballot.step(DT, &[P1, P2], &[P2]), "an idle player doesn't hold it up");
+        let mut seconds = 0.0;
+        while !ballot.step(DT, &[P1, P2], &[P2]) {
+            assert!(ballot.count().is_some() && seconds < 60.0, "an idle player doesn't hold it up for good");
+            seconds += DT;
+        }
+        assert!((seconds - IDLE_COUNT).abs() < 0.15, "the count took {seconds} s");
         assert!(!ballot.step(DT, &[P1, P2], &[P1, P2]), "nothing passes with everyone idle");
         ballot.vote(P2, true);
         assert!(ballot.step(DT, &[P1, P2], &[]));

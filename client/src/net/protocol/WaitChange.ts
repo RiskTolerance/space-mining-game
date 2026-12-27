@@ -6,9 +6,15 @@ import type { Line } from "./Line";
  */
 export type WaitChange = { line: Line, 
 /**
- * What came in.
+ * How much more the Meridian held after the wait than before; negative
+ * where the crew's tugs used more than came in.
  */
 gained: number, 
+/**
+ * What the crew's tugs used of the line during the wait: water that
+ * filled their propellant tanks, nickel-iron that went into their repairs.
+ */
+used: number, 
 /**
  * How much the target rose.
  */

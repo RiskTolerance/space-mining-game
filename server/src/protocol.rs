@@ -24,7 +24,7 @@ use ts_rs::TS;
 /// The shape of every message below. Sent in [`ServerMsg::Welcome`]; `cargo
 /// test` also writes it to the client as `PROTOCOL_VERSION` (see the
 /// `export_bindings_protocol_version` test), so the two can be compared.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -33,6 +33,45 @@ pub struct PlayerId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct EntityId(pub u32);
+
+/// Proves that a connection comes from a page the server has met, so that a
+/// player who comes back gets their own seat. 32 hexadecimal digits that each
+/// page draws at random. A token is a secret between that page and the server:
+/// no message to a client carries one, and printing one for a log hides it.
+#[derive(Clone, Copy, PartialEq, Eq, TS)]
+#[ts(export, type = "string")]
+pub struct SeatToken(u128);
+
+impl SeatToken {
+    const DIGITS: usize = 32;
+
+    #[cfg(test)]
+    pub const fn test(token: u128) -> Self {
+        Self(token)
+    }
+}
+
+impl std::fmt::Debug for SeatToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SeatToken(hidden)")
+    }
+}
+
+impl Serialize for SeatToken {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!("{:032x}", self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for SeatToken {
+    /// The error leaves the text out: errors are logged.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let hex = text.len() == Self::DIGITS && text.bytes().all(|b| b.is_ascii_hexdigit());
+        let token = if hex { u128::from_str_radix(&text, 16).ok() } else { None };
+        token.map(Self).ok_or_else(|| serde::de::Error::custom("a seat token is 32 hexadecimal digits"))
+    }
+}
 
 /// `[x, y, z]`
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
@@ -49,6 +88,20 @@ pub struct Quat(pub [f64; 4]);
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum ClientMsg {
+    /// Who is connecting. The first message on every connection: the server
+    /// gives nobody a seat before it. A client with another
+    /// `protocol_version` gets [`ServerMsg::Welcome`] with the server's own,
+    /// and no seat.
+    Hello {
+        protocol_version: u32,
+        /// This page's own token, the same each time the page connects.
+        token: SeatToken,
+        /// The token of the page that this browser tab showed before, after a
+        /// reload. A player who had that token gets their seat back, unless
+        /// somebody plays with the token now: then this tab is a copy of
+        /// theirs, and its player is a new one.
+        was: Option<SeatToken>,
+    },
     /// Latency probe; echoed back as [`ServerMsg::Pong`].
     Ping { client_time: f64 },
     /// Current control state. Replaces whatever was sent before.
@@ -99,7 +152,8 @@ pub enum ClientMsg {
     Assist { on: bool },
     /// Move to a seat: the other seat in your own tug (swapping with whoever
     /// sits there), or a free seat in the other tug while neither tug is
-    /// [`DockPhase::Out`]. Refused otherwise.
+    /// [`DockPhase::Out`]. A change of tugs that can't be is answered with
+    /// [`ServerMsg::SeatRefused`].
     TakeSeat { ship: EntityId, seat: Seat },
     /// Leave the berth: the Meridian releases a docked tug with a gentle push
     /// out of the bay. Only counts from whoever works the pilot's controls,
@@ -167,7 +221,8 @@ pub enum ClientMsg {
 #[ts(export)]
 pub enum ServerMsg {
     /// Always the first message on an accepted connection. `protocol_version`
-    /// is this server's [`PROTOCOL_VERSION`].
+    /// is this server's [`PROTOCOL_VERSION`]; a client with another gets
+    /// nothing after it, and the server closes the connection.
     Welcome {
         protocol_version: u32,
         player_id: PlayerId,
@@ -264,6 +319,64 @@ pub enum ServerMsg {
         days: f64,
         now: f64,
     },
+    /// This player can't change tugs now. Sent only to that player.
+    SeatRefused {
+        reason: SeatRefusal,
+    },
+    /// Something happened that this player should hear of. Sent once.
+    News(News),
+}
+
+/// Why a player can't move to a seat in the other tug. Tugs are numbered as in
+/// [`ShipState::tug`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SeatRefusal {
+    /// The player's own tug or the other one is [`DockPhase::Out`].
+    TugOut { tug: u32 },
+    /// Both seats of the other tug are taken.
+    TugFull { tug: u32 },
+    /// Somebody took that seat first.
+    SeatTaken { tug: u32, seat: Seat },
+}
+
+/// News for one player: what the rest of the crew did, and what the Meridian
+/// counted or spent. Crew members go by their slot, because one who left is in
+/// no snapshot any more. Tugs are numbered as in [`ShipState::tug`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum News {
+    /// `who` left `seat` of `tug` and the game. `empty`: nobody is aboard that
+    /// tug now.
+    Left { who: CrewSlot, tug: u32, seat: Seat, empty: bool },
+    /// `who` joined the game in `seat` of `tug`. `back`: `who` was here before.
+    Arrived { who: CrewSlot, tug: u32, seat: Seat, back: bool },
+    /// `who`, in the player's own tug, changed seats with them. `seat` is the
+    /// player's own seat now.
+    Swapped { who: CrewSlot, seat: Seat },
+    /// `who` left the seat `left` of tug `from` for `seat` of tug `tug`.
+    /// `empty`: nobody is aboard tug `from` now.
+    Moved { who: CrewSlot, from: u32, left: Seat, empty: bool, tug: u32, seat: Seat },
+    /// `who` bought an upgrade, which fits both tugs.
+    BoughtUpgrade { who: CrewSlot, upgrade: UpgradeId },
+    /// `who` had the workshop strip out a spare.
+    BoughtSpare { who: CrewSlot, spare: Spare },
+    /// The player came back to find `by` in their old seat, and sits in `seat`
+    /// of `tug` now.
+    Reseated { by: CrewSlot, tug: u32, seat: Seat },
+    /// The server restarted while the player was aboard, so the stop started
+    /// over with every tug docked.
+    Restarted,
+    /// The Meridian has unloaded `tug`, and counted this much on the departure
+    /// board, in standard tonnes.
+    Delivered { tug: u32, counted: Tonnes },
+    /// The bay finished `job` on `tug`, with `spent` from the Meridian's stores.
+    Repaired { tug: u32, job: BayJob, spent: RepairStock },
+    /// The bay overhauled both tugs on the way to the next stop, with `spent`
+    /// from the Meridian's stores.
+    Overhauled { spent: RepairStock },
 }
 
 /// A cutter job request.
@@ -351,6 +464,9 @@ pub struct Rules {
     /// Share of an ice face that has to be loose before the face counts as
     /// cracked, 0–1.
     pub min_loose: f64,
+    /// How long a vote counts down, in plain sight, before it passes without an
+    /// idle player who hasn't voted, s. See [`VoteCount`].
+    pub idle_count: f64,
     /// Where each drone lies when it has nothing to fetch, by its place in
     /// [`HarvestState::drones`], in the mothership's local frame. A drone in
     /// its cell points along the mothership's nose with its roof to starboard,
@@ -414,8 +530,8 @@ pub struct PlayerState {
     /// The tug this player is aboard.
     pub ship: EntityId,
     pub seat: Seat,
-    /// The player hasn't touched the game for two minutes. Votes at the
-    /// departure board pass without them until they are back.
+    /// The player hasn't touched the game for two minutes. A vote passes
+    /// without them after a [`VoteCount`], unless they come back first.
     pub idle: bool,
     /// Which way the player's head is turned from straight ahead in the seat:
     /// yaw to the right, then pitch up, radians.
@@ -1031,6 +1147,8 @@ pub struct MissionState {
     pub propellant_issued: f64,
     pub board: BoardState,
     pub votes: CrewVotes,
+    /// The vote that is about to pass without an idle player, if one is.
+    pub count: Option<VoteCount>,
     /// The last wait at this stop, if the crew has waited.
     pub last_wait: Option<WaitRecord>,
     /// How the Meridian left, once it is leaving.
@@ -1064,6 +1182,35 @@ pub struct CrewVotes {
     pub new_expedition: Vec<PlayerId>,
     /// Seconds the count still waits for a player who dropped out during a vote.
     pub count_held: Option<f64>,
+}
+
+/// A vote that everyone at the keys has answered, about to pass without the
+/// crew members who are idle. Anything one of them does stops the count,
+/// because that player isn't idle any more.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct VoteCount {
+    pub vote: CountedVote,
+    /// Seconds until the vote passes, from [`Rules::idle_count`].
+    pub seconds: f64,
+    /// The idle players who haven't voted.
+    pub idle: Vec<PlayerId>,
+}
+
+/// What a vote is for.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum CountedVote {
+    /// The Meridian leaves the stop.
+    Leave,
+    /// The crew waits this many days.
+    Wait { days: f64 },
+    /// The next stop starts.
+    Start,
+    /// A new expedition takes the place of this one.
+    NewExpedition,
 }
 
 /// The lines of the departure board.
@@ -1226,8 +1373,12 @@ pub struct WaitRecord {
 #[ts(export)]
 pub struct WaitChange {
     pub line: Line,
-    /// What came in.
+    /// How much more the Meridian held after the wait than before; negative
+    /// where the crew's tugs used more than came in.
     pub gained: f64,
+    /// What the crew's tugs used of the line during the wait: water that
+    /// filled their propellant tanks, nickel-iron that went into their repairs.
+    pub used: f64,
     /// How much the target rose.
     pub target_rise: f64,
 }
@@ -2317,6 +2468,17 @@ mod tests {
 
     #[test]
     fn decodes_client_messages() {
+        assert_eq!(
+            decode_text(
+                r#"{"type":"hello","protocolVersion":22,"token":"0123456789abcdef0123456789abcdef","was":null}"#
+            )
+            .unwrap(),
+            ClientMsg::Hello {
+                protocol_version: 22,
+                token: SeatToken(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef),
+                was: None
+            }
+        );
         assert_eq!(decode_text(r#"{"type":"ping","clientTime":12.5}"#).unwrap(), ClientMsg::Ping { client_time: 12.5 });
         assert_eq!(
             decode_text(r#"{"type":"input","thrust":[0,0,-1],"aim":[0,0,-1],"turn":true,"roll":-1,"boost":true}"#)
@@ -2393,9 +2555,41 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_token_keeps_out_of_logs() {
+        let secret = "00c0ffee00c0ffee00c0ffee00c0ffee";
+        let token: SeatToken = serde_json::from_str(&format!("\"{secret}\"")).unwrap();
+        assert_eq!(serde_json::to_string(&token).unwrap(), format!("\"{secret}\""), "a save gives it back whole");
+        let hello = ClientMsg::Hello { protocol_version: PROTOCOL_VERSION, token, was: Some(token) };
+        assert!(!format!("{hello:?}").contains(&secret[..8]));
+        // The server logs why it couldn't read a message.
+        for bad in [&secret[1..], "+0c0ffee00c0ffee00c0ffee00c0ffee", "zzc0ffee00c0ffee00c0ffee00c0ffee"] {
+            let text = format!(r#"{{"type":"hello","protocolVersion":22,"token":"{bad}","was":null}}"#);
+            let err = decode_text(&text).unwrap_err().to_string();
+            assert!(err.contains("32 hexadecimal digits") && !err.contains("c0ffee"), "{err}");
+        }
+    }
+
+    #[test]
     fn encodes_server_messages() {
         let full = ServerMsg::Full { max_players: 4 };
         assert_eq!(encoded(&full), r#"{"type":"full","maxPlayers":4}"#);
+
+        let left = News::Left { who: CrewSlot(1), tug: 0, seat: Seat::Pilot, empty: false };
+        assert_eq!(
+            encoded(&ServerMsg::News(left)),
+            r#"{"type":"news","kind":"left","who":1,"tug":0,"seat":"pilot","empty":false}"#
+        );
+        assert_eq!(encoded(&ServerMsg::News(News::Restarted)), r#"{"type":"news","kind":"restarted"}"#);
+        let spent = RepairStock { nickel_iron: 5.0, laser_crystals: 0, electronics: 0 };
+        assert_eq!(
+            encoded(&ServerMsg::News(News::Repaired { tug: 1, job: BayJob::ReplacePump, spent })),
+            concat!(
+                r#"{"type":"news","kind":"repaired","tug":1,"job":{"kind":"replacePump"},"#,
+                r#""spent":{"nickelIron":5.0,"laserCrystals":0,"electronics":0}}"#
+            )
+        );
+        let refused = ServerMsg::SeatRefused { reason: SeatRefusal::TugOut { tug: 1 } };
+        assert_eq!(encoded(&refused), r#"{"type":"seatRefused","reason":{"kind":"tugOut","tug":1}}"#);
 
         let probe = ServerMsg::Probe { ship: EntityId(1), zone: 2, panel: 4, signal: 0.5 };
         assert_eq!(encoded(&probe), r#"{"type":"probe","ship":1,"zone":2,"panel":4,"signal":0.5}"#);
@@ -2440,6 +2634,7 @@ mod tests {
                 roll_ease: 0.5,
                 roll_tap: 0.25,
                 min_loose: 0.75,
+                idle_count: 10.0,
                 drone_cells: vec![Vec3([3.5, -29.0, 23.0])],
                 drone_saddles: vec![],
             },
@@ -2447,7 +2642,7 @@ mod tests {
         assert_eq!(
             encoded(&welcome),
             concat!(
-                r#"{"type":"welcome","protocolVersion":20,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
+                r#"{"type":"welcome","protocolVersion":22,"playerId":2,"tickRate":30,"rules":{"maxPlayers":4,"#,
                 r#""cargoCapacity":60.0,"propellantCapacity":18.0,"beamRange":100.0,"scanRange":100.0,"laserArc":1.5,"#,
                 r#""cuttingHead":[-4.5,-0.5,-9.0],"#,
                 r#""cutter":{"power":0.15,"sweep":[0.1,200.0],"spot":[0.0,1.0],"focus":[1.0,100.0]},"#,
@@ -2456,7 +2651,7 @@ mod tests {
                 r#""dockOffset":[0.0,0.0,10.0],"#,
                 r#""dockRange":40.0,"berths":[[1.0,2.0,3.0]],"berthSpeed":5.0,"turnRate":4.0,"minThrustToTurn":0.05,"#,
                 r#""rollRate":1.0,"rollEase":0.5,"rollTap":0.25,"#,
-                r#""minLoose":0.75,"droneCells":[[3.5,-29.0,23.0]],"droneSaddles":[]}}"#
+                r#""minLoose":0.75,"idleCount":10.0,"droneCells":[[3.5,-29.0,23.0]],"droneSaddles":[]}}"#
             )
         );
 
@@ -2563,12 +2758,13 @@ mod tests {
                     count_held: None,
                 },
                 votes: CrewVotes { start: vec![PlayerId(2)], new_expedition: vec![], count_held: None },
+                count: Some(VoteCount { vote: CountedVote::Wait { days: 4.0 }, seconds: 7.5, idle: vec![PlayerId(1)] }),
                 last_wait: Some(WaitRecord {
                     tick: 2,
                     from_day: 0.0,
                     days: 6.0,
                     spread: [1.0, 1.5],
-                    lines: vec![WaitChange { line: Line::Water, gained: 9.0, target_rise: 2.0 }],
+                    lines: vec![WaitChange { line: Line::Water, gained: 9.0, used: 0.5, target_rise: 2.0 }],
                     researched: vec![],
                 }),
                 departure: Some(DepartureState {
@@ -2607,8 +2803,9 @@ mod tests {
                 r#""waitHolds":[{"kind":"tugAway","ship":3}],"#,
                 r#""leaveHolds":[{"kind":"belowFloor","line":"nickelIron","short":4.0}],"countHeld":null},"#,
                 r#""votes":{"start":[2],"newExpedition":[],"countHeld":null},"#,
+                r#""count":{"vote":{"kind":"wait","days":4.0},"seconds":7.5,"idle":[1]},"#,
                 r#""lastWait":{"tick":2,"fromDay":0.0,"days":6.0,"spread":[1.0,1.5],"#,
-                r#""lines":[{"line":"water","gained":9.0,"targetRise":2.0}],"researched":[]},"#,
+                r#""lines":[{"line":"water","gained":9.0,"used":0.5,"targetRise":2.0}],"researched":[]},"#,
                 r#""departure":{"reason":"voted","day":6.0,"waited":6.0,"lines":[{"line":"water","floor":1.0,"#,
                 r#""target":2.0,"held":3.0,"standing":"metTarget","surplus":1.0,"owed":0.0}],"#,
                 r#""shieldLoan":0.0,"lateDays":0.0,"ended":false,"researched":[]}}}"#
