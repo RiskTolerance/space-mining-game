@@ -280,16 +280,23 @@ impl BurnWindow {
         Some(days.min(self.days_left()))
     }
 
-    /// `yes` votes for the wait on the table, taking back a vote to leave,
-    /// and `false` withdraws. The proposal goes with its last vote. Returns
-    /// whether anything changed.
-    pub fn vote_wait(&mut self, player: PlayerId, yes: bool) -> bool {
+    /// The wait on the table as it would run now, days: capped at the close.
+    pub fn on_table(&self) -> Option<f64> {
+        self.wait.map(|days| days.min(self.days_left()))
+    }
+
+    /// `yes` votes for the wait of `days` on the table, taking back a vote to
+    /// leave, and `false` withdraws. A vote for any other wait is refused, as
+    /// the table may have changed since the voter looked. The proposal goes
+    /// with its last vote. Returns whether anything changed.
+    pub fn vote_wait(&mut self, player: PlayerId, yes: bool, days: f64) -> bool {
         if !yes {
             let withdrew = self.wait_votes.remove(&player);
             self.drop_empty_proposal();
             return withdrew;
         }
-        if self.wait.is_none() || !self.can_wait() {
+        // Two waits past the close are the same wait, so both sides are capped.
+        if self.on_table() != Some(days.min(self.days_left())) || !self.can_wait() {
             return false;
         }
         self.leave_votes.remove(&player);
@@ -393,7 +400,7 @@ impl BurnWindow {
             spread: self.spread(),
             lines,
             longest_wait: self.longest_wait(),
-            wait: self.wait.map(|days| days.min(self.days_left())),
+            wait: self.on_table(),
             wait_votes: self.wait_votes.iter().copied().collect(),
             leave_votes: self.leave_votes.iter().copied().collect(),
             count_held: (voting && self.grace > 0.0).then_some(self.grace),
@@ -534,11 +541,11 @@ mod tests {
         assert_eq!(window.propose_wait(P1, 10.0), Some(10.0));
         assert_eq!(window.step(&docked(Lines::ZERO, &crew)), None, "P2 hasn't agreed");
         assert_eq!((window.board().wait, window.board().wait_votes), (Some(10.0), vec![P1]));
-        assert!(window.vote_wait(P2, true));
+        assert!(window.vote_wait(P2, true, 10.0));
         let (_, days) = waited(window.step(&docked(Lines::ZERO, &crew)));
         assert_eq!(days, 10.0);
         assert_eq!(window.board().wait, None, "the proposal is spent");
-        assert!(!window.vote_wait(P1, true), "nothing on the table to vote for");
+        assert!(!window.vote_wait(P1, true, 10.0), "nothing on the table to vote for");
 
         // A solo player decides alone: proposing is voting.
         let mut solo = BurnWindow::new(plan(StageId::MidBelt));
@@ -553,18 +560,18 @@ mod tests {
         let crew = [P1, P2, P3];
         window.step(&docked(Lines::ZERO, &crew));
         window.propose_wait(P1, 10.0);
-        window.vote_wait(P2, true);
+        window.vote_wait(P2, true, 10.0);
         window.propose_wait(P3, 12.0);
         assert_eq!(window.board().wait_votes, [P3], "a new number is a new vote");
         window.propose_wait(P1, 12.0);
         assert_eq!(window.board().wait_votes, [P1, P3], "the same number is a vote for it");
 
-        assert!(window.vote_wait(P1, false));
+        assert!(window.vote_wait(P1, false, 12.0));
         assert_eq!(window.board().wait_votes, [P3], "a vote can be withdrawn");
-        assert!(window.vote_wait(P2, true));
+        assert!(window.vote_wait(P2, true, 12.0));
         assert_eq!(window.step(&docked(Lines::ZERO, &[P1, P2])), None, "P3 left, and P1 hasn't voted");
         assert_eq!(window.board().wait_votes, [P2], "P3's vote left with P3");
-        window.vote_wait(P2, false);
+        window.vote_wait(P2, false, 12.0);
         assert_eq!(window.board().wait, None, "nobody backs the proposal any more");
         window.propose_wait(P2, 5.0);
 
@@ -692,7 +699,7 @@ mod tests {
         window.step(&docked(held, &[P1, P2]));
         let capped = window.propose_wait(P1, 100.0).unwrap();
         assert!((capped - window.days_left()).abs() < 1e-12, "capped at the close: {capped}");
-        window.vote_wait(P2, true);
+        window.vote_wait(P2, true, capped);
         let (_, days) = waited(window.step(&docked(held, &[P1, P2])));
         assert!((days - 60.0).abs() < 1e-3);
         assert_eq!(window.day(), 60.0, "exactly the close");
@@ -872,7 +879,7 @@ mod tests {
         held.pgm_ore += 240.0;
         window.step(&docked(held, &crew));
         window.propose_wait(P1, 10.0);
-        window.vote_wait(P2, true);
+        window.vote_wait(P2, true, 10.0);
         let (from, days) = waited(window.step(&docked(held, &crew)));
         held.water += 0.7 * days; // the world runs the harvesters forward
         assert!(from < 1e-3 && held.water < window.board().lines[0].target);

@@ -33,8 +33,8 @@ export type UiAction =
   | { kind: "launch" }
   /** Put a wait of `days` to the crew, which counts as our vote for it. */
   | { kind: "proposeWait"; days: number }
-  /** Vote for the wait on the departure board, or take that vote back. */
-  | { kind: "voteWait"; yes: boolean }
+  /** Vote for the wait of `days` on the departure board, or take that vote back. */
+  | { kind: "voteWait"; yes: boolean; days: number }
   /** Vote for the Meridian to leave, or take that vote back. */
   | { kind: "voteLeave"; yes: boolean }
   /** Buy an upgrade from the stock and have it fitted to both tugs. */

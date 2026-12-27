@@ -120,7 +120,10 @@ export class Session {
   full = false;
   /** Null until our tug first docks with the rest of the crew's. */
   outlook: Outlook | null = null;
-  /** The cracked ice faces and the Meridian's drones; null until the server first says. */
+  /**
+   * The cracked ice faces and the Meridian's drones; null until the server
+   * first says. The newest there is, about 100 ms ahead of `Frame.harvest`.
+   */
   harvest: HarvestState | null = null;
   /**
    * The last wait the crew agreed while we were connected. Set as soon as its
@@ -128,6 +131,8 @@ export class Session {
    * the transition can cover the belt's jump.
    */
   skipped: WaitRecord | null = null;
+  /** Our last vote to wait, if the server refused it because the proposal had changed. */
+  missedVote: { days: number; now: number } | null = null;
   /** Set while the server speaks a different protocol version; we don't play then. */
   mismatch: { server: number; client: number } | null = null;
 
@@ -160,6 +165,7 @@ export class Session {
 
   /** Returns false (and drops the message) if not connected. */
   send(msg: ClientMsg): boolean {
+    if (msg.type === "voteWait" || msg.type === "proposeWait") this.missedVote = null;
     return this.connection.send(msg);
   }
 
@@ -255,6 +261,7 @@ export class Session {
         this.campaign = null;
         this.harvest = null;
         this.skipped = null;
+        this.missedVote = null;
         this.lastWaitTick = undefined;
         this.onWelcome(msg.rules);
         break;
@@ -286,9 +293,13 @@ export class Session {
         break;
       case "snapshot":
         this.noteWait(msg.mission.lastWait);
+        if (msg.mission.board.wait === null) this.missedVote = null;
         this.field.update(msg.asteroids, msg.tick);
         for (const block of msg.blocks) this.blockResources.set(block.id, block.resource);
-        this.snapshots.push(msg, performance.now());
+        this.snapshots.push(msg, this.harvest, performance.now());
+        break;
+      case "waitVoteRefused":
+        this.missedVote = { days: msg.days, now: msg.now };
         break;
       case "systems":
       case "systemEvent":

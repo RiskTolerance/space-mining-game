@@ -4,6 +4,7 @@ import type { BlockState } from "../net/protocol/BlockState";
 import type { EntityId } from "../net/protocol/EntityId";
 import type { EntityKind } from "../net/protocol/EntityKind";
 import type { EntityState } from "../net/protocol/EntityState";
+import type { HarvestState } from "../net/protocol/HarvestState";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerState } from "../net/protocol/PlayerState";
@@ -32,6 +33,8 @@ export interface Frame {
   /** The freed blocks' make-up; their motion is in `entities`. */
   blocks: readonly BlockState[];
   mission: MissionState;
+  /** The harvest as the server had last told it when `mission` was sent. */
+  harvest: HarvestState | null;
 }
 
 /** A snapshot's events, with the tick they happened on. */
@@ -64,6 +67,7 @@ interface StoredSnapshot {
   ships: ShipState[];
   blocks: BlockState[];
   mission: MissionState;
+  harvest: HarvestState | null;
 }
 
 /**
@@ -121,7 +125,8 @@ export class SnapshotBuffer {
     return this.snapshots.at(-1)?.ships.find((ship) => ship.id === id);
   }
 
-  push(msg: SnapshotMsg, now: number): void {
+  /** Adds the snapshot `msg`, which reached us at `now`, with the last `harvest` sent before it. */
+  push(msg: SnapshotMsg, harvest: HarvestState | null, now: number): void {
     const latest = this.latestTick;
     if (latest !== null && msg.tick <= latest) return;
 
@@ -132,6 +137,7 @@ export class SnapshotBuffer {
       ships: msg.ships,
       blocks: msg.blocks,
       mission: msg.mission,
+      harvest,
     });
     if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.shift();
     if (msg.events.length > 0) this.pending.push({ tick: msg.tick, events: msg.events });
@@ -199,6 +205,7 @@ export class SnapshotBuffer {
       ships: to.ships,
       blocks: to.blocks,
       mission: to.mission,
+      harvest: to.harvest,
     };
   }
 }

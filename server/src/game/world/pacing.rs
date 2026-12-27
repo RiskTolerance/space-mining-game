@@ -913,8 +913,8 @@ fn play_voyage(seed: u64, pilots: u32, goal: Goal, stops: u32) -> Vec<Shopping> 
             // The pilots end alongside, a few metres short of their berths.
             world.ships.values_mut().for_each(|s| s.dock = Dock::Docked);
             steps(world, 5.0);
-            world.propose_wait(P1, stop.wait.round()).expect("a wait to vote on");
-            players.iter().for_each(|&p| _ = world.vote_wait(p, true));
+            let days = world.propose_wait(P1, stop.wait.round()).expect("a wait to vote on");
+            players.iter().for_each(|&p| _ = world.vote_wait(p, true, days));
             assert!(step_until(world, 60.0, |w| w.mission.window.day() >= stop.wait.round() - 1e-6));
             steps(world, 1.0);
             // A wait to the close ends in the burn by itself.

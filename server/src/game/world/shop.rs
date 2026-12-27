@@ -154,7 +154,7 @@ impl World {
         if yes {
             self.start_vote.vote(player, false);
             self.mission.window.vote_leave(player, false);
-            self.mission.window.vote_wait(player, false);
+            self.mission.window.vote_wait(player, false, 0.0);
         }
         self.renew_vote.vote(player, yes)
     }
@@ -727,7 +727,7 @@ mod tests {
         world.queue_research(P1, ResearchId::PulsedMode).unwrap();
         world.bring_in(Lines { water: 1.0, ..Lines::ZERO });
         world.propose_wait(P1, 50.0);
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 50.0);
         world.step(DT);
         assert!(world.campaign.known(ResearchId::Machining));
         while world.campaign.use_spare(Spare::Electronics).is_ok() {}
@@ -767,7 +767,7 @@ mod tests {
         ship_mut(world, P1).dock = crate::game::world::docking::Dock::Docked;
         steps(world, 1.0);
         world.propose_wait(P1, 1.0).unwrap();
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 1.0);
         world.step(DT);
         assert!(world.mission.last_wait.is_some());
         assert!(world.harvest.drones().iter().any(|d| d.load > 0.0), "{:?}", world.harvest.drones());
@@ -804,6 +804,36 @@ mod tests {
             assert!((world.harvest.water() * 1000.0 - banked - 3000.0).abs() < 1e-6, "with the reserve");
             assert_eq!(drones(world), (8, true, 0), "the next stop has faces of its own");
         }
+    }
+
+    #[test]
+    fn a_wait_to_the_close_banks_the_water_the_board_promised() {
+        let mut world = world();
+        world.add_player(P1);
+        world.add_player(P2);
+        world.step(DT);
+        world.propose_wait(P1, 58.0).unwrap();
+        world.vote_wait(P2, true, 58.0);
+        world.step(DT);
+        // A face cracked this late still has drones out at the close.
+        drones_at_work(&mut world);
+        world.bring_in(Lines { water: 40.0, nickel_iron: 100.0, pgm_ore: 100.0, ..Lines::ZERO });
+        world.step(DT);
+        let promised = world.wait_previews(&world.project_harvest()).pop().unwrap();
+        assert!(promised.forces_burn);
+        world.propose_wait(P1, promised.days).unwrap();
+        world.vote_wait(P2, true, promised.days);
+        world.step(DT);
+        let in_hand = world.harvest.in_hand() * 1000.0;
+        assert!(in_hand > 10.0, "the drones are out: {in_hand} t");
+        world.step(DT);
+        let board = &promised.lines[0];
+        let summary = world.mission.departure.as_ref().unwrap().lines[0];
+        assert!((summary.held - board.held).abs() < 1.0, "{} t left with, {} t on the board", summary.held, board.held);
+        assert!((summary.target - board.target).abs() < 1.0);
+        assert!(step_until(&mut world, 60.0, |w| w.mission.phase == MissionPhase::Shop));
+        let banked = state(&world).stock[0].amount;
+        assert!((banked - (summary.held - summary.target)).abs() < 1e-6, "the shop has what the leg didn't need");
     }
 
     #[test]

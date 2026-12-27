@@ -197,6 +197,8 @@ export interface HudState {
   mission: MissionState | null;
   /** What waiting and leaving would mean; null until the server first says. */
   outlook: Outlook | null;
+  /** The player's vote for a wait of `days`, which came after the wait on the table had changed to `now` days. */
+  missedVote: { days: number; now: number } | null;
   /** What the shop sells and the lab teaches; null until the server first says. */
   catalogue: Catalogue | null;
   /** What the expedition owns, holds and researches; null until the server first says. */
@@ -291,6 +293,7 @@ const EMPTY_HUD: HudState = {
   ships: [],
   mission: null,
   outlook: null,
+  missedVote: null,
   catalogue: null,
   campaign: null,
   harvest: null,

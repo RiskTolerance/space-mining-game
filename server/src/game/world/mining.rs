@@ -153,6 +153,13 @@ impl World {
     /// freed block needs an id.
     pub(super) fn cut(&mut self, dt: f64) {
         let mut routed = Vec::new();
+        // Kerfs on a face that another tug has cracked: no clean block is left in it.
+        let kerf_on_cracked = |s: &Ship| {
+            matches!(s.laser.job(), Job::Kerf(_))
+                && s.job_site.is_some_and(|site| self.is_cracked(site.rock, site.frame.at))
+        };
+        let cracked: Vec<EntityId> =
+            self.ships.iter().filter(|(_, ship)| kerf_on_cracked(ship)).map(|(&id, _)| id).collect();
         for (&id, ship) in &mut self.ships {
             if ship.held() || !ship.is_crewed() {
                 if *ship.laser.job() != Job::Idle {
@@ -191,6 +198,8 @@ impl World {
                     };
                     let blocked = if spent {
                         Some(Blocked::RockSpent)
+                    } else if cracked.contains(&id) {
+                        Some(Blocked::FaceCracked)
                     } else if (head - target).normalize_or_zero().dot(normal) < MIN_FACE_SINE {
                         Some(Blocked::FaceTurnedAway)
                     } else {

@@ -110,8 +110,10 @@ pub enum ClientMsg {
     /// it. A different number from the one on the board clears the votes for
     /// that one. Refused while [`BoardState::wait_holds`] lists anything.
     ProposeWait { days: f64 },
-    /// Vote for the wait on the board, or withdraw the vote.
-    VoteWait { yes: bool },
+    /// Vote for the wait on the board, or withdraw the vote. `days` is
+    /// [`BoardState::wait`] as the voter saw it: a vote for a wait that is no
+    /// longer on the board is answered with [`ServerMsg::WaitVoteRefused`].
+    VoteWait { yes: bool, days: f64 },
     /// Vote for the Meridian to leave now, or withdraw the vote. Refused
     /// while [`BoardState::leave_holds`] lists anything.
     VoteLeave { yes: bool },
@@ -251,6 +253,12 @@ pub enum ServerMsg {
     SystemRefused {
         action: SystemAction,
         reason: SystemRefusal,
+    },
+    /// This player's vote for a wait of `days` didn't count: by the time the
+    /// vote arrived, the board had a wait of `now` days. Sent only to that player.
+    WaitVoteRefused {
+        days: f64,
+        now: f64,
     },
 }
 
@@ -796,6 +804,8 @@ pub enum Blocked {
     Unsteady,
     /// The auto-cutter has stopped until the heat sink has cooled.
     Cooling,
+    /// The other tug cracked the face under the kerf: no clean block is left in it.
+    FaceCracked,
 }
 
 /// The free block nearest a tug's catch point, and whether it would be caught.
@@ -2344,7 +2354,10 @@ mod tests {
         );
         assert_eq!(decode_text(r#"{"type":"launch"}"#).unwrap(), ClientMsg::Launch);
         assert_eq!(decode_text(r#"{"type":"proposeWait","days":6}"#).unwrap(), ClientMsg::ProposeWait { days: 6.0 });
-        assert_eq!(decode_text(r#"{"type":"voteWait","yes":true}"#).unwrap(), ClientMsg::VoteWait { yes: true });
+        assert_eq!(
+            decode_text(r#"{"type":"voteWait","yes":true,"days":6}"#).unwrap(),
+            ClientMsg::VoteWait { yes: true, days: 6.0 }
+        );
         assert_eq!(decode_text(r#"{"type":"voteLeave","yes":false}"#).unwrap(), ClientMsg::VoteLeave { yes: false });
         assert_eq!(decode_text(r#"{"type":"active"}"#).unwrap(), ClientMsg::Active);
         assert_eq!(

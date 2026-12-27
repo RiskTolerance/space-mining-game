@@ -1,18 +1,21 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { SETTLE_TIME } from "../game/deck";
 import { TugJets } from "../game/jets";
+import { Session } from "../game/session";
+import type { InboundMsg } from "../net/connection";
 import type { BoardState } from "../net/protocol/BoardState";
 import type { CampaignState } from "../net/protocol/CampaignState";
 import type { HarvestState } from "../net/protocol/HarvestState";
 import type { LeaveReason } from "../net/protocol/LeaveReason";
 import type { MiningEvent } from "../net/protocol/MiningEvent";
 import type { MissionState } from "../net/protocol/MissionState";
+import { PROTOCOL_VERSION } from "../net/protocol/ProtocolVersion";
 import type { Rules } from "../net/protocol/Rules";
 import type { ScanState } from "../net/protocol/ScanState";
 import type { ShipState } from "../net/protocol/ShipState";
 import { Ears } from "./ears";
-import type { Heard } from "./heard";
+import { type Heard, hear } from "./heard";
 import { LOOP_NAMES } from "./loops";
 import { PLACES, panOf } from "./pan";
 import { makeShot, SHOT_NAMES, type ShotName } from "./shots";
@@ -273,6 +276,54 @@ describe("Ears", () => {
     expect(lands(at(flying, "docked"), at(landed, "docked"), at(landed, "docked"))).toBe(1);
     expect(lands(at(flying, "out"), at(landed, "out"))).toBe(0);
     expect(lands(at(flying, "docked"), at(landed, "docked", { ...MISSION, ...WAITED }))).toBe(0);
+  });
+
+  it("hears a drone land on the frame that shows the landing, and none as a wait begins", () => {
+    /** What a docked player hears when a drone's landing and `lastWait` come with tick 10. */
+    const played = (lastWait: MissionState["lastWait"]) => {
+      let clock = 0;
+      const time = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      const session = new Session("", () => {});
+      const receive = (msg: object) => session["receive"](msg as InboundMsg);
+      const step = (tick: number) => {
+        const phase = tick < 10 ? "inbound" : "unloading";
+        if (tick === 1 || tick === 10)
+          receive({ type: "harvest", tick, sites: [], drones: [{ phase }] });
+        const still = { position: [0, 0, 0], velocity: [0, 0, 0], orientation: [0, 0, 0, 1] };
+        receive({
+          type: "snapshot",
+          tick,
+          entities: [{ id: 1, kind: "ship", throttle: 0, spin: null, ...still }],
+          players: [{ id: 1, ship: 1, seat: "pilot" }],
+          ships: [{ ...SHIP, dock: "docked", pilot: 1, cutter: null }],
+          mission: { ...MISSION, lastWait: tick < 10 ? null : lastWait },
+          asteroids: [],
+          blocks: [],
+          events: [],
+        });
+      };
+      receive({
+        type: "welcome",
+        protocolVersion: PROTOCOL_VERSION,
+        playerId: 1,
+        tickRate: 30,
+        rules: RULES,
+      });
+      const ears = still();
+      const shots: [ShotName, number][] = [];
+      for (let ticks = 0; clock < 800; clock += 8) {
+        while ((ticks + 1) * (1000 / 30) <= clock) step(++ticks);
+        const s = session.situation(clock);
+        const heard = hear(s, undefined, 0, null, session.upkeep.at(clock));
+        for (const { shot } of ears.listen(heard, [], 0.008)) shots.push([shot, s.frame!.tick]);
+      }
+      time.mockRestore();
+      return shots;
+    };
+    const landings = played(null);
+    expect(landings.map(([shot]) => shot)).toEqual(["droneLands"]);
+    expect(landings[0]![1]).toBeGreaterThan(9);
+    expect(played(WAITED.lastWait!).map(([shot]) => shot)).not.toContain("droneLands");
   });
 
   it("announces a rock in reach once, not each time the sights cross one", () => {

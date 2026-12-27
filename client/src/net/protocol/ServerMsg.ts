@@ -68,4 +68,4 @@ blocks: Array<BlockState>,
 /**
  * What happened this tick, for effects and the HUD.
  */
-events: Array<MiningEvent>, mission: MissionState, } | { "type": "systems" } & SystemsState | { "type": "systemEvent", ship: EntityId, event: SystemEvent, } | { "type": "probe", ship: EntityId, zone: number, panel: number, signal: number, } | { "type": "systemRefused", action: SystemAction, reason: SystemRefusal, };
+events: Array<MiningEvent>, mission: MissionState, } | { "type": "systems" } & SystemsState | { "type": "systemEvent", ship: EntityId, event: SystemEvent, } | { "type": "probe", ship: EntityId, zone: number, panel: number, signal: number, } | { "type": "systemRefused", action: SystemAction, reason: SystemRefusal, } | { "type": "waitVoteRefused", days: number, now: number, };

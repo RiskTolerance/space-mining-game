@@ -132,8 +132,8 @@ mod tests {
 
     use super::*;
     use crate::game::field::Rng;
+    use crate::game::world::contact::{HULL_SLACK, depth_over, hull_points};
     use crate::game::world::docking::Dock;
-    use crate::game::world::flight::HULL_PROBES;
     use crate::game::world::test_support::*;
     use crate::game::world::{Controls, World};
     use crate::protocol::{Blocked, DockPhase, PlayerId, Resource, Seat, Vec3};
@@ -171,8 +171,7 @@ mod tests {
 
     /// How far into the margin round the Meridian's hull `player`'s tug is, m.
     fn depth_in_meridian(world: &World, player: PlayerId) -> f64 {
-        let s = ship(world, player);
-        HULL_PROBES.iter().map(|p| -world.mothership.clearance(s.position + s.orientation * *p)).fold(0.0, f64::max)
+        depth_over(0.0, world.mothership.local(ship(world, player)))
     }
 
     #[test]
@@ -395,39 +394,88 @@ mod tests {
     }
 
     #[test]
-    fn a_tug_turning_and_rolling_beside_the_bays_walls_never_ends_up_in_them() {
+    fn a_tug_turning_and_rolling_in_the_bay_and_over_its_booms_never_sinks_in_or_sticks() {
         let mut world = world();
         world.add_player(P1);
-        // By the other tug's berth, which leaves P1's tug alone.
-        let (berth, _) = world.mothership.berth(1);
+        let (berth, facing) = world.mothership.berth(1);
+        let out = facing * DVec3::NEG_Z;
         let mut rng = Rng::new(11);
         let mut axis = || rng.next_u64() as f64 / u64::MAX as f64 * 2.0 - 1.0;
         let (mut runs, mut blocked) = (0, 0);
-        while runs < 40 {
-            // Anywhere in the bay and its mouth that's clear of the walls.
+        while runs < 60 {
+            // Anywhere clear of the walls, from the back of the bay to the booms' far end.
             fly_out(&mut world, P1);
             let s = ship_mut(&mut world, P1);
-            s.position = berth + DVec3::new(axis() * 8.0 + 3.0, axis() * 12.0 - 8.0, axis() * 8.0);
+            s.position = berth + facing * DVec3::new(axis() * 8.0, axis() * 8.0 + 3.0, -14.0 + axis() * 20.0);
             s.orientation = DQuat::from_euler(glam::EulerRot::XYZ, axis() * PI, axis() * PI, axis() * PI);
             if depth_in_meridian(&world, P1) > 0.0 {
                 continue;
             }
             runs += 1;
             let from = ship(&world, P1).position;
-            for tick in 0..120 {
-                if tick % 30 == 0 {
+            for step in 0..120 {
+                if step % 30 == 0 {
                     let aim = DVec3::new(axis(), axis(), axis()).normalize_or(DVec3::X);
                     world.set_input(P1, turning(aim, axis().signum()));
                 }
+                ship_mut(&mut world, P1).dock = Dock::Leaving; // no berth takes it
                 world.step(DT);
                 let s = ship(&world, P1);
                 let depth = depth_in_meridian(&world, P1);
-                assert!(depth < 0.05, "run {runs}, tick {tick}: {depth} m into the bay's wall");
-                assert!(s.position.distance(from) < 25.0, "run {runs}, tick {tick}: thrown to {}", s.position);
+                assert!(depth < HULL_SLACK + 0.05, "run {runs}, step {step}: {depth} m into the wall's margin");
+                assert!(s.position.distance(from) < 25.0, "run {runs}, step {step}: thrown to {}", s.position);
                 blocked += u32::from(s.steering.blocked());
             }
+            // However the turns have wedged it, it can fly out.
+            let from = ship(&world, P1).position;
+            world.set_input(P1, aimed(out, nose(&world, P1)));
+            steps(&mut world, 4.0);
+            let gone = (ship(&world, P1).position - from).dot(out);
+            assert!(gone > 30.0, "run {runs}: only {gone} m out of the bay");
         }
         assert!(blocked > 100, "the walls should have stopped some turns: {blocked}");
+    }
+
+    #[test]
+    fn a_berth_takes_over_from_a_pilots_roll_without_a_jolt() {
+        for (roll, tail_first) in [(1.0, true), (-1.0, true), (1.0, false), (-1.0, false)] {
+            let mut world = world();
+            join(&mut world, P1);
+            let (berth, facing) = world.mothership.berth(0);
+            let out = facing * DVec3::NEG_Z;
+            let s = ship_mut(&mut world, P1);
+            (s.dock, s.velocity) = (Dock::Free, DVec3::ZERO);
+            s.position = berth + facing * DVec3::new(0.0, 4.0, -45.0);
+            s.orientation = if tail_first { facing } else { facing * DQuat::from_rotation_y(PI) };
+            steps(&mut world, 1.0);
+            // The pilot creeps in at 3 m/s with the roll key held all the way.
+            world.set_input(P1, Controls { roll, ..aimed(-out * 0.06, DVec3::ZERO) });
+            let (mut before, mut last_turn) = (ship(&world, P1).orientation, DVec3::ZERO);
+            let (mut caught, mut jolt, mut back) = (None, 0.0_f64, 0.0_f64);
+            let mut rate = 0.0;
+            for step in 0..900 {
+                world.step(DT);
+                let s = ship(&world, P1);
+                let turn = (before.inverse() * s.orientation).to_scaled_axis() / DT;
+                let turn = if turn.length() * DT > PI { DVec3::ZERO } else { turn };
+                jolt = jolt.max((turn - last_turn).length() / DT);
+                (before, last_turn) = (s.orientation, turn);
+                if s.held() && caught.is_none() {
+                    caught = Some((step, rate));
+                }
+                rate = s.steering.rate;
+                if caught.is_some_and(|(at, ..)| step < at + 15) {
+                    back = back.max(turn.z * roll); // -Z is the way it was rolling to starboard
+                }
+                if matches!(s.dock, Dock::Docked) {
+                    break;
+                }
+            }
+            assert!(matches!(ship(&world, P1).dock, Dock::Docked), "roll {roll}, tail first {tail_first}: {caught:?}");
+            assert_eq!(caught.map(|(_, rate)| rate), Some(roll * ROLL_RATE), "caught at full roll");
+            assert!(jolt < ROLL_RATE / ROLL_EASE * 1.1, "a jolt of {jolt} rad/s²");
+            assert!(back < 0.01, "the berth rolls it back at {back} rad/s before the roll has settled");
+        }
     }
 
     #[test]
@@ -461,7 +509,7 @@ mod tests {
             world.set_input(P1, control);
             steps(&mut world, seconds);
             let s = ship(&world, P1);
-            let gaps = HULL_PROBES.iter().map(|p| (s.position + s.orientation * *p).distance(centre) - radius);
+            let gaps = hull_points().map(|p| (s.position + s.orientation * p).distance(centre) - radius);
             let gap = gaps.fold(f64::INFINITY, f64::min);
             assert!(gap > -0.05, "the hull is {} m into the rock", -gap);
         }

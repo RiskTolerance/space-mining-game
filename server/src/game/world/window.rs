@@ -140,13 +140,22 @@ impl World {
         proposed
     }
 
-    /// Votes for the wait on the board, or withdraws. Returns whether anything changed.
-    pub fn vote_wait(&mut self, player: PlayerId, yes: bool) -> bool {
+    /// Votes for the wait of `days` on the board, or withdraws. A voter whose
+    /// wait is no longer the one on the board is told so. Returns whether
+    /// anything changed.
+    pub fn vote_wait(&mut self, player: PlayerId, yes: bool, days: f64) -> bool {
         self.touch(player);
         let open = self.players.contains_key(&player) && self.mission.on_station();
-        let changed = open && self.mission.window.vote_wait(player, yes);
+        let window = &mut self.mission.window;
+        let changed = open && window.vote_wait(player, yes, days);
         if changed && yes {
             self.renew_vote.vote(player, false);
+        } else if open
+            && yes
+            && let Some(now) = window.on_table()
+            && now != days.min(window.days_left())
+        {
+            self.private.outbox.push((player, ServerMsg::WaitVoteRefused { days, now }));
         }
         changed
     }
@@ -483,7 +492,11 @@ impl World {
     fn preview_wait(&self, days: f64, harvest: &HarvestProjection) -> WaitPreview {
         let preview = self.mission.window.preview_wait(days);
         let harvest = harvest.after(preview.days);
-        let held = (self.held() + self.wait_brings(harvest)).positive();
+        let mut held = (self.held() + self.wait_brings(harvest)).positive();
+        if preview.forces_burn {
+            // The burn straight after the wait calls the drones in with their bags.
+            held.water += harvest.in_hand;
+        }
         WaitPreview {
             days: preview.days,
             days_left: preview.days_left,
@@ -603,7 +616,7 @@ mod tests {
         let piles: Vec<_> = world.landmarks.iter().map(|l| l.position).collect();
         let tug = ship(&world, P1).position;
         world.propose_wait(P1, 30.0);
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 30.0);
         world.step(DT);
 
         let scale = world.mission.window.spread();
@@ -632,10 +645,44 @@ mod tests {
         let board = world.board_state();
         assert_eq!((board.wait_votes, board.leave_votes), (vec![P1], vec![P2]), "they disagree and stay");
         assert_eq!(world.mission.phase, MissionPhase::OnStation);
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 5.0);
         world.step(DT);
         assert!((world.board_state().day - 5.0).abs() < 1e-3, "P2 came round");
         assert!(world.board_state().wait.is_none() && world.board_state().leave_votes.is_empty());
+    }
+
+    #[test]
+    fn a_vote_counts_only_for_the_wait_its_voter_saw() {
+        let mut world = pair();
+        world.propose_wait(P1, 5.0);
+        world.step(DT);
+        let seen = world.board_state().wait.unwrap();
+        // P1's change reaches the server ahead of P2's vote for the five days.
+        world.propose_wait(P1, 40.0);
+        assert!(!world.vote_wait(P2, true, seen));
+        steps(&mut world, 1.0);
+        let board = world.board_state();
+        assert!(board.day < 0.01, "no days pass on a vote for another wait");
+        assert_eq!((board.wait, board.wait_votes), (Some(40.0), vec![P1]));
+        let refused = ServerMsg::WaitVoteRefused { days: 5.0, now: 40.0 };
+        assert_eq!(world.take_private().iter().filter(|m| **m == (P2, refused.clone())).count(), 1, "P2 is told");
+
+        assert!(world.vote_wait(P2, true, 40.0));
+        world.step(DT);
+        assert!((world.board_state().day - 40.0).abs() < 0.01);
+    }
+
+    /// The close comes nearer between the board P2 reads and the vote P2 sends.
+    #[test]
+    fn a_vote_for_the_wait_to_the_close_counts_though_the_days_left_run_down() {
+        let mut world = pair();
+        world.propose_wait(P1, 100.0);
+        world.step(DT);
+        let seen = world.board_state().wait.unwrap();
+        steps(&mut world, 5.0);
+        assert!(world.board_state().wait.unwrap() < seen);
+        assert!(world.vote_wait(P2, true, seen));
+        assert!(world.take_private().iter().all(|(_, m)| !matches!(m, ServerMsg::WaitVoteRefused { .. })));
     }
 
     #[test]
@@ -674,7 +721,7 @@ mod tests {
         assert!(world.board_state().wait_holds.is_empty() && world.board_state().leave_holds.is_empty());
         assert!(world.propose_wait(P1, 5.0).is_some());
         assert_eq!(world.propose_wait(P3, 5.0), None, "a stranger has no vote");
-        assert!(!world.vote_leave(P3, true) && !world.vote_wait(P3, true));
+        assert!(!world.vote_leave(P3, true) && !world.vote_wait(P3, true, 5.0));
     }
 
     #[test]
@@ -697,7 +744,7 @@ mod tests {
         assert!(world.launch(P1));
         world.step(DT);
         assert_eq!((world.board_state().wait, world.board_state().wait_votes), (None, vec![]));
-        assert!(!world.vote_wait(P1, true), "a vote that was on its way when the tug left counts for nothing");
+        assert!(!world.vote_wait(P1, true, 9.0), "a vote that was on its way when the tug left counts for nothing");
         steps(&mut world, 1.0);
         assert!(world.board_state().day < 0.01);
     }
@@ -712,7 +759,7 @@ mod tests {
         world.add_player(P3); // the same person on a new connection
         steps(&mut world, 20.0);
         assert!(world.board_state().day < 0.01, "and P3 hasn't agreed");
-        world.vote_wait(P3, true);
+        world.vote_wait(P3, true, 9.0);
         world.step(DT);
         assert!(world.board_state().day > 8.9);
     }
@@ -722,14 +769,14 @@ mod tests {
         let mut world = pair();
         world.propose_wait(P1, 9.0);
         world.add_player(P3);
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 9.0);
         steps(&mut world, 1.0);
         assert_eq!(
             (world.board_state().wait, world.board_state().wait_votes.len()),
             (Some(9.0), 2),
             "P3 is docked too"
         );
-        world.vote_wait(P3, true);
+        world.vote_wait(P3, true, 9.0);
         world.step(DT);
         assert!(world.board_state().day > 8.9);
     }
@@ -760,7 +807,7 @@ mod tests {
         assert!(world.take_seat(P1, other, Seat::Pilot));
         world.step(DT);
         assert_eq!(world.board_state().wait_votes, [P1]);
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 9.0);
         world.step(DT);
         assert!(world.board_state().day > 8.9);
     }
@@ -851,7 +898,7 @@ mod tests {
     fn waiting_out_the_window_burns_and_a_missed_floor_ends_the_expedition() {
         let mut world = pair();
         world.propose_wait(P1, 60.0);
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 60.0);
         world.step(DT);
         assert!(world.mission.on_station(), "the days pass first");
         assert!(world.mission.last_wait.is_some());
@@ -868,7 +915,7 @@ mod tests {
     fn leaving_late_and_short_takes_the_long_way_to_a_wider_belt() {
         let mut world = pair();
         world.propose_wait(P1, 30.0);
-        world.vote_wait(P2, true);
+        world.vote_wait(P2, true, 30.0);
         world.step(DT);
         // Metal and ore are in; water is at its floor, further under its risen target than one loan covers.
         world.bring_in(Lines { water: 6.65, nickel_iron: 75.0, pgm_ore: 70.0, ..Lines::ZERO });
