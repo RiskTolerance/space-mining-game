@@ -308,9 +308,11 @@ export function refusalText(action: SystemAction, reason: SystemRefusal): string
     case "noPower":
       return "The laser has no power, so its beam can't warm the window.";
     case "busy":
-      return action.kind === "probe"
-        ? "The probe is still listening at the last panel."
-        : "The window is still busy with the last job.";
+      if (action.kind === "probe") return "The probe is still listening at the last panel.";
+      if (action.kind === "reroute") {
+        return "The Meridian's bay has the tug, and that circuit needs no new harness.";
+      }
+      return "The window is still busy with the last job.";
     case "live":
       return "The breaker must be open before its circuit is rerouted.";
     case "burnt":

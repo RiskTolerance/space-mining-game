@@ -6,6 +6,7 @@
 //! client's outbound channel. No locks, and every state change happens at a
 //! tick boundary in arrival order.
 
+mod ballot;
 mod burn_window;
 mod campaign;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod maintenance;
 mod meridian;
 mod mid_belt;
 mod rocks;
+pub mod saves;
 mod shapes;
 mod world;
 
@@ -30,9 +32,12 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::protocol::{self, CutterJob, EntityId, PlayerId, Seat, ServerMsg, SystemAction, TugSystem};
+use crate::protocol::{
+    self, CutterJob, EntityId, PlayerId, ResearchId, Seat, ServerMsg, Spare, SystemAction, TugSystem, UpgradeId,
+};
 pub use cutter::Controls as CutterControls;
 pub use maintenance::Director;
+use saves::{Save, Saver};
 pub use world::{Controls, WorldConfig};
 use world::{MAX_PLAYERS, World};
 
@@ -79,6 +84,35 @@ pub enum Command {
         player_id: PlayerId,
         yes: bool,
     },
+    BuyUpgrade {
+        player_id: PlayerId,
+        upgrade: UpgradeId,
+    },
+    BuySpare {
+        player_id: PlayerId,
+        spare: Spare,
+    },
+    QueueResearch {
+        player_id: PlayerId,
+        research: ResearchId,
+    },
+    MoveResearch {
+        player_id: PlayerId,
+        research: ResearchId,
+        to: u32,
+    },
+    UnqueueResearch {
+        player_id: PlayerId,
+        research: ResearchId,
+    },
+    VoteStart {
+        player_id: PlayerId,
+        yes: bool,
+    },
+    VoteNewExpedition {
+        player_id: PlayerId,
+        yes: bool,
+    },
     Active {
         player_id: PlayerId,
     },
@@ -110,6 +144,8 @@ struct Client {
     /// Needs the whole asteroid field: just joined, a stop started, the crew
     /// waited, or it missed a snapshot (and so maybe some asteroid changes).
     needs_field: bool,
+    /// Needs the campaign: just joined, or had no room for the last change.
+    needs_campaign: bool,
 }
 
 #[derive(Clone)]
@@ -127,14 +163,26 @@ impl GameHandle {
 
 /// Starts the game loop. The task only ends if the loop panics (it runs as
 /// long as any `GameHandle` exists), so the caller should treat that as fatal.
-/// A `drill` plants its faults in place of the random ones.
-pub fn spawn(config: WorldConfig, drill: Option<Director>) -> (GameHandle, JoinHandle<()>) {
+/// A `drill` plants its faults in place of the random ones. The loop takes up
+/// the expedition in `saved` if there is one, and hands each change to `saver`.
+pub fn spawn(
+    config: WorldConfig,
+    drill: Option<Director>,
+    saved: Option<Save>,
+    saver: Option<Saver>,
+) -> (GameHandle, JoinHandle<()>) {
     let (commands, rx) = mpsc::channel(COMMAND_BUFFER);
-    let task = tokio::spawn(run(rx, config, drill));
+    let task = tokio::spawn(run(rx, config, drill, saved, saver));
     (GameHandle { commands }, task)
 }
 
-async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig, drill: Option<Director>) {
+async fn run(
+    mut commands: mpsc::Receiver<Command>,
+    config: WorldConfig,
+    drill: Option<Director>,
+    saved: Option<Save>,
+    saver: Option<Saver>,
+) {
     let dt = 1.0 / f64::from(TICK_RATE);
     let mut interval = time::interval(Duration::from_secs_f64(dt));
     // If a tick overruns, skip the missed ones rather than bursting to catch up.
@@ -142,7 +190,13 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig, drill: 
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     info!(tick_rate = TICK_RATE, seed = config.seed, quota_scale = config.quota_scale, "game loop started");
-    let mut world = World::new(config);
+    let mut world = match saved {
+        Some(save) => {
+            info!(phase = ?save.campaign.phase(), quota_scale = save.quota_scale, "taking up the saved expedition");
+            World::resume(config, save)
+        }
+        None => World::new(config),
+    };
     if let Some(drill) = drill {
         world.set_drill(drill);
     }
@@ -166,7 +220,14 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig, drill: 
             }
         }
 
+        if let Some(save) = world.take_save()
+            && let Some(saver) = &saver
+        {
+            saver.save(save);
+        }
+
         let scans = world.take_scans();
+        let campaign = world.take_campaign();
         let harvest = world.take_harvest();
         if !clients.is_empty() {
             send_field(&mut clients, &world);
@@ -181,6 +242,7 @@ async fn run(mut commands: mpsc::Receiver<Command>, config: WorldConfig, drill: 
             if let Some(outlook) = world.outlook() {
                 broadcast(&mut clients, &protocol::encode(&outlook));
             }
+            send_campaign(&mut clients, &world, campaign);
             broadcast(&mut clients, &protocol::encode(&world.snapshot()));
         }
         for (player_id, msg) in world.take_private() {
@@ -211,12 +273,13 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
             };
             // Nothing else is on this channel yet (the connection waits for
             // `joined` before reading), so this only fails if it already hung up.
-            if outbound.try_send(protocol::encode(&welcome)).is_err() {
+            let greeted = [welcome, world::catalogue()].iter().all(|m| outbound.try_send(protocol::encode(m)).is_ok());
+            if !greeted {
                 world.remove_player(player_id);
                 let _ = joined.send(false);
                 return;
             }
-            clients.insert(player_id, Client { outbound, needs_field: true });
+            clients.insert(player_id, Client { outbound, needs_field: true, needs_campaign: true });
             let _ = joined.send(true);
             info!(player = player_id.0, players = world.player_count(), "player joined");
         }
@@ -248,6 +311,34 @@ fn apply(command: Command, world: &mut World, clients: &mut HashMap<PlayerId, Cl
             let counted = world.vote_leave(player_id, yes);
             debug!(player = player_id.0, yes, counted, "vote to leave");
         }
+        Command::BuyUpgrade { player_id, upgrade } => {
+            let bought = world.buy_upgrade(player_id, upgrade);
+            info!(player = player_id.0, ?upgrade, ?bought, "upgrade");
+        }
+        Command::BuySpare { player_id, spare } => {
+            let bought = world.buy_spare(player_id, spare);
+            info!(player = player_id.0, ?spare, ?bought, "spare");
+        }
+        Command::QueueResearch { player_id, research } => {
+            let queued = world.queue_research(player_id, research);
+            debug!(player = player_id.0, ?research, ?queued, "research queued");
+        }
+        Command::MoveResearch { player_id, research, to } => {
+            let moved = world.move_research(player_id, research, to);
+            debug!(player = player_id.0, ?research, to, ?moved, "research moved");
+        }
+        Command::UnqueueResearch { player_id, research } => {
+            let removed = world.unqueue_research(player_id, research);
+            debug!(player = player_id.0, ?research, ?removed, "research taken off the queue");
+        }
+        Command::VoteStart { player_id, yes } => {
+            let counted = world.vote_start(player_id, yes);
+            debug!(player = player_id.0, yes, counted, "vote to start the next stop");
+        }
+        Command::VoteNewExpedition { player_id, yes } => {
+            let counted = world.vote_new_expedition(player_id, yes);
+            info!(player = player_id.0, yes, counted, "vote for a new expedition");
+        }
         Command::Active { player_id } => world.touch(player_id),
         Command::TakeSeat { player_id, ship, seat } => {
             let moved = world.take_seat(player_id, ship, seat);
@@ -267,6 +358,17 @@ fn send_field(clients: &mut HashMap<PlayerId, Client>, world: &World) {
         if client.outbound.try_send(field.clone()).is_ok() && client.outbound.try_send(harvest.clone()).is_ok() {
             client.needs_field = false;
         }
+    }
+}
+
+/// Sends how the campaign stands to every client after a `change`, and
+/// otherwise to those that need it. One with no room gets it on a later tick.
+fn send_campaign(clients: &mut HashMap<PlayerId, Client>, world: &World, change: Option<ServerMsg>) {
+    let everyone = change.is_some();
+    let mut msg = change.map(|m| protocol::encode(&m));
+    for client in clients.values_mut().filter(|c| everyone || c.needs_campaign) {
+        let msg = msg.get_or_insert_with(|| protocol::encode(&world.campaign_msg()));
+        client.needs_campaign = client.outbound.try_send(msg.clone()).is_err();
     }
 }
 

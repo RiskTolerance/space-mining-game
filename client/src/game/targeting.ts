@@ -16,7 +16,7 @@ export interface Target {
   distance: number;
   /** Within `reach`. */
   inRange: boolean;
-  /** How near the rock has to be, m: the beam's range, or less to scan with the scanners down. */
+  /** How near the rock has to be, m: the beam's range to cut, the scanners' to scan. */
   reach: number;
   /** The laser turret can swing onto it from where the nose points. */
   inArc: boolean;
@@ -26,6 +26,8 @@ export interface Target {
 export interface LaserReach {
   /** Metres from the cutting head to the rock's surface. */
   range: number;
+  /** Metres within which a rock is picked wherever the player looks. */
+  close: number;
   /** Radians off the nose, to the rock's nearest edge. */
   arc: number;
   /** Unit vector along the tug's nose. */
@@ -55,8 +57,11 @@ export function findTarget(
   // Hold on to the rock being cut or crazed; otherwise follow the line of sight.
   const { mode, target: worked } = myShip.cutting;
   const job = mode === "kerf" || mode === "crazing" ? worked : null;
+  const range =
+    job === null ? rules.scanRange * (systems?.limits.sensorRange ?? 1) : rules.beamRange;
   const laser = {
-    range: rules.beamRange * (job === null ? (systems?.limits.sensorRange ?? 1) : 1),
+    range,
+    close: Math.min(range, rules.beamRange),
     arc: rules.laserArc,
     nose: new Vector3(0, 0, -1).applyQuaternion(ownShip.orientation),
   };
@@ -73,8 +78,8 @@ export function findTarget(
 
 /**
  * Picks the rock the player means: the one nearest the line of sight within
- * the laser's range, or failing that, the one they're looking at further out
- * (so the HUD can show what it is and how far). Keeps `current` (the rock
+ * `laser.close`, or failing that, the one they're looking at further out, which
+ * a lidar may still scan (so the HUD can show what it is and how far). Keeps `current` (the rock
  * being cut) while the laser can still reach it, so the target doesn't flick
  * around mid-cut as the camera moves. A rock in range but outside the
  * turret's arc is still picked, so the HUD can say to turn toward it.
@@ -96,6 +101,7 @@ export function pickTarget(
     const centreDistance = pos.distanceTo(head);
     const distance = Math.max(centreDistance - a.radius, 0);
     const inRange = distance <= laser.range;
+    const close = distance <= laser.close;
     if (!inRange && distance > SCAN_RANGE) continue;
 
     dir.subVectors(pos, head).normalize();
@@ -111,9 +117,9 @@ export function pickTarget(
       Math.acos(Math.min(Math.max(dir.dot(aim), -1), 1)) - Math.atan2(a.radius, centreDistance),
       0,
     );
-    if (!inRange && angle > SCAN_CONE) continue;
-    // Anything in reach beats anything out of reach.
-    const score = (inRange ? 0 : 10) + angle + distance / 20_000;
+    if (!close && angle > SCAN_CONE) continue;
+    // Anything close by beats anything further out.
+    const score = (close ? 0 : 10) + angle + distance / 20_000;
     if (score < bestScore) {
       bestScore = score;
       best = target;

@@ -280,7 +280,7 @@ Cutting produces the engineer's work, so faults follow the crew's choices:
 - **PGM ore** for refinery catalysts (about 12 kg of metal from 240 t of ore);
 - **from stage 3, carbon** (for metal refining), and **from stage 4, nitrogen** (air and the garden).
 
-**Two tiers of progression (decided 2026-11-19): research costs time, the shop costs resources.**
+**Two tiers of progression (decided 2026-11-19): research costs time, the shop costs resources.** Both are in the game since 2026-12-24, with the eight upgrades and five projects that do something at the mid belt ([campaign.md](systems/campaign.md#in-the-game)).
 
 - **Research** is know-how: processes, techniques and control software. It costs no material, only days. It advances on every in-world day, the legs between stops and the crew's waits alike, one project at a time from a queue the crew sets. Arrival dates are fixed, so days spent waiting come out of the next leg, but a day waited at a stop is worth two days of research (decided 2026-11-19): at a stop the lab works on fresh samples and live trials with the whole crew to hand. Waiting is then sometimes worth it for research, and the wait screen shows what a wait would finish. The calendar gives about 1,025 days before the Trojans' shop, and waiting to every close adds at most 260 more, against 1,800 for all six projects, so research never all fits and order matters. The long way round adds days; hurrying takes them away. A finished project takes effect from the next stage, once the crew has installed it and trained on it during the leg.
 - **The shop** is hardware, bought with surplus metal, ore, water and finite spares between stages. Research gates it, the way the fabrication tiers always did.
@@ -291,7 +291,7 @@ Cutting produces the engineer's work, so faults follow the crew's choices:
 - **Metal and ore are parts.**
 - **Carbon feeds the fabrication tiers' hardware**, once research has unlocked them.
 
-Things the belt can't supply, such as laser crystals, electronics and superconductors, come from a finite **spares** stock, so some upgrades also spend spares.
+Things the belt can't supply, such as laser crystals, electronics and superconductors, come from a finite **spares** stock, so some upgrades also spend spares. The Meridian's workshop can strip a few more out of her own equipment at a painful price, and always one when the stores hold none, so a broken cutter is never dead for good.
 
 | Research (time)                | Unlocks or does                                                       |
 | ------------------------------ | --------------------------------------------------------------------- |
@@ -361,7 +361,7 @@ Each briefing **names the next stage's problem**, so players spend with a goal. 
 | (6 Saturn's rings) | Optional. Bright ice everywhere, but it costs about 13 km/s extra and passes through Saturn's inner radiation |
 | Arrival at Titan   | Epilogue: the ledger becomes the colony's starting kit                                                        |
 
-**Play length.** With no compressed clock, a stop lasts as long as its sorties take. The old targets of 25–40 minutes per stage now guide how much work each stage asks for, not a timer. The campaign is saved between stages.
+**Play length.** With no compressed clock, a stop lasts as long as its sorties take. The old targets of 25–40 minutes per stage now guide how much work each stage asks for, not a timer. The campaign is saved after every change: a server that restarts in the shop returns to the shop, and one that restarts during a stop starts that stop again.
 
 **Voyage length (decided 2026-11-19): about 6.6 years.** The legs are 300 + 180 + 180 + 300 + 365 days, then 3 years from the Trojans to Saturn. Arrival dates are fixed, so days spent waiting at a stop shorten the next leg rather than delaying arrival. Only the long way round adds days. The mothership note assumed 2–4 years. 6.6 is still plausible: stored food for about 900 people over 6.6 years is about 4 kt, and a garden matters more over a voyage that long.
 
@@ -392,7 +392,7 @@ In rough build order:
 7. **Blocks** (done 2026-11-21): `EntityKind::Block` with spin, pushed by the cutter's impulses, despun and caught on the cargo deck.
 8. **Harvesters** (done 2026-12-24): cracked faces feed the refinery, in real time and through every wait, and the client draws the drones and the loose ice. Metal and ore still have interim targets. See [harvesters.md](systems/harvesters.md#in-the-game).
 9. **Maintenance** (done 2026-12-24, ahead of the harvesters): each tug's systems, the fault director, the four minigames as Svelte panels, bay turnarounds and an overhaul on every wait. Stuck Jet is still a plain switch. See [maintenance.md](systems/maintenance.md#in-the-game-2026-12-24).
-10. **Campaign:** upgrade and spares state saved between stages, plus a stage generator per belt region.
+10. **Campaign** (shop, research and saves done 2026-12-24): still to come are a stage generator per belt region, the mission projection, the crew's choice below a water target, and the arrival at Titan. See [campaign.md](systems/campaign.md#in-the-game).
 
 ## 10. Accepted fiction
 

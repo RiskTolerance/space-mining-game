@@ -144,6 +144,21 @@ async fn handle_socket(socket: WebSocket, state: AppState, _permit: OwnedSemapho
                 Ok(ClientMsg::ProposeWait { days }) => game.send(Command::ProposeWait { player_id, days }).await,
                 Ok(ClientMsg::VoteWait { yes, days }) => game.send(Command::VoteWait { player_id, yes, days }).await,
                 Ok(ClientMsg::VoteLeave { yes }) => game.send(Command::VoteLeave { player_id, yes }).await,
+                Ok(ClientMsg::BuyUpgrade { upgrade }) => game.send(Command::BuyUpgrade { player_id, upgrade }).await,
+                Ok(ClientMsg::BuySpare { spare }) => game.send(Command::BuySpare { player_id, spare }).await,
+                Ok(ClientMsg::QueueResearch { research }) => {
+                    game.send(Command::QueueResearch { player_id, research }).await;
+                }
+                Ok(ClientMsg::MoveResearch { research, to }) => {
+                    game.send(Command::MoveResearch { player_id, research, to }).await;
+                }
+                Ok(ClientMsg::UnqueueResearch { research }) => {
+                    game.send(Command::UnqueueResearch { player_id, research }).await;
+                }
+                Ok(ClientMsg::VoteStart { yes }) => game.send(Command::VoteStart { player_id, yes }).await,
+                Ok(ClientMsg::VoteNewExpedition { yes }) => {
+                    game.send(Command::VoteNewExpedition { player_id, yes }).await;
+                }
                 Ok(ClientMsg::Active) => game.send(Command::Active { player_id }).await,
                 Err(err) => warn!(player = player_id.0, %err, "bad client message"),
             }

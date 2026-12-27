@@ -10,7 +10,7 @@
   } from "../state.svelte";
   import HullPanel from "./HullPanel.svelte";
   import JetsPanel from "./JetsPanel.svelte";
-  import { panelKey } from "./keys";
+  import { clickWithoutFocus, panelKey } from "./keys";
   import OpticsPanel from "./OpticsPanel.svelte";
   import Overview from "./Overview.svelte";
   import PanelButton from "./PanelButton.svelte";
@@ -91,7 +91,7 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onmousedown={clickWithoutFocus} />
 
 <!-- The corners are cut at 45°, so the frame's line is a clipped box behind the panel. -->
 <div

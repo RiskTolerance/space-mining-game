@@ -23,15 +23,17 @@ use super::docking::Dock;
 use super::mining::{CATCH_POINT, CUTTING_HEAD};
 use super::test_support::*;
 use super::{Controls, World, WorldConfig};
+use crate::game::campaign::{Lines, StageId, StagePlan, UpgradeId};
 use crate::game::crew_bot::{Panels, tend};
 use crate::game::cutter::Job;
 use crate::game::harvesters::{FaceCracked, FaceFrame, ProjectedDay};
 use crate::game::maintenance::Director;
 use crate::game::meridian::LAYOUT;
+use crate::game::mid_belt;
 use crate::game::rocks::ParentRock;
 use crate::protocol::{
-    CrazeCheck, CutterJob, DockPhase, EntityId, Line, PlayerId, Resource, Seat, ServerMsg, SwitchStates, SystemAction,
-    SystemAlert, SystemPage, SystemStatus, SystemsState, TugSystem, Vec3,
+    CrazeCheck, CutterJob, DockPhase, EntityId, Line, MissionPhase, PlayerId, Resource, Seat, ServerMsg, SwitchStates,
+    SystemAction, SystemAlert, SystemPage, SystemStatus, SystemsState, TugSystem, Vec3,
 };
 
 /// s a player takes to read a scan and pick a block.
@@ -44,6 +46,9 @@ const BOOST_LEG: f64 = 300.0;
 const LEAST_ROOM: f64 = 18.0;
 /// A tug with less propellant than this, t, goes home for more.
 const LOW_PROPELLANT: f64 = 8.0;
+/// s a player waits for a hot sink on one trip before taking the tug to the
+/// bay: a loop on its last pump cools slowly, and one without coolant never does.
+const COOLING_TIME: f64 = 600.0;
 /// s a player takes to notice a light, and to wait for the bay at most.
 const NOTICE_TIME: f64 = 4.0;
 const BAY_TIME: f64 = 150.0;
@@ -73,6 +78,8 @@ pub struct Miner {
     given_up: BTreeSet<EntityId>,
     /// s alongside the Meridian so far.
     in_bay: f64,
+    /// s the auto-cutter has held off for the heat sink on this trip.
+    cooling: f64,
     /// Sides of the rock tried and found cracked already.
     tries: u32,
     pub trips: u32,
@@ -92,6 +99,7 @@ impl Miner {
             side: DVec3::NEG_X,
             given_up: BTreeSet::new(),
             in_bay: 0.0,
+            cooling: 0.0,
             tries: 0,
             trips: 0,
             blocks: 0,
@@ -228,7 +236,9 @@ impl Miner {
                 let s = ship(world, self.player);
                 // Sensors on their backup don't see as far.
                 let reach = 90.0 * s.effects.sensor_range;
-                let standoff = if self.wants == Resource::Iron { 32.0 } else { f64::min(50.0, reach) };
+                // A weak beam has to come closer to clear metal.
+                let clears = 38.0 * (s.laser.head.power / 0.15 * s.effects.cutter_power).sqrt();
+                let standoff = f64::min(if self.wants == Resource::Iron { clears.min(32.0) } else { 50.0 }, reach);
                 let head = r.position + self.side * (r.surface_along(self.side) + standoff);
                 let target = head - s.orientation * CUTTING_HEAD;
                 let look = (r.position - s.position).normalize_or_zero();
@@ -313,16 +323,23 @@ impl Miner {
                 let served = bay.is_some_and(|b| b.job.is_none() && b.queue.is_empty()) || self.in_bay > BAY_TIME;
                 if alongside && served && s.cargo.total() == 0.0 && s.propellant > 12.0 {
                     self.trips += 1;
+                    self.cooling = 0.0;
                     self.start(Doing::Choosing);
                 }
             }
         }
     }
 
-    /// Doesn't count the auto-cutter's wait for the heat sink as getting nowhere.
+    /// Doesn't count the auto-cutter's wait for the heat sink as getting nowhere,
+    /// until the wait is hopeless.
     fn mind_heat(&mut self, world: &World) {
-        if ship(world, self.player).laser.cooling() {
-            self.spent -= DT;
+        if !ship(world, self.player).laser.cooling() {
+            return;
+        }
+        self.spent -= DT;
+        self.cooling += DT;
+        if self.cooling > COOLING_TIME {
+            self.start(Doing::GoingHome);
         }
     }
 
@@ -413,14 +430,24 @@ impl Miner {
 enum Goal {
     Floors,
     Targets,
+    /// A third more than the targets, for a crew that stays on to shop: the
+    /// metal, the ore, and two ice faces over those that meet the target.
+    ThirdMore,
 }
 
 impl Goal {
+    /// Ice faces the crew cracks once it has all the water it needs.
+    fn spare_faces(self) -> usize {
+        if self == Goal::ThirdMore { 2 } else { 0 }
+    }
+
     fn needs(self, world: &World, line: Line, day: f64) -> f64 {
         let plan = world.mission.window.plan();
         match self {
             Goal::Floors => plan.floor(line, day),
             Goal::Targets => plan.target(line, day),
+            Goal::ThirdMore if line == Line::Water => plan.target(line, day),
+            Goal::ThirdMore => plan.target(line, day) * 4.0 / 3.0,
         }
     }
 }
@@ -435,10 +462,14 @@ fn best_wait(world: &World, goal: Goal) -> (f64, f64) {
 }
 
 /// What a line still lacks, in minutes of one pilot's work. Water comes from
-/// faces: each is about 3.9 kt and two and a half minutes.
-fn minutes_short(world: &World, resource: Resource, goal: Goal) -> f64 {
+/// faces: each is about 3.9 kt and two and a half minutes. `faces_to_spare`
+/// is how many more the crew wants than the water takes.
+fn minutes_short(world: &World, resource: Resource, goal: Goal, faces_to_spare: usize) -> f64 {
     let (line, per_minute) = match resource {
-        Resource::Ice => return (-best_wait(world, goal).1).max(0.0) / 3.9 * 2.5,
+        Resource::Ice => {
+            let short = (-best_wait(world, goal).1).max(0.0) / 3.9;
+            return (short + faces_to_spare as f64) * 2.5;
+        }
         Resource::Iron => (Line::NickelIron, 5.2),
         Resource::Platinum => (Line::PgmOre, 11.0),
     };
@@ -463,6 +494,8 @@ struct Crew {
     news: Vec<News>,
     /// What the crew fills the board to; `None` leaves each pilot on one resource.
     goal: Option<Goal>,
+    /// Ice faces cracked when they first held all the water the goal needs.
+    enough_faces: Option<usize>,
     /// The pilot at a panel, who isn't flying.
     at_panel: Option<usize>,
     repairs: u32,
@@ -474,7 +507,7 @@ struct Crew {
 impl Crew {
     fn new(world: World, miners: Vec<Miner>, goal: Option<Goal>) -> Self {
         let news = miners.iter().map(|_| News::default()).collect();
-        Self { world, miners, news, goal, at_panel: None, repairs: 0, repairing: 0.0, clock: 0.0 }
+        Self { world, miners, news, goal, enough_faces: None, at_panel: None, repairs: 0, repairing: 0.0, clock: 0.0 }
     }
 
     /// One tick: whoever isn't at a panel flies on.
@@ -505,11 +538,21 @@ impl Crew {
         }
     }
 
+    /// Ice faces the crew still wants over those that met its goal's water.
+    fn faces_to_spare(&mut self, goal: Goal) -> usize {
+        let cracked = self.world.harvest.sites().len();
+        if self.enough_faces.is_none() && best_wait(&self.world, goal).1 >= 0.0 {
+            self.enough_faces = Some(cracked);
+        }
+        (self.enough_faces.unwrap_or(cracked) + goal.spare_faces()).saturating_sub(cracked)
+    }
+
     /// Sends pilot `i` after what the board lacks most.
     fn choose(&mut self, i: usize) {
         let Some(goal) = self.goal else { return };
+        let to_spare = self.faces_to_spare(goal);
         // Two pilots start from opposite ends of the list.
-        let mut short: Vec<_> = Resource::ALL.map(|r| (minutes_short(&self.world, r, goal), r)).into();
+        let mut short: Vec<_> = Resource::ALL.map(|r| (minutes_short(&self.world, r, goal, to_spare), r)).into();
         short.sort_by(|a, b| b.0.total_cmp(&a.0));
         short.retain(|(minutes, _)| *minutes > 0.0);
         match short.get(i).or(short.first()) {
@@ -626,10 +669,10 @@ struct Stop {
     log: Vec<(f64, usize, [f64; 2])>,
 }
 
-/// Plays a stop until `pilots` players, each alone in a tug, have done what
-/// `goal` takes, or `None` after two hours. Without `faults` nothing breaks
-/// down, though the cutting still dirties the lasers' windows.
-fn play_stop(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Option<Stop> {
+/// `pilots` players, each alone in a tug, on arrival in the belt `seed` makes.
+/// Without `faults` nothing breaks down, though the cutting still dirties the
+/// lasers' windows.
+fn crew(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Crew {
     let mut world = World::new(WorldConfig { seed, quota_scale: 1.0 });
     if !faults {
         world.set_drill(Director::Scripted(Vec::new()));
@@ -642,7 +685,11 @@ fn play_stop(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Option<Stop> {
         assert!(world.take_seat(P2, other, Seat::Pilot));
         miners.push(Miner::new(P2, Resource::Ice));
     }
-    let mut crew = Crew::new(world, miners, Some(goal));
+    Crew::new(world, miners, Some(goal))
+}
+
+/// Plays a stop until `crew` has done what `goal` takes, or `None` after two hours.
+fn play_stop(crew: &mut Crew, goal: Goal) -> Option<Stop> {
     let mut log: Vec<(f64, usize, [f64; 2])> = Vec::new();
     while crew.clock < 120.0 * 60.0 {
         crew.work();
@@ -662,7 +709,8 @@ fn play_stop(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Option<Stop> {
         let spare = [Line::NickelIron, Line::PgmOre].map(|l| world.held()[l] - bill(l) - goal.needs(world, l, 0.0));
         if home && spare.iter().all(|&t| t >= 0.0) {
             let (wait, over) = best_wait(world, goal);
-            if over >= 0.0 {
+            if over >= 0.0 && crew.faces_to_spare(goal) == 0 {
+                let world = &crew.world;
                 return Some(Stop {
                     minutes: crew.clock / 60.0,
                     faces: world.harvest.sites().len() as f64,
@@ -682,7 +730,8 @@ fn play_stop(seed: u64, pilots: u32, goal: Goal, faults: bool) -> Option<Stop> {
 /// Plays the same stop in eight belts at once.
 fn play_belts(pilots: u32, goal: Goal, faults: bool) -> Vec<Stop> {
     std::thread::scope(|scope| {
-        let runs: Vec<_> = (1..=8).map(|seed| scope.spawn(move || play_stop(seed, pilots, goal, faults))).collect();
+        let runs: Vec<_> =
+            (1..=8).map(|seed| scope.spawn(move || play_stop(&mut crew(seed, pilots, goal, faults), goal))).collect();
         runs.into_iter().map(|run| run.join().unwrap().expect("done within two hours")).collect()
     })
 }
@@ -723,7 +772,9 @@ fn a_crew_can_fill_the_board() {
         assert!(waits.iter().all(|w| (20.0..55.0).contains(w)), "neither no wait nor the longest: {waits:.0?}");
         match goal {
             Goal::Targets => targets = mean,
-            Goal::Floors => assert!((0.45..0.7).contains(&(mean / targets)), "{:.2} of the way", mean / targets),
+            Goal::Floors | Goal::ThirdMore => {
+                assert!((0.45..0.7).contains(&(mean / targets)), "{:.2} of the way", mean / targets)
+            }
         }
     }
 }
@@ -829,5 +880,112 @@ fn measure_waits() {
             row += &format!("  {count}: {met}/d{:.0} {:+.1}/{last:+.1}", best.day, over(best));
         }
         println!("{row}");
+    }
+}
+
+/// What a crew banked at one stop and bought in the shop after it.
+struct Shopping {
+    minutes: f64,
+    /// Over the targets once the burn is settled and the bay is done: water in
+    /// kt, the rest in t.
+    bank: Lines,
+    bought: Vec<UpgradeId>,
+}
+
+/// Plays `stops` stops with a shop after each. The crew researches in the
+/// lab's order, waits as long as is best, leaves, and buys the cheapest
+/// upgrade it can until it can buy none. A crew that gets stuck for two hours
+/// gives the voyage up, and the stops it finished come back.
+fn play_voyage(seed: u64, pilots: u32, goal: Goal, stops: u32) -> Vec<Shopping> {
+    let mut crew = crew(seed, pilots, goal, true);
+    let players: Vec<PlayerId> = crew.miners.iter().map(|m| m.player).collect();
+    crew.world.step(DT);
+    for id in mid_belt::RESEARCH {
+        crew.world.queue_research(P1, id).unwrap();
+    }
+    (0..stops)
+        .map_while(|_| {
+            crew.clock = 0.0;
+            crew.enough_faces = None;
+            let stop = play_stop(&mut crew, goal)?;
+            let world = &mut crew.world;
+            // The pilots end alongside, a few metres short of their berths.
+            world.ships.values_mut().for_each(|s| s.dock = Dock::Docked);
+            steps(world, 5.0);
+            let days = world.propose_wait(P1, stop.wait.round()).expect("a wait to vote on");
+            players.iter().for_each(|&p| _ = world.vote_wait(p, true, days));
+            assert!(step_until(world, 60.0, |w| w.mission.window.day() >= stop.wait.round() - 1e-6));
+            steps(world, 1.0);
+            // A wait to the close ends in the burn by itself.
+            if world.mission.on_station() {
+                players.iter().for_each(|&p| assert!(world.vote_leave(p, true), "{:?}", world.held()));
+            }
+            assert!(step_until(world, 120.0, |w| w.mission.phase == MissionPhase::Shop));
+            let bank = world.campaign.ledger().stock;
+            let mut bought = Vec::new();
+            let share = |id: UpgradeId| {
+                let (price, plan) = (mid_belt::price(id, 1.0).lines, StagePlan::on_time(StageId::MidBelt));
+                plan.lines().iter().map(|&l| price[l] / bank[l].max(1.0)).sum::<f64>()
+            };
+            let mut list = mid_belt::UPGRADES;
+            list.sort_by(|&a, &b| share(a).total_cmp(&share(b)));
+            while let Some(&id) = list.iter().find(|&&id| world.buy_upgrade(P1, id).is_ok()) {
+                bought.push(id);
+            }
+            players.iter().for_each(|&p| _ = world.vote_start(p, true));
+            assert!(step_until(world, 60.0, |w| w.mission.on_station()));
+            let wants = [Resource::Iron, Resource::Ice];
+            crew.miners = players.iter().zip(wants).map(|(&p, wants)| Miner::new(p, wants)).collect();
+            crew.news = players.iter().map(|_| News::default()).collect();
+            Some(Shopping { minutes: stop.minutes, bank, bought })
+        })
+        .collect()
+}
+
+/// Holds the prices to what crews can pay over their first three stops: about
+/// one upgrade a stop for a crew that leaves on its targets, and about two,
+/// never over three, for one that brings a third more.
+#[test]
+#[ignore = "plays hours of mining; run it in release"]
+fn a_crew_affords_about_an_upgrade_a_stop() {
+    const STOPS: u32 = 3;
+    const BELTS: u64 = 32;
+    for (pilots, goal, average) in [
+        (1, Goal::Targets, 0.9..1.6),
+        (2, Goal::Targets, 0.9..1.6),
+        (1, Goal::ThirdMore, 1.6..3.0),
+        (2, Goal::ThirdMore, 1.6..3.0),
+    ] {
+        let voyages: Vec<Vec<Shopping>> = std::thread::scope(|scope| {
+            // Each stop takes the next seed, so the voyages start ten apart.
+            let runs: Vec<_> =
+                (1..=BELTS).map(|seed| scope.spawn(move || play_voyage(seed * 10, pilots, goal, STOPS))).collect();
+            runs.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        let finished: Vec<_> = voyages.iter().filter(|v| v.len() == STOPS as usize).collect();
+        let bought: Vec<f64> = finished.iter().flat_map(|v| v.iter().map(|s| s.bought.len() as f64)).collect();
+        println!(
+            "{pilots} pilot(s), {goal:?}: {:.2} upgrades a stop, {} of {BELTS} voyages",
+            mean(&bought),
+            finished.len()
+        );
+        for stop in 0..STOPS as usize {
+            let of = |f: fn(&Shopping) -> f64| mean(&finished.iter().map(|v| f(&v[stop])).collect::<Vec<_>>());
+            println!(
+                "  stop {}: {:.0} min, banked {:.1} kt water, {:.1} t nickel-iron, {:.1} t ore; bought {:.1}",
+                stop + 1,
+                of(|s| s.minutes),
+                of(|s| s.bank.water),
+                of(|s| s.bank.nickel_iron),
+                of(|s| s.bank.pgm_ore),
+                of(|s| s.bought.len() as f64),
+            );
+        }
+        for id in mid_belt::UPGRADES {
+            let owners = finished.iter().filter(|v| v.iter().any(|s| s.bought.contains(&id))).count();
+            println!("    {id:?}: {:.0}% of crews", 100.0 * owners as f64 / finished.len() as f64);
+        }
+        assert!(finished.len() as u64 + 3 >= BELTS, "{} crews got stuck", BELTS - finished.len() as u64);
+        assert!(average.contains(&mean(&bought)), "{:.2} upgrades a stop, not in {average:?}", mean(&bought));
     }
 }

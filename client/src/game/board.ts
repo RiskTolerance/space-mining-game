@@ -1,7 +1,7 @@
-import type { BoardState } from "../net/protocol/BoardState";
 import type { DepartureState } from "../net/protocol/DepartureState";
 import type { Hold } from "../net/protocol/Hold";
 import type { Line } from "../net/protocol/Line";
+import type { MissionState } from "../net/protocol/MissionState";
 import type { PlayerId } from "../net/protocol/PlayerId";
 import type { PlayerState } from "../net/protocol/PlayerState";
 import type { ShipState } from "../net/protocol/ShipState";
@@ -124,19 +124,23 @@ export function wouldDecide(
   return players.every((p) => p.id === me || p.idle || votes.includes(p.id));
 }
 
-/** The line that tells docked crew a vote is on; null when nobody has voted. */
+/** The line that tells docked crew a vote is on, and the key that opens it; null when nobody has voted. */
 export function voteCall(
-  board: BoardState,
+  { board, votes }: Pick<MissionState, "board" | "votes">,
   players: readonly PlayerState[],
   me: PlayerId | null,
 ): string | null {
-  const names = (votes: readonly PlayerId[]) =>
-    votes.map((id) => (id === me ? "You" : crewLabel(id, players, me))).join(", ");
+  const names = (ids: readonly PlayerId[]) =>
+    ids.map((id) => (id === me ? "You" : crewLabel(id, players, me))).join(", ");
   const calls = [];
   if (board.wait !== null) {
     calls.push(`${names(board.waitVotes)} voted to wait ${dayCount(board.wait)}`);
   }
   if (board.leaveVotes.length > 0) calls.push(`${names(board.leaveVotes)} voted to leave`);
+  if (calls.length > 0) calls.push("B to vote");
+  if (votes.newExpedition.length > 0) {
+    calls.push(`${names(votes.newExpedition)} voted for a new expedition`, "U to vote");
+  }
   return calls.length > 0 ? calls.join(" · ") : null;
 }
 
@@ -186,7 +190,8 @@ export function consequences(leave: DepartureState): Consequence[] {
       costs.push(`${name}: ${formatNeeded(line.owed)} t added to the next stop's target`);
     }
     if (line.surplus > SLACK) {
-      gains.push(`${name}: ${formatAboard(line.surplus)} t to spare, kept for the next stop`);
+      const spare = `${formatAboard(line.surplus)} t to spare`;
+      gains.push(`${name}: ${spare}, for the shop or kept for the next stop`);
     }
   }
   return [

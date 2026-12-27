@@ -29,7 +29,7 @@
 
 use glam::DVec3;
 
-use super::campaign::{StageId, StagePlan};
+use super::campaign::{Loadout, StageId, StagePlan};
 use crate::protocol::EntityId;
 
 // Refinery. Its rate is the campaign's (`Loadout::refinery_rate`): 0.7 kt of
@@ -151,13 +151,28 @@ impl HarvestConfig {
     pub fn for_plan(plan: &StagePlan, scale: f64) -> Self {
         Self {
             water_line: plan.stage != StageId::ALL[0],
-            refinery_rate: plan.loadout.refinery_rate * scale,
-            drones: DRONE_COUNT + plan.loadout.extra_drones,
+            starting_water: plan.carried.water,
+            ..Self::fitted(&plan.loadout, scale)
+        }
+    }
+
+    /// The water line `loadout` makes, with empty tanks.
+    pub fn fitted(loadout: &Loadout, scale: f64) -> Self {
+        Self {
+            water_line: true,
+            refinery_rate: loadout.refinery_rate * scale,
+            drones: DRONE_COUNT + loadout.extra_drones,
             drone_capacity: DRONE_CAPACITY * scale,
             bunker: BUNKER_CAPACITY * scale,
             site_scale: scale,
-            starting_water: plan.carried.water,
+            starting_water: 0.0,
         }
+    }
+
+    /// How far out a face can be before the drones fall behind the refinery, m.
+    pub fn keeps_up_to(&self) -> f64 {
+        let trip = f64::from(self.drones) * self.drone_capacity / self.refinery_rate * SECONDS_PER_DAY;
+        ((trip - LOAD_TIME - UNLOAD_TIME) / 2.0 * DRONE_SPEED).max(0.0)
     }
 }
 

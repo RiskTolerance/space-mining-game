@@ -255,11 +255,12 @@ struct Pacing {
 }
 
 /// One person aboard: the maintenance note's pacing. One fault at a time, so
-/// nothing new lands mid-minigame; about one per 20 minutes out (tuning).
+/// nothing new lands mid-minigame. The target is a fault per 20 minutes out;
+/// simulated crews meet one per 13 (tuning).
 const SOLO: Pacing =
     Pacing { mean_gap: 1_000.0, max_major: 1, max_minor: 1, max_open: 1, grace: 90.0, deep_share: 0.15 };
-/// A pilot and an engineer: faults come more often, about one per 7 to 8
-/// minutes out, and deeper (tuning).
+/// A pilot and an engineer: faults come more often, and deeper. The target is a
+/// fault per 7 to 8 minutes out; simulated crews meet one per 5 (tuning).
 const PAIR: Pacing = Pacing { mean_gap: 330.0, max_major: 1, max_minor: 1, max_open: 2, grace: 45.0, deep_share: 0.5 };
 
 /// Stage 1's teaching faults, one minigame each: dirty optics a few seconds
@@ -397,7 +398,6 @@ impl Fit {
     };
 
     /// This fit with its heat sink and radiators multiplied, the rest unchanged.
-    #[allow(dead_code)] // For the shop.
     pub fn scaled(self, sink: f64, radiators: f64) -> Fit {
         Fit {
             sink_capacity: self.sink_capacity * sink,
@@ -1153,7 +1153,7 @@ impl ShipSystems {
             }
         }
         self.wear = 0.0;
-        self.hull.patches.clear();
+        self.drop_old_patches();
         self.trends = Trends::default();
         self.settle(0.0);
         report
@@ -1262,6 +1262,14 @@ impl ShipSystems {
             SystemAction::SetBus { bus } => self.power.bus = bus,
             SystemAction::Reroute { circuit } => {
                 let c = circuit as usize;
+                let shorted = self
+                    .faults
+                    .iter()
+                    .any(|f| matches!(f.kind, FaultKind::Short { circuit, .. } if circuit as usize == c));
+                // The bay would fit a new harness, on the Meridian's nickel-iron, each time.
+                if self.bay.is_some() && !shorted {
+                    return Err(SystemRefusal::Busy);
+                }
                 let p = &mut self.power;
                 if p.breakers[c] {
                     return Err(SystemRefusal::Live);
@@ -1990,8 +1998,9 @@ impl ShipSystems {
     }
 
     /// How much each cause weighs right now. Over a working cycle at stock
-    /// (flying out, cutting, catching, hauling home) they average about 1, so
-    /// a crew's `mean_gap` is what it says (tuning, from `upkeep_sim.rs`).
+    /// (flying out, cutting, catching, hauling home) the weights add up to
+    /// about 1.7 on average, so faults come faster than a crew's `mean_gap`
+    /// alone suggests (tuning, measured with the crews of `upkeep_sim.rs`).
     fn hazards(&self, inputs: &Inputs) -> [f64; Cause::COUNT] {
         let beam = (self.beam / STOCK_BEAM).min(2.0);
         let debris = (non_negative(inputs.debris_flux) / TYPICAL_DEBRIS).min(20.0);
@@ -2029,9 +2038,14 @@ impl ShipSystems {
                 let spiking = has(&|k| matches!(k, FaultKind::Spike { .. }));
                 (!spiking && self.beam > 0.0).then_some(FaultKind::Spike { onset: self.beam })
             }
-            // Of whatever the beam is cutting, on a window with room for it.
+            // Of whatever the beam is cutting, on a window with room for it, with its remedy aboard.
             Cause::Splash => deposit
                 .filter(|_| self.optics.covered() < SPLASH_CLEAR && !has(&|k| matches!(k, FaultKind::Splash { .. })))
+                .filter(|deposit| match deposit {
+                    Deposit::Frost => true, // the beam that threw it can warm it off
+                    Deposit::Film => self.optics.slides > 0,
+                    Deposit::Grit => self.optics.purge_charges > 0,
+                })
                 .map(|deposit| FaultKind::Splash { deposit }),
             Cause::Short => {
                 if deep && self.power.bus == PowerBus::A && !has(&|k| matches!(k, FaultKind::BusFault)) {
@@ -3047,6 +3061,45 @@ mod tests {
     }
 
     #[test]
+    fn an_overhaul_leaves_the_tape_on_a_hole_it_cannot_plate() {
+        let tape = SystemAction::Patch { zone: 1, panel: 2, patch: HullPatch::Kapton };
+        let mut s = systems();
+        s.inject(FaultKind::hole(1, 2, 0.003));
+        s.apply(tape).unwrap();
+        s.apply(SystemAction::Patch { zone: 0, panel: 4, patch: HullPatch::Kapton }).unwrap();
+        let report = s.overhaul(&mut RepairStock { nickel_iron: PLATE_IRON / 2.0, ..RepairStock::NONE });
+        assert_eq!(report.held, [BayJob::PlateHole { zone: 1, panel: 2 }]);
+        let SystemPage::Hull(page) = s.page(TugSystem::Hull) else { unreachable!() };
+        let taped: Vec<(u32, u32)> = page.patches.iter().map(|p| (p.zone, p.panel)).collect();
+        assert_eq!(taped, [(1, 2)], "the tape on a sound panel comes off");
+        assert_eq!(s.apply(tape), Err(SystemRefusal::AlreadyPatched), "a second strip would be wasted");
+
+        s.overhaul(&mut RepairStock { nickel_iron: PLATE_IRON, ..RepairStock::NONE });
+        assert!(s.hull.patches.is_empty() && s.faults.is_empty());
+    }
+
+    #[test]
+    fn the_bay_refuses_to_reroute_a_healthy_circuit() {
+        let mut s = systems();
+        s.inject(FaultKind::short(Circuit::Jets));
+        let mut stores = STOCKED;
+        s.service(DT, &mut stores);
+        for circuit in [Circuit::Sensors, Circuit::Jets] {
+            s.apply(SystemAction::SetBreaker { circuit, closed: false }).unwrap();
+        }
+        assert_eq!(s.apply(SystemAction::Reroute { circuit: Circuit::Sensors }), Err(SystemRefusal::Busy));
+        assert!(s.apply(SystemAction::Reroute { circuit: Circuit::Jets }).is_ok(), "rerouting mends a short");
+        serve(&mut s, &mut stores, 120.0);
+        assert!(s.faults.is_empty());
+        assert_eq!(stores, STOCKED, "the bay was rewiring the short already, which takes no parts");
+
+        // Out in the field a crew may guess wrong.
+        run(&mut s, &Inputs::IDLE, DT);
+        s.apply(SystemAction::SetBreaker { circuit: Circuit::Sensors, closed: false }).unwrap();
+        assert!(s.apply(SystemAction::Reroute { circuit: Circuit::Sensors }).is_ok());
+    }
+
+    #[test]
     fn a_solo_crew_gets_a_hint_after_a_minute_and_a_pair_never_does() {
         let solo = Inputs { crew: Crew::Solo, ..Inputs::IDLE };
         let mut s = systems();
@@ -3267,6 +3320,17 @@ mod tests {
         s.hull.kapton = 1;
         s.apply(SystemAction::SetBreaker { circuit: Circuit::LifeSupport, closed: false }).unwrap();
         assert!(make(&mut s, Cause::HullLeak).is_empty(), "no regulator to show the flow");
+
+        // A splash needs its remedy aboard: a slide for film, purge gas for grit. Warming takes no supplies.
+        let splash = |s: &mut ShipSystems, deposit: Deposit| {
+            s.make_fault(Cause::Splash, Some(deposit), false, true, true).is_some()
+        };
+        let mut s = systems();
+        assert!(Deposit::ALL.into_iter().all(|deposit| splash(&mut s, deposit)));
+        s.optics.slides = 0;
+        assert!(!splash(&mut s, Deposit::Film) && splash(&mut s, Deposit::Grit) && splash(&mut s, Deposit::Frost));
+        (s.optics.slides, s.optics.purge_charges) = (1, 0);
+        assert!(splash(&mut s, Deposit::Film) && !splash(&mut s, Deposit::Grit) && splash(&mut s, Deposit::Frost));
 
         // A radiator panel can go only while another is left to carry the heat.
         let mut s = systems();

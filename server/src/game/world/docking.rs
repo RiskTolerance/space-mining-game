@@ -14,7 +14,7 @@ use std::f64::consts::PI;
 use glam::{DMat3, DQuat, DVec3};
 
 use super::flight::HULL_PROBES;
-use super::ship::{PROPELLANT_CAPACITY, Ship};
+use super::ship::Ship;
 use super::{Mothership, World};
 use crate::game::burn_window::TONNES_PER_KILOTONNE;
 use crate::game::meridian::{self, LAYOUT, Pose};
@@ -292,7 +292,7 @@ impl World {
             if self.mothership.dock_phase(ship) == DockPhase::Out {
                 continue;
             }
-            let pumped = (REFUEL_RATE * dt).min(PROPELLANT_CAPACITY - ship.propellant).max(0.0);
+            let pumped = (REFUEL_RATE * dt).min(ship.outfit.propellant_capacity - ship.propellant).max(0.0);
             ship.propellant += pumped;
             issued += pumped;
         }
@@ -316,6 +316,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::world::ship::PROPELLANT_CAPACITY;
     use crate::game::world::test_support::*;
     use crate::protocol::{MissionPhase, Tonnes, Vec3};
 
