@@ -22,9 +22,11 @@ Water comes from ice faces, not from the hold. A departure needs kilotonnes of i
 
 The tugs wear as they work. Cutting coats the laser's window, heats the coolant and throws fragments, and faults follow: a dirty window, a tripped or shorted breaker, a radiator leak, a hole in the cabin, a jet that sticks on. Five lights at the top of the view say what the tug's sensors know, which is never the cause, and **M** opens the panels where the crew finds the cause by isolation and fixes it or works round it. Either seat works every panel, so a player alone can do all of it, one thing at a time. The Meridian's bay finishes the job while a tug is docked, and every wait overhauls both tugs ([maintenance.md](docs/design/systems/maintenance.md#in-the-game-2026-12-24)).
 
-The Meridian leaves when her crew decides to. Each line on the departure board has a floor, the least she can leave with, and a target, enough to arrive on time and owe nothing. With every crewed tug docked, press **B** for the board and vote. Waiting skips days at once: the Meridian's drones bring in the ice of the cracked faces until those run dry, but water's target rises, the belt spreads (up to 2.7 times as wide) and the 60-day burn window runs down. The board shows what any wait would bring before anyone votes. Leaving below a target costs the next stop: borrowed shield water, a late arrival or a bigger target there. Both votes need every connected player, except anyone who has been idle for two minutes. When the window closes the Meridian burns regardless, and below a floor that ends the expedition. The metal and ore targets are interim ones that one to four players can haul by hand ([burn-window.md](docs/design/systems/burn-window.md#in-the-game)).
+The Meridian leaves when her crew decides to. Each line on the departure board has a floor, the least she can leave with, and a target, enough to arrive on time and owe nothing. With every crewed tug docked, press **B** for the board and vote. Waiting skips days at once: the Meridian's drones bring in the ice of the cracked faces until those run dry, but water's target rises, the belt spreads (up to 2.7 times as wide) and the 60-day burn window runs down. The board shows what any wait would bring before anyone votes. Leaving below a target costs the next stop: borrowed shield water, a late arrival or a bigger target there. Both votes need every connected player. A vote can pass without a player who has been idle for two minutes, but only after a 10 s count that everyone aboard sees, and any key or mouse movement from the idle player stops the count. When the window closes the Meridian burns regardless, and below a floor that ends the expedition. The metal and ore targets are interim ones that one to four players can haul by hand ([burn-window.md](docs/design/systems/burn-window.md#in-the-game)).
 
 Between stops the crew shops. What the crew brought home over the targets buys upgrades for both tugs, such as a stronger cutter, bigger tanks or a lidar that reads a rock from 600 m, and the lab works through a research queue as the days pass. Anyone can buy; the next stop starts once everyone votes for it. **U** opens the same screen during a stop, for the research queue, spare parts and the vote for a new expedition. The server saves the expedition after every change and picks it up again after a restart, and an empty server waits for its crew ([campaign.md](docs/design/systems/campaign.md#in-the-game)).
+
+The top line of the cab's Main screen tells each player what the rest of the crew does: who joins, leaves or changes seats, what a crewmate buys or repairs, and what a tug delivers. Players who reload the page, lose the connection or live through a server restart get their own seat back while it is still free ([campaign.md](docs/design/systems/campaign.md#coming-back-to-a-seat)).
 
 ## Getting started
 
@@ -110,11 +112,13 @@ server/src/
                    arrival to the next one), window.rs (the departure board, skipped time, and the hooks
                    for systems that join them), upkeep.rs (the tugs' systems, their repairs, and who is
                    told about them), shop.rs (the shop between stops, research, and the votes there),
-                   outfit.rs (what the upgrades make of a tug)
+                   outfit.rs (what the upgrades make of a tug), returning.rs (players who come back to
+                   their seats), news.rs (who is told what the crew did)
   game/burn_window.rs  a stop's window: days, waits, floors, targets and votes
   game/campaign.rs     the voyage: stage plans, what a departure costs, upgrades, research and spares
   game/mid_belt.rs     the interim amounts the mid belt plays on, what the shop offers, and the prices
   game/ballot.rs       a vote of the whole crew, by the departure board's rules
+  game/tally.rs        when any vote passes, and the count before one passes without an idle player
   game/saves.rs        the saved expedition: reading, writing, and setting a bad file aside
   game/rocks.rs    spinning rocks, scars, freed blocks: their flight, despin aim and catch
   game/cutter.rs   the beam: scan, Kerf Line, Despin, the charge window and the auto-cutter
@@ -122,11 +126,12 @@ server/src/
   game/field.rs    seeded asteroid belt generation
 client/src/
   main.ts          wires everything together; the order of a frame's work
-  net/             connection (reconnect, RTT), codec, protocol/ (generated)
+  net/             connection (reconnect, RTT), the token that gives a seat back, codec, protocol/
+                   (generated)
   game/            the session (connection and what's learned over it), controls and actions → messages,
                    the cab's controls, snapshot interpolation, asteroid field store, targeting, crew
                    seats, which manoeuvring jets fire, how hard a blow feels, where blocks lie on a
-                   tug's deck, the cutter's settings, building the HUD's state,
+                   tug's deck, the cutter's settings, the news of the crew, building the HUD's state,
                    resource names/colours
   audio/           the tug's sounds, all made in code (docs/design/sound.md)
   render/view.ts   renderer, first-person camera, floating origin, frame timing

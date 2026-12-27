@@ -48,7 +48,7 @@ What the world has to do to join the drafts up:
 - **Loadout to maintenance's `Fit`:** sink = stock × `sink_scale`; radiators = stock × `radiator_scale` × (3 − `radiator_panels_down`) ÷ 3. The harvesters read `refinery_rate` (already reduced while a PGM gap is open) and `extra_drones`.
 - **Bay service:** each tick alongside, `World::run_systems` fills a `RepairStock` from the board's nickel-iron and the ledger's spares, calls `service`, and debits `report.spent`.
 - **Fine-pointing:** while the cutter fires, cap the tug's station-keeping at `rocks::FINE_POINTING_ACCEL` (0.15 m/s²).
-- **Votes** to wait, to leave, to choose a failure option, to start a stage and to abort are all unanimous among the connected players, skipping anyone who hasn't touched the game for two minutes (`PlayerState.idle`). The burn window counts its own two; the world counts the rest.
+- **Votes** to wait, to leave, to choose a failure option, to start a stage and to abort are all unanimous among the connected players. A vote passes without anyone who hasn't touched the game for two minutes (`PlayerState.idle`), but only after a 10 s count that everyone sees (`tally.rs`). The burn window counts its own two; the world counts the rest.
 
 ## Decided 2026-11-19
 
