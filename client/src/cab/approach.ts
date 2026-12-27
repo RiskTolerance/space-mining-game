@@ -5,6 +5,9 @@ import type { Situation } from "../game/session";
 /** The way out of the Meridian's bay, in the Meridian's frame: every berth points a tug's nose along it. */
 export const BAY_OUT: Readonly<Vector3> = new Vector3(0, -1, 0);
 
+/** The way the roof of a tug in its berth points, in the Meridian's frame. */
+export const BERTH_ROOF: Readonly<Vector3> = new Vector3(1, 0, 0);
+
 /** Our tug on its way to its own berth. Speeds are relative to the Meridian, m/s. */
 export interface Approach {
   /** Metres from the tug to where the berth holds it. */
@@ -22,7 +25,19 @@ export interface Approach {
   /** The tug's drift across the way in, in the same axes. */
   driftRight: number;
   driftUp: number;
+  /** How squarely the nose points into the bay: 1 is straight in, -1 straight out. */
+  noseIn: number;
+  /**
+   * How far the tug would roll to the right for its roof to lie the way its
+   * berth holds it, rad; below 0 to the left. The berth's roof is this far
+   * round from the tug's own, clockwise from the seats. Null while the tug
+   * lies too far across the way in for a roll to bring the roofs together.
+   */
+  roll: number | null;
 }
+
+/** An end of the tug that points within 60° of the way in points into the bay: the cosine. */
+export const POINTS_IN = 0.5;
 
 /** Below this closing speed there's no useful time to go, m/s. */
 const CLOSING = 0.2;
@@ -44,18 +59,32 @@ export function approachOf(
   const right = _axis.set(1, 0, 0).applyQuaternion(view);
   const [asideRight, driftRight] = [aside.dot(right), drift.dot(right)];
   const up = _axis.set(0, 1, 0).applyQuaternion(view);
+  const [asideUp, driftUp] = [aside.dot(up), drift.dot(up)];
+  const noseIn = -_axis.set(0, 0, -1).applyQuaternion(ownShip.orientation).dot(out);
   return {
     distance,
     closing,
     seconds: closing > CLOSING ? distance / closing : null,
     right: asideRight,
-    up: aside.dot(up),
+    up: asideUp,
     driftRight,
-    driftUp: drift.dot(up),
+    driftUp,
+    noseIn,
+    roll:
+      Math.abs(noseIn) < POINTS_IN
+        ? null
+        : rollToBerth(ownShip.orientation, mothership.orientation),
   };
+}
+
+function rollToBerth(tug: Quaternion, meridian: Quaternion): number {
+  const roof = _roof.copy(BERTH_ROOF).applyQuaternion(meridian);
+  const right = roof.dot(_axis.set(1, 0, 0).applyQuaternion(tug));
+  return Math.atan2(right, roof.dot(_axis.set(0, 1, 0).applyQuaternion(tug)));
 }
 
 const _to = new Vector3();
 const _speed = new Vector3();
 const _out = new Vector3();
 const _axis = new Vector3();
+const _roof = new Vector3();

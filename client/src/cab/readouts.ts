@@ -51,6 +51,8 @@ export interface Readouts {
 export const WARNING_ROWS = 2;
 /** Within this of the way in, a tug is lined up with its berth, m. */
 export const LINED_UP = 1.5;
+/** Within this of the berth's own roll, a tug's roof is lined up with its berth, rad. */
+export const ROOF_LINED_UP = (5 * Math.PI) / 180;
 
 /**
  * What the player in `data.seat` needs in their line of sight. `upClose` is

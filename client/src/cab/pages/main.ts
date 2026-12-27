@@ -28,6 +28,7 @@ import {
   LINED_UP,
   pausedWord,
   POCKET_HOT,
+  ROOF_LINED_UP,
   timeToGo,
 } from "../readouts";
 import { SOFTKEYS } from "../softkeys";
@@ -215,6 +216,7 @@ function docking(d: Drawing, { approach: a, s }: CabData): void {
   if (Math.hypot(cx - bx, cy - by) > 4) {
     d.line([bx, by, cx, cy], INK.dim, WEIGHT.thin, [8, 6]);
   }
+  if (a.roll !== null) roofs(d, a.roll);
   const lined = Math.hypot(a.right, a.up) <= LINED_UP;
   const color = lined ? INK.nominal : INK.accent;
   d.shape([bx, by - 17, bx + 17, by, bx, by + 17, bx - 17, by], color, WEIGHT.bold);
@@ -257,6 +259,42 @@ function docking(d: Drawing, { approach: a, s }: CabData): void {
     const color = INK.dim;
     d.text(metres > 0 ? more : less, MARGIN + drawn + 10, y, { cap: MAIN.text, color });
   });
+}
+
+/**
+ * The roofs of the tug and of its berth on the docking ring: the tug's is the
+ * arrowhead inside the ring, always at the top, and the berth's goes round the
+ * outside. Their points meet when the tug lies as its berth holds it.
+ */
+function roofs(d: Drawing, roll: number): void {
+  const { x, y, r } = RING;
+  const lined = Math.abs(roll) <= ROOF_LINED_UP;
+  const color = lined ? INK.nominal : INK.accent;
+  const round = (angle: number, out: number, aside = 0): [number, number] => [
+    x + Math.sin(angle) * out + Math.cos(angle) * aside,
+    y - Math.cos(angle) * out + Math.sin(angle) * aside,
+  ];
+  if (!lined) {
+    const steps = Math.ceil(Math.abs(roll) / 0.12);
+    const way = Array.from({ length: steps + 1 }, (_, i) => round((roll * i) / steps, r));
+    d.line(way.flat(), color, WEIGHT.bold);
+  }
+  const head = (angle: number, tip: number, base: number) =>
+    [round(angle, tip), round(angle, base, 12), round(angle, base, -12)].flat();
+  d.solid(head(0, r - 3, r - 22), lined ? color : INK.ink);
+  d.solid(head(roll, r + 3, r + 20), color);
+
+  const right = d.width - MARGIN;
+  const words = { cap: MAIN.text, align: "right", maxWidth: 190 } as const;
+  if (lined) {
+    d.text("ROOF IN LINE", right, 243, { ...words, color });
+    return;
+  }
+  const degrees = String(Math.round((Math.abs(roll) * 180) / Math.PI));
+  d.number(`${degrees}°`, "", right, 243, { cap: MAIN.number, align: "right" });
+  const way = roll > 0 ? "ROLL RIGHT" : "ROLL LEFT";
+  const key = keyLabel(roll > 0 ? "rollRight" : "rollLeft");
+  d.text(`${way} · ${key}`, right, 275, { ...words, color: INK.dim });
 }
 
 /** Under way: speed against the limit, and which way the tug drifts from its nose. */

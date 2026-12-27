@@ -7,7 +7,7 @@ import type { Target } from "../game/targeting";
 import type { Seat } from "../net/protocol/Seat";
 import type { ShipState } from "../net/protocol/ShipState";
 import { CATCH_NEAR } from "../ui/cutting";
-import { type Approach, approachOf } from "./approach";
+import { type Approach, approachOf, POINTS_IN } from "./approach";
 import { type Lamps, lampsOf, type Warning, warningsOf } from "./warnings";
 
 /**
@@ -56,8 +56,10 @@ export interface CabData {
 
 /** From here to the berth, a pilot who's coming home gets the docking readouts, m. */
 const APPROACH_RANGE = 300;
-/** A tug drawing away from its berth this fast isn't docking, m/s; one that was, only at twice that. */
+/** A tug drawing away from its berth this fast isn't docking, m/s. */
 const LEAVING = 0.5;
+/** One that was docking has to draw away this fast: its flight computer overshoots a stop by 1 or 2 m/s. */
+const TURNED_BACK = 2.5;
 /** An empty tug closing this fast is coming home too, m/s. */
 const COMING_IN = 1;
 
@@ -70,8 +72,10 @@ export function taskOf(
   if (!myShip || held(myShip.dock)) return "berth";
   const pilot = seat === "pilot";
   if (pilot && approach && approach.distance < APPROACH_RANGE) {
-    const leaving = approach.closing < -LEAVING * (was === "docking" ? 2 : 1);
-    const homeward = load > 0 || approach.closing > COMING_IN || was === "docking";
+    const leaving = approach.closing < -(was === "docking" ? TURNED_BACK : LEAVING);
+    // A pilot who stops in front of the bay to turn and roll is still on the way in.
+    const facingIn = myShip.dock === "alongside" && approach.noseIn > POINTS_IN;
+    const homeward = load > 0 || facingIn || approach.closing > COMING_IN || was === "docking";
     if (homeward && !leaving) return "docking";
   }
   // A lone crew member works both seats' jobs from either one.

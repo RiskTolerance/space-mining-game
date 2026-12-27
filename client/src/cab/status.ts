@@ -7,7 +7,7 @@ import type { Seat } from "../net/protocol/Seat";
 import { BLOCKED, CATCH_NEAR, CRAZE_CHECK, mustMoveRound, REGIME } from "../ui/cutting";
 import { hintSystem, hintText, SYSTEM_NAMES, SYSTEMS, systemWarnings } from "../ui/systems/words";
 import type { CabData } from "./cab-data";
-import { inBeam, type Tone } from "./readouts";
+import { inBeam, ROOF_LINED_UP, type Tone } from "./readouts";
 
 export interface Status {
   text: string;
@@ -77,10 +77,14 @@ export function statusOf(data: CabData, seat: Seat): Status {
     return { text: "Berthing · the Meridian draws the tug in", tone: "accent" };
   }
   if (tasks[seat] === "docking" && approach) {
-    return {
-      text: `Fly up the bay · the berth takes the tug under ${rules?.berthSpeed ?? 5} m/s`,
-      tone: "ink",
-    };
+    const limit = rules?.berthSpeed ?? 5;
+    const { closing, roll } = approach;
+    // The berth takes a tug at any roll, so its speed comes first.
+    if (closing <= limit && roll !== null && Math.abs(roll) > ROOF_LINED_UP) {
+      const keys = `${keyLabel("rollLeft")} or ${keyLabel("rollRight")}`;
+      return { text: `Fly up the bay · ${keys} brings the roof in line`, tone: "ink" };
+    }
+    return { text: `Fly up the bay · the berth catches under ${limit} m/s`, tone: "ink" };
   }
   const repair = repairOf(data);
   // Whoever has the beam on a job keeps that job's line.

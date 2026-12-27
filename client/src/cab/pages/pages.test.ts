@@ -12,6 +12,7 @@ import {
   HEALTHY,
   ICE,
   iceRock,
+  inbound,
   rock,
   SCAN,
   type TugLike,
@@ -153,7 +154,18 @@ const SCENES: Record<string, TugLike> = {
     ship: { dock: "docked" },
     s: { mission: { ...BOARD!, phase: "departing" } },
   },
-  "coming into the berth": { s: { load: 40 }, target: null, ship: { dock: "out" } },
+  "coming home from far off": { s: { load: 40 }, target: null, ship: { dock: "out" } },
+  ...Object.fromEntries(
+    [0, 4, 38, -90, 178, -178].map((roll) => [
+      `coming into the berth with the roof ${roll}° off the berth's`,
+      { s: { load: 40, ...inbound(roll) }, target: null, ship: { dock: "out" } } satisfies TugLike,
+    ]),
+  ),
+  "coming into the berth too fast": {
+    s: { load: 40, ...inbound(-120, 240, 14) },
+    target: null,
+    ship: { dock: "alongside" },
+  },
   flying: { target: rock(1240) },
   "flying without assist": { ship: { assist: false, speedLimit: null } },
   "over a scanned face": { s: { scan: SCAN }, target: rock(48) },

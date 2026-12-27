@@ -252,6 +252,21 @@ export function situation({ seat = "pilot", ship, cutting, systems, s }: TugLike
   } as unknown as Situation;
 }
 
+/** Our tug `below` metres under its berth, nose into the bay and `roll` degrees off the berth's roof. */
+export function inbound(roll: number, below = 60, closing = 3): Partial<Situation> {
+  const nose = new Vector3(0, 0, -1);
+  const noseIn = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+  const off = new Quaternion().setFromAxisAngle(nose, ((90 - roll) * Math.PI) / 180);
+  return {
+    ownShip: {
+      position: new Vector3(-7.4, -below, 12.8),
+      velocity: new Vector3(0.7, closing, -0.4),
+      orientation: noseIn.multiply(off),
+      throttle: 0,
+    },
+  } as unknown as Partial<Situation>;
+}
+
 export function cab(like: TugLike = {}): CabData {
   const { target = null, harvest = null, was = null } = like;
   return cabDataOf(situation(like), target, harvest, new Quaternion(), true, was)!;

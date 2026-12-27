@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Blocked } from "../net/protocol/Blocked";
 import { BLOCKED } from "../ui/cutting";
 import { statusOf } from "./status";
-import { cab, rock, SCAN, type TugLike } from "./testing";
+import { cab, inbound, rock, SCAN, type TugLike } from "./testing";
 
 const REASONS = Object.keys(BLOCKED) as Blocked[];
 
@@ -25,6 +25,17 @@ describe("the line on Main", () => {
       expect(statusOf(cab({ ...like, seat: "cutter" }), "cutter").text).not.toMatch(/pilot/i);
     });
   }
+
+  it("guides the pilot's roll on the way in, after their speed", () => {
+    const line = (roll: number, closing?: number) =>
+      statusOf(cab({ s: { load: 40, ...inbound(roll, 60, closing) } }), "pilot");
+    for (const roll of [38, -120]) {
+      expect(line(roll).text).toMatch(/Q or E brings the roof in line$/);
+      expect(line(roll).tone).toBe("ink");
+      expect(line(roll, 9).text).toMatch(/the berth catches under 5 m\/s$/);
+    }
+    expect(line(2).text).toMatch(/the berth catches under 5 m\/s$/);
+  });
 
   it("says how close to come to cut a face that a lidar scanned from far off", () => {
     const far: TugLike = { s: { scan: SCAN }, target: rock(480, true, 600) };
