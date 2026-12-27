@@ -1,10 +1,9 @@
 import { crewLabel, holder, SEAT_NAMES, SEATS, tugName } from "../../game/crew";
 import { held } from "../../game/dock";
+import { LINE_OF } from "../../game/errand";
 import { dronesIdle, formatIce, type HarvestView, looseIce } from "../../game/harvest";
 import { formatTonnes, RESOURCE_INFO, RESOURCES } from "../../game/resources";
 import type { DronePhase } from "../../net/protocol/DronePhase";
-import type { Line } from "../../net/protocol/Line";
-import type { Resource } from "../../net/protocol/Resource";
 import { keyLabels } from "../../input/key-map";
 import type { ScanState } from "../../net/protocol/ScanState";
 import { formatPower, formatSize, formatSweep, formatWhole, logShare } from "../../ui/cutting";
@@ -41,9 +40,6 @@ export function drawTanks(d: Drawing, { ship, s, warnings }: CabData): void {
   const width = d.width - 2 * SIDE_MARGIN;
   d.bar(SIDE_MARGIN, ROW.first + 11, width, 14, ship.propellant / full, color, marks);
 }
-
-/** The board's line each resource counts towards. */
-const LINE_OF: Record<Resource, Line> = { ice: "water", iron: "nickelIron", platinum: "pgmOre" };
 
 /** What's in the hold against the room there is, what the Meridian still needs of each, and the drones' ice. */
 function drawHold(d: Drawing, { ship, s, harvest }: CabData): void {

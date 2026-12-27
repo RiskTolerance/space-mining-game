@@ -84,8 +84,10 @@ export class Actions {
         break;
       case "launch":
         if (s.canPilot && myShip?.dock === "docked" && this.session.send({ type: "launch" })) {
-          this.closePanel("board"); // the keys fly from here on
-          this.closePanel("shop");
+          // The keys fly from here on.
+          for (const panel of ["board", "shop", "screen"] as const) {
+            if (this.focus.panels.includes(panel)) this.closePanel(panel);
+          }
         }
         break;
       case "proposeWait":
@@ -170,7 +172,7 @@ export class Actions {
         break;
       case "help":
         this.ui.keysList.toggle();
-        this.ui.showHelp = this.ui.keysList.shown;
+        this.ui.keys = this.ui.keysList.shown;
         break;
       case "openSystem":
         if (!atWork(s)) break;

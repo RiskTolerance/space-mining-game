@@ -15,7 +15,8 @@ export const MOUSE_SENSITIVITY = 0.0022;
  * stays on the stars while the tug turns under it, clamped to how far a
  * strapped-in head can turn: the mouse stops at the limit, and if the tug
  * turns further the limit drags the gaze along. Roll always comes from the
- * tug, because heads don't counter-roll.
+ * tug, because heads don't counter-roll. A gaze that should go with the tug
+ * instead takes `ride` every frame (see `Head`).
  *
  * Thrust and the line of sight use the gaze, never the render camera, so
  * nothing that moves the camera (shake, g-lag) can steer the tug.
@@ -38,6 +39,18 @@ export class Look {
   /** Keeps the head still in its seat while the tug turns to `attitude`, so the gaze turns too. */
   ride(attitude: Quaternion): void {
     this.gaze.copy(attitude).multiply(this.head);
+  }
+
+  /**
+   * Turns the gaze by `turn` (world axes), if the head can reach there from a
+   * seat in a tug at `attitude`. Returns whether it can.
+   */
+  follow(turn: Quaternion, attitude: Quaternion): boolean {
+    this.local.copy(attitude).invert().multiply(turn).multiply(this.gaze);
+    const { x: pitch, y: yaw } = this.euler.setFromQuaternion(this.local, "YXZ");
+    if (pitch < PITCH_DOWN || pitch > PITCH_UP || Math.abs(yaw) > YAW) return false;
+    this.gaze.premultiply(turn);
+    return true;
   }
 
   /**

@@ -18,6 +18,7 @@ import {
   inbound,
   rock,
   SCAN,
+  situation,
   type TugLike,
 } from "../testing";
 import { drawLights } from "./lights";
@@ -167,9 +168,23 @@ const LONG_NEWS = [
   repairLine(1, { kind: "reroute", circuit: "lifeSupport" }),
 ];
 
+/** On the way into the berth as `inbound` says, with the pilot looking along the nose. */
+function homeward(...way: Parameters<typeof inbound>): TugLike {
+  const s = { load: 40, ...inbound(...way) };
+  return { s, view: s.ownShip!.orientation, target: null, ship: { dock: "out" } };
+}
+
+/** Our tug level, 57 m under its berth. */
+function under(): Partial<Situation> {
+  const { ownShip } = situation();
+  ownShip!.position.set(4.4, -57, 0);
+  return { ownShip };
+}
+
 /** One of everything a tug does, and a bad day. */
 const SCENES: Record<string, TugLike> = {
   docked: { ship: { dock: "docked" }, s: { mission: BOARD } },
+  "refused a launch": { ship: { dock: "docked" }, s: { mission: BOARD, launchHeld: true } },
   "unloading in the berth": {
     ship: { dock: "docked", cargo: { ice: 29.7, iron: 0, platinum: 4 } },
     s: { mission: BOARD, load: 33.7 },
@@ -215,17 +230,82 @@ const SCENES: Record<string, TugLike> = {
   ...Object.fromEntries(
     [0, 4, 38, -90, 178, -178].map((roll) => [
       `coming into the berth with the roof ${roll}° off the berth's`,
-      { s: { load: 40, ...inbound(roll) }, target: null, ship: { dock: "out" } } satisfies TugLike,
+      homeward(roll),
     ]),
   ),
   "coming into the berth too fast": {
-    s: { load: 40, ...inbound(-120, 240, 14) },
-    target: null,
+    ...homeward(-120, 240, 14),
     ship: { dock: "alongside" },
   },
+  "level under the bay": { s: { load: 40, ...under() } },
+  "going up the bay with a look aside": { ...homeward(38), view: undefined },
   flying: { target: rock(1240) },
+  ...Object.fromEntries(
+    [true, false].flatMap((lone) => {
+      const s = { canPilot: true, canCut: lone, load: 58.8 };
+      const crew = lone ? "alone" : "with a pilot and a cutter";
+      const spent = { ...rock(48), asteroid: { ...rock(48).asteroid, remaining: 0 } };
+      return Object.entries({
+        "the nearest rock far off": { s: { ...s, load: 0 }, prospect: rock(1240) },
+        "a worked-out rock and another far off": {
+          s: { ...s, load: 0 },
+          target: spent,
+          prospect: rock(1240),
+        },
+        "a rock whose blocks don't fit, and another far off": {
+          s: { ...s, load: 58.8 },
+          target: rock(48),
+          prospect: { ...rock(1240), asteroid: { ...rock(1240).asteroid, remaining: 1.2 } },
+        },
+        "a load and nothing near to cut": { s, target: spent },
+        "a hold that takes no more blocks": { s, target: rock(48) },
+        "a freed block adrift": {
+          s: { ...s, load: 0 },
+          ship: { catch: { ...BLOCK, distance: 64 } },
+        },
+        ...Object.fromEntries(
+          ([80, 0] as const).map((degrees) => [
+            `a face cracked before, ${degrees}° from the next`,
+            {
+              s: { ...s, scan: { ...ICE, blocks: [] } },
+              target: iceRock(48),
+              cutting: { crazeCheck: "alreadyCracked" },
+              round: { way: "right", degrees },
+            } satisfies TugLike,
+          ]),
+        ),
+      } satisfies Record<string, TugLike>).map(([scene, like]) => [`${scene}, ${crew}`, like]);
+    }),
+  ),
   "flying without assist": { ship: { assist: false, speedLimit: null } },
   "over a scanned face": { s: { scan: SCAN }, target: rock(48) },
+  "over a scanned face, looking at the next rock": {
+    s: { scan: SCAN },
+    scanned: rock(72),
+    target: { ...rock(45), asteroid: { ...rock(45).asteroid, id: 6 } },
+  },
+  "over a scanned face, with the next rock far off": {
+    s: { scan: SCAN },
+    scanned: rock(1240),
+    target: { ...rock(480), asteroid: { ...rock(480).asteroid, id: 6 } },
+  },
+  "over a scanned face, with a pilot and a cutter": {
+    s: { scan: SCAN, canCut: false },
+    target: rock(48),
+  },
+  "over a scanned ice face, with a pilot and a cutter": {
+    s: { scan: ICE, canCut: false },
+    target: iceRock(48),
+    cutting: { crazeCheck: "ready" },
+  },
+  "a rock in reach": { target: rock(45) },
+  "a rock in reach, with a pilot and a cutter": { s: { canCut: false }, target: rock(45) },
+  "a rock behind the beam's arc": { target: rock(45, false) },
+  "a rock behind the beam's arc, with a pilot and a cutter": {
+    s: { canPilot: false },
+    target: rock(45, false),
+  },
+  "a rock out of reach, with a pilot and a cutter": { s: { canCut: false }, target: rock(240) },
   "over a face too hard for the head": {
     s: { scan: { ...SCAN, ready: false, resistance: 26_857, instability: 0.72 } },
     target: rock(48),
@@ -259,6 +339,28 @@ const SCENES: Record<string, TugLike> = {
       lineEnergy: 1.4e5,
     },
   },
+  ...Object.fromEntries(
+    [12, 55].flatMap((standoff) =>
+      (["dross", "soak"] as const).map((regime) => [
+        `a ${regime} beam by hand, ${standoff} m from the spot`,
+        {
+          s: { scan: SCAN },
+          target: rock(standoff),
+          cutting: {
+            mode: "kerf",
+            auto: false,
+            firing: true,
+            block: 0,
+            target: 5,
+            regime,
+            standoff,
+            focalBand: [33, 37],
+            band: [10, 60],
+          },
+        } satisfies TugLike,
+      ]),
+    ),
+  ),
   "paused by a turned face": { cutting: { mode: "kerf", blocked: "faceTurnedAway" } },
   "stopped by the other tug's crazing": { cutting: { mode: "kerf", blocked: "faceCracked" } },
   "docked with the drones out": {

@@ -6,7 +6,7 @@ import { Vector3 } from "three";
 import { hear } from "./audio/heard";
 import { ShipAudio } from "./audio/ship-audio";
 import { CabDisplay } from "./cab/display";
-import { switchesPressed } from "./cab/softkeys";
+import { SwitchWatch } from "./cab/switch-watch";
 import { Actions } from "./game/actions";
 import { Cab } from "./game/cab";
 import { ControlRegistry } from "./game/cab-controls";
@@ -15,16 +15,18 @@ import { Controls } from "./game/controls";
 import { Head } from "./game/head";
 import { dockEmphasis, dockPoint, faceMarks, hudState, markerInput } from "./game/hud";
 import { JetWorks } from "./game/jets";
+import { keysOfUse } from "./game/keys-of-use";
 import { LookReport } from "./game/look-report";
 import { Session } from "./game/session";
-import { findTarget } from "./game/targeting";
+import { findRocks, type Rocks } from "./game/targeting";
+import { workOf } from "./game/watch";
+import { wayRound } from "./game/way-round";
 import { watchActivity } from "./input/activity";
 import { gameHears, InputFocus, syncTyping } from "./input/focus";
 import { Keyboard } from "./input/keyboard";
 import { Pointer } from "./input/pointer";
 import { followPage } from "./net/connection";
 import type { EntityId } from "./net/protocol/EntityId";
-import type { ShipState } from "./net/protocol/ShipState";
 import { loadModel } from "./render/models";
 import { View } from "./render/view";
 import App from "./ui/App.svelte";
@@ -63,7 +65,7 @@ const focus = new InputFocus<PanelName>((was) => {
   }
 });
 document.addEventListener("focusin", () => syncTyping(focus));
-const keys = new Keyboard(window, (code) => gameHears(focus.state, code));
+const keys = new Keyboard(window, (code) => gameHears(focus.state, code, cab.readsScreen));
 keys.watchRightButton(view.canvas);
 const cabControls = new ControlRegistry();
 registerCabControls(cabControls);
@@ -81,10 +83,12 @@ const session = new Session(serverUrl(), (rules) => {
   controls.reset();
   head.reset();
   lookReport.reset();
+  switchWatch.reset();
 });
 const lookReport = new LookReport((head) => session.send({ type: "look", head }));
 const controls = new Controls(keys, head.course, session);
 const display = new CabDisplay(view);
+const switchWatch = new SwitchWatch();
 const jets = new JetWorks();
 const actions = new Actions(session, ui, focus, pointer, cab, display);
 session.connect();
@@ -144,8 +148,8 @@ if (import.meta.env.DEV) {
 }
 
 let lastHudAt = -Infinity;
-/** Each tug as of the last frame, to see which of its switches somebody has worked. */
-const lastShips = new Map<EntityId, ShipState>();
+/** The rocks as of the last frame. */
+let rocks: Rocks = { target: null, scanned: null, prospect: null };
 const _sight = new Vector3();
 
 view.start((dt, now) => {
@@ -161,14 +165,16 @@ view.start((dt, now) => {
   audio.setVolume(ui.settings.muted ? 0 : ui.settings.volume);
 
   const s = session.situation(now);
-  if (pointer.locked) ui.keysList.play(dt);
+  ui.keysList.play(pointer.locked ? dt : 0, keysOfUse(s, rocks));
+  if (ui.keys !== ui.keysList.shown) ui.keys = ui.keysList.shown;
   // The menu covers the news and doesn't show it, so the news waits.
   if (s.me && s.news && ui.panels.at(-1) !== "settings") session.news.play(dt);
-  if (ui.showHelp !== ui.keysList.shown) ui.showHelp = ui.keysList.shown;
   if (ui.skipped !== session.skipped) ui.skipped = session.skipped;
   const { me, ownShip } = s;
   const meetsCab = (direction: Vector3) => me !== null && display.meetsCab(me.seat, direction);
-  head.update(dt, s, session, controls.intent, pointer.take(), meetsCab);
+  const eye = me ? view.cab.eye(me.seat) : _sight.set(0, 0, 0);
+  const work = workOf(s, session.field, rocks.target);
+  head.update(dt, s, session, controls.intent, pointer.take(), meetsCab, eye, work);
   display.look(me?.seat ?? null, _sight.set(0, 0, -1).applyQuaternion(head.look.head));
   if (ui.onCab !== display.onCab) ui.onCab = display.onCab;
   if (ui.onRepair !== display.onRepair) ui.onRepair = display.onRepair;
@@ -196,9 +202,10 @@ view.start((dt, now) => {
   );
   cab.update(s, pointer.locked, pointer.cursor);
 
-  const target = findTarget(s, session.field, head.course, (rock, from) =>
-    view.rock(rock)?.surface(from),
-  );
+  const surface = (rock: EntityId, from: Vector3) => view.rock(rock)?.surface(from);
+  const nearest = rocks.prospect?.asteroid.id ?? null;
+  rocks = findRocks(s, session.field, head.course, surface, nearest);
+  const { target } = rocks;
   for (const action of [...controls.takeActions(), ...ui.takeActions()]) {
     actions.perform(action, s, target);
   }
@@ -207,12 +214,13 @@ view.start((dt, now) => {
   const notches = pointer.takeNotches();
   controls.cut(now, dt, focus.state === "flying" ? notches : 0, s, view.eyeWorld());
 
-  display.update(s, target, ui.hud.harvest, head.course.direction, dt, now);
-  for (const ship of s.ships) {
-    for (const key of switchesPressed(lastShips.get(ship.id), ship)) {
-      cab.pushKey(ship.id, key, ship.id === s.myShip?.id);
-    }
-    lastShips.set(ship.id, ship);
+  const way = head.course.direction;
+  const { scanned } = rocks;
+  const drawn = scanned ? view.rock(scanned.asteroid.id) : undefined;
+  const round = wayRound(s, scanned, session.field, way, session.tickSeconds, drawn);
+  display.update(s, rocks, round, ui.hud.harvest, way, dt, now);
+  for (const { ship, key } of switchWatch.worked(s.ships)) {
+    cab.pushKey(ship, key, ship === s.myShip?.id);
   }
 
   const events = session.snapshots.takeEvents();
@@ -221,7 +229,8 @@ view.start((dt, now) => {
   audio.update(hear(s, ownJets, head.look.yaw, target, session.upkeep.at(now)), events, dt);
 
   const dock = dockPoint(s);
-  ui.markers = buildMarkers(view, markerInput(s, target, dock, faceMarks(s, session)), (x, y) => {
+  const marks = markerInput(s, rocks, dock, faceMarks(s, session));
+  ui.markers = buildMarkers(view, marks, (x, y) => {
     const { innerWidth: w, innerHeight: h } = window;
     return meetsCab(view.cab.sight((x / w) * 2 - 1, 1 - (y / h) * 2, _sight));
   });

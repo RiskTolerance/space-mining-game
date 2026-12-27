@@ -61,6 +61,39 @@ export function clearOfReadouts(
   return top;
 }
 
+/** The whole of the kerf's outline. */
+const KERF: Box = { ...KERF_FOOT, y: -KERF_HALF - 5, height: 2 * KERF_HALF + 10 };
+/** Words keep this far from the readouts. */
+const GAP = 3;
+
+/**
+ * Where words that may stand over a mark or under it start: at `top`, or the
+ * nearest place up or down from there that is clear of every readout, drawn
+ * just now or not. The words are as for `clearOfReadouts`.
+ */
+export function besideReadouts(
+  x: number,
+  top: number,
+  width: number,
+  height: number,
+  kerf = false,
+): number {
+  const middle = kerf ? [KERF, KERF_TEXT] : [SCALE, SCALE_TEXT];
+  const boxes = [NUMBERS.left, NUMBERS.right, ...WARNINGS, ...middle];
+  const hit = (at: number) =>
+    boxes.find(
+      (box) =>
+        x + width / 2 > box.x &&
+        x - width / 2 < box.x + box.width &&
+        at + height > box.y &&
+        at < box.y + box.height,
+    );
+  let [up, down] = [top, top];
+  for (let box = hit(up); box; box = hit(up)) up = box.y - GAP - height;
+  for (let box = hit(down); box; box = hit(down)) down = box.y + box.height + GAP;
+  return top - up <= down - top ? up : down;
+}
+
 /** Pixels to the unit slope of the view at 1920 × 1080: 1 / tan(50°) of half the width. */
 const FOCAL_1080 = 960 / Math.tan((50 * Math.PI) / 180);
 /** The readouts never get smaller than this, however small the window. */
@@ -74,6 +107,15 @@ const SMALLEST = 0.78;
 export function visorScale(height: number, fov: number): number {
   const focal = height / 2 / Math.tan((fov * Math.PI) / 360);
   return Math.max(focal / FOCAL_1080, SMALLEST);
+}
+
+/**
+ * CSS pixels to the unit in a window `height` CSS pixels tall that shows a
+ * picture `drawn` pixels tall: the readouts are drawn into the picture, whose
+ * size the Resolution setting decides.
+ */
+export function visorScaleOver(height: number, drawn: number, fov: number): number {
+  return (visorScale(drawn, fov) * height) / drawn;
 }
 
 /**

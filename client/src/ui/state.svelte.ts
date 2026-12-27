@@ -2,7 +2,7 @@ import type { DroneView, FaceView, HarvestView } from "../game/harvest";
 import type { NewsLine } from "../game/news-feed";
 import type { Outlook } from "../game/session";
 import type { FrameStats } from "../render/frame-timer";
-import type { Rect } from "../render/screen-plane";
+import type { Rect, ScreenOver } from "../render/screen-plane";
 import type { ConnectionStatus } from "../net/connection";
 import type { CampaignState } from "../net/protocol/CampaignState";
 import type { Catalogue } from "../net/protocol/Catalogue";
@@ -88,6 +88,7 @@ export type {
   Rect,
   Rules,
   ScanState,
+  ScreenOver,
   Seat,
   ShipState,
   WaitRecord,
@@ -112,9 +113,9 @@ export class Ui {
   /** Screen-space markers over the 3D view. Refreshed every frame. */
   markers = $state.raw<MarkerView>(NO_MARKERS);
   showDebug = $state(false);
-  /** Decides whether the list of keys is up; `showHelp` follows it for the components. */
+  /** Decides which groups of keys are listed; `keys` follows it for the components. */
   readonly keysList = new KeysList();
-  showHelp = $state(this.keysList.shown);
+  keys = $state.raw(this.keysList.shown);
   /** The player looks at part of the cab, so marks on the world make way for it. */
   onCab = $state(false);
   /** The player looks at their seat's repair panels, which the list of keys would cover. */
@@ -125,6 +126,8 @@ export class Ui {
   pointerLocked = $state(false);
   /** The cab control or screen under the reticle. */
   aimed = $state.raw<AimedControl | null>(null);
+  /** Where the aimed part is over the view, if it's a screen, so its label can stay off the page. Refreshed every frame. */
+  aimedScreen = $state.raw<ScreenOver | null>(null);
   /** The cab screen the view is on, for the panel drawn over that screen. Refreshed every frame. */
   focus = $state.raw<FocusView | null>(null);
   /** What this player knows of the tugs' systems. Refreshed with `hud`. */
@@ -262,6 +265,8 @@ export interface MarkerView {
     /** Drifting free, being despun, or calm and close enough to catch. */
     state: "free" | "despin" | "ready";
     label: string;
+    /** Where the label's upper edge goes over the view, px. */
+    top: number;
   } | null;
   /** The deck's catch point while a block is near; pinned to the screen edge when off screen. */
   capture: { x: number; y: number; ready: boolean } | null;
@@ -278,6 +283,8 @@ export interface MarkerView {
     /** How far under the middle of the mark its words start, px. */
     words: number;
   } | null;
+  /** The way to the nearest rock worth cutting, while the crew has nothing at hand; pinned like `waypoint`. */
+  prospect: { x: number; y: number; color: string; label: string; words: number } | null;
   /** The cracked ice faces with ice left on them. */
   faces: {
     number: number;
@@ -329,6 +336,7 @@ const NO_MARKERS: MarkerView = {
   spot: null,
   despinAim: null,
   waypoint: null,
+  prospect: null,
   faces: [],
   tags: [],
 };

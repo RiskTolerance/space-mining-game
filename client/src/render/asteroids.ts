@@ -131,6 +131,17 @@ export class AsteroidRenderer {
     return best === Infinity ? undefined : out.applyMatrix4(object.matrix);
   }
 
+  /** Calls `visit` with each corner of the rock's surface, in world coordinates; `visit` must not keep it. */
+  eachCorner(id: EntityId, visit: (at: THREE.Vector3) => void): void {
+    const rock = this.rocks.get(id);
+    if (!rock) return;
+    rock.object.updateMatrix();
+    const pos = rock.far.geometry.getAttribute("position") as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      visit(_a.fromBufferAttribute(pos, i).applyMatrix4(rock.object.matrix));
+    }
+  }
+
   /** How far the rock's surface stands out of `face`'s plane. Null until the rock is drawn. */
   surfaceUnder(id: EntityId, face: FacePlace): FaceSurface | null {
     const rock = this.rocks.get(id);

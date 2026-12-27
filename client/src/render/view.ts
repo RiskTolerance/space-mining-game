@@ -31,6 +31,7 @@ import type { CameraAnchor, Model } from "./models";
 import { chosenWorld, Planet } from "./planet";
 import { type LightingQuality, PostProcess } from "./post";
 import { createRockTextures } from "./rock-textures";
+import type { ScreenOver } from "./screen-plane";
 import { ShipRenderer } from "./ships";
 import { Sky } from "./sky";
 import type { Switches } from "./switches";
@@ -100,6 +101,8 @@ export interface DrawnRock {
   resource: Resource;
   /** Where a line from `from` toward the centre meets the rock's surface. */
   surface(from: THREE.Vector3): THREE.Vector3 | undefined;
+  /** Calls `visit` with each corner of the rock's surface, which `visit` must not keep. */
+  eachCorner(visit: (at: THREE.Vector3) => void): void;
 }
 
 /** A picture for the cab's Camera screens: what a camera on a tug or the Meridian sees. */
@@ -554,6 +557,12 @@ export class View {
     return this.seated ? this.cab.aimedPart(cursor) : null;
   }
 
+  /** Where the screen named `name` is over the view; null for any other part. */
+  screenOver(name: string, seat: Seat): ScreenOver | null {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    return this.seated ? this.cab.screenOver(name, seat, clientWidth, clientHeight) : null;
+  }
+
   /** Lights the cab part named `name`, or none; `ready` is whether it can be used. */
   lightPart(name: string | null, ready = true): void {
     this.cab.parts.light(name, ready);
@@ -652,6 +661,7 @@ export class View {
       radius: object.scale.x,
       resource: object.userData.resource as Resource,
       surface: (from) => this.asteroids.surfacePoint(id, from),
+      eachCorner: (visit) => this.asteroids.eachCorner(id, visit),
     };
   }
 

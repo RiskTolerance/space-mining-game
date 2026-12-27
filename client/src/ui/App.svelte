@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { controls } from "../game/crew";
   import Banner from "./Banner.svelte";
   import BoardPanel from "./BoardPanel.svelte";
   import DebugPanel from "./DebugPanel.svelte";
@@ -20,14 +19,10 @@
   const hud = $derived(ui.hud);
   const me = $derived(hud.players.find((p) => p.id === hud.playerId) ?? null);
   const myShip = $derived(me ? (hud.ships.find((s) => s.id === me.ship) ?? null) : null);
-  const pilot = $derived(me !== null && myShip !== null && controls(myShip, me.id, "pilot"));
-  const cutter = $derived(me !== null && myShip !== null && controls(myShip, me.id, "cutter"));
   const seat = $derived(hud.seat ?? me?.seat ?? null);
   const docked = $derived(myShip?.dock === "docked");
   /** The stop is still on: once the Meridian is leaving, the crew has nothing left to do. */
   const working = $derived(hud.mission?.phase === "onStation");
-  /** The Meridian is between two stops, and the crew is in the shop. */
-  const betweenStops = $derived(hud.mission?.phase === "shop");
   /** The panel with the keyboard. The board and the shop show only in front, and alone. */
   const front = $derived(ui.panels.at(-1) ?? null);
   const wide = $derived(front === "board" || front === "shop");
@@ -36,7 +31,7 @@
   const onScreen = $derived(ui.panels.includes("screen"));
   /** The list of keys makes way for the repair panels, the systems page, the board and the shop. */
   const showKeys = $derived(
-    ui.showHelp && !ui.onRepair && !ui.showSystems && !ui.showBoard && !ui.showShop,
+    ui.keys.length > 0 && !ui.onRepair && !ui.showSystems && !ui.showBoard && !ui.showShop,
   );
 </script>
 
@@ -47,17 +42,11 @@
       <Markers markers={ui.markers} />
     {/if}
     {#if me && ui.panels.length === 0}
-      <Reticle locked={ui.pointerLocked} aimed={ui.aimed} />
+      <Reticle locked={ui.pointerLocked} aimed={ui.aimed} screen={ui.aimedScreen} />
     {/if}
 
     {#if showKeys}
-      <HelpPanel
-        seat={me ? seat : null}
-        {pilot}
-        {cutter}
-        docked={docked && working}
-        shop={betweenStops || (docked && working)}
-      />
+      <HelpPanel groups={ui.keys} seat={me ? seat : null} />
     {/if}
   {:else if ui.focus}
     <ScreenPanel {ui} focus={ui.focus} front={ui.panels.at(-1) === "screen"} />

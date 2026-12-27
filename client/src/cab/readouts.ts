@@ -1,5 +1,6 @@
 import type { Situation } from "../game/session";
 import type { Target } from "../game/targeting";
+import type { WayRound } from "../game/way-round";
 import { keyLabel } from "../input/key-map";
 import type { CrazeState } from "../net/protocol/CrazeState";
 import type { CutterState } from "../net/protocol/CutterState";
@@ -38,8 +39,11 @@ export interface KerfStretch {
 export interface Readouts {
   left: Readout | null;
   right: Readout | null;
-  /** Where the berth's way in lies from the crosshair, m, and those numbers in words. */
-  alignment: { right: number; up: number; lined: boolean; text: string } | null;
+  /**
+   * Where the berth's way in lies from the crosshair, m, and those numbers in
+   * words, or what to turn toward the bay before they mean anything (`off` is null).
+   */
+  alignment: { off: { right: number; up: number } | null; lined: boolean; text: string } | null;
   kerf: { stretches: KerfStretch[]; at: number; text: string } | null;
   /** What crazing an ice face has come to, or that the scanned face can be crazed. */
   craze: { text: string; tone: Tone } | null;
@@ -119,19 +123,19 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
             : standoff("FACE", data.target?.distance ?? 0, s.scan?.band ?? [0, 0]),
       };
     case "blocks":
+      if (!onScanned(data)) {
+        return { left: seat === "pilot" ? speed(data) : elsewhere(data), right: target(data) };
+      }
       return {
         left: seat === "pilot" ? speed(data) : offers(data),
-        right:
-          data.target?.asteroid.id === s.scan?.rock && data.target
-            ? standoff("FACE", data.target.distance, s.scan?.band ?? [0, 0])
-            : target(data),
+        right: standoff("FACE", data.target!.distance, s.scan?.band ?? [0, 0]),
       };
     case "despin": {
       const move = mustMoveRound(c);
       return {
         left: {
           label: "SPIN",
-          value: c.spin.toFixed(2),
+          value: c.spin.toFixed(c.spin < 10 ? 2 : 1),
           unit: "rad/s",
           foot: `NEXT ${c.spinAfterPulse.toFixed(2)}`,
           tone: c.spinAfterPulse < c.spin - 1e-3 ? "nominal" : "caution",
@@ -172,8 +176,25 @@ function numbers(data: CabData): Pick<Readouts, "left" | "right"> {
   }
 }
 
+/** Whether the rock at the crosshair is the one of the tug's last scan. */
+export function onScanned({ target: rock, s: { scan } }: CabData): boolean {
+  return rock !== null && rock.asteroid.id === scan?.rock;
+}
+
+/**
+ * How far off the scanned rock is while the crosshair is on another one, or on
+ * none: the keys still pick from the scanned rock's face.
+ */
+function elsewhere({ s, ship, scanned }: CabData): Readout | null {
+  if (!s.scan || !scanned) return null;
+  const blocks = `KEYS ${keyLabel("block1")} TO ${keyLabel("block3")}`;
+  const keys = s.scan.blocks.length > 0 ? blocks : CRAZE_SHORT[ship.cutting.crazeCheck ?? "ready"];
+  const foot = inBeam(scanned, s) ? keys : "OUT OF REACH";
+  return { label: "SCANNED", ...distance(scanned.distance), foot, tone: "ink" };
+}
+
 /** How many blocks the scanned face offers, or for shattered ice, how many faces its rock still has. */
-function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
+function offers({ s: { scan }, ship, target: rock, round }: CabData): Readout | null {
   if (!scan) return null;
   const check = ship.cutting.crazeCheck;
   if (scan.blocks.length > 0 || !check) {
@@ -188,14 +209,22 @@ function offers({ s: { scan }, ship, target: rock }: CabData): Readout | null {
   }
   const left = rock?.asteroid.id === scan.rock ? String(rock.asteroid.facesLeft) : "–";
   const tone = check === "ready" ? "nominal" : "ink";
-  return { label: "ICE FACES", value: left, unit: "", foot: CRAZE_SHORT[check], tone };
+  const foot = round ? roundShort(round) : CRAZE_SHORT[check];
+  return { label: "ICE FACES", value: left, unit: "", foot, tone };
+}
+
+/** The way round a rock to ice that can be crazed, or the key that scans it from there. */
+function roundShort({ way, degrees }: WayRound): string {
+  return degrees > 0 ? `${degrees}° ${way.toUpperCase()}` : `${keyLabel("scan")} SCANS`;
 }
 
 /** What the crew should know of an ice face next to the crosshair's own numbers. */
-function crazeLine({ s, ship, tasks, seat }: CabData): Readouts["craze"] {
+function crazeLine(data: CabData): Readouts["craze"] {
+  const { s, ship, tasks, seat } = data;
   const c = ship.cutting;
   const task = tasks[seat];
-  if (task === "blocks" && s.scan?.blocks.length && c.crazeCheck === "ready") {
+  const offered = task === "blocks" && onScanned(data);
+  if (offered && s.scan?.blocks.length && c.crazeCheck === "ready") {
     return { text: `${keyLabel("craze")} CRAZES THE WHOLE FACE`, tone: "nominal" };
   }
   if (!c.craze || (task !== "craze" && task !== "station")) return null;
@@ -299,19 +328,31 @@ function target({ s, target: rock, approach }: CabData): Readout | null {
   };
 }
 
+/**
+ * Which way to move, and how many whole metres, from `metres` off the spot
+ * into the band `lo` to `hi`; null inside the band. The windscreen, Main and
+ * the status line all take the move from here, so they agree.
+ */
+export function moveInto(
+  [lo, hi]: readonly [number, number],
+  metres: number,
+): { way: "back" | "close"; metres: string } | null {
+  if (metres < lo) return { way: "back", metres: Math.max(lo - metres, 1).toFixed(0) };
+  if (metres > hi) return { way: "close", metres: Math.max(metres - hi, 1).toFixed(0) };
+  return null;
+}
+
 /** The distance to a face against the band the cut needs held. */
-function standoff(label: string, metres: number, [lo, hi]: readonly [number, number]): Readout {
-  const foot =
-    metres < lo
-      ? `BACK ${Math.max(lo - metres, 1).toFixed(0)} m`
-      : metres > hi
-        ? `CLOSE ${Math.max(metres - hi, 1).toFixed(0)} m`
-        : `HOLD ${lo.toFixed(0)}–${hi.toFixed(0)}`;
+function standoff(label: string, metres: number, band: readonly [number, number]): Readout {
+  const move = moveInto(band, metres);
+  const [lo, hi] = band;
   return {
     label,
     ...distance(metres),
-    foot,
-    tone: metres < lo || metres > hi ? "caution" : "nominal",
+    foot: move
+      ? `${move.way === "back" ? "BACK" : "CLOSE"} ${move.metres} m`
+      : `HOLD ${lo.toFixed(0)}–${hi.toFixed(0)}`,
+    tone: move ? "caution" : "nominal",
   };
 }
 
@@ -323,7 +364,14 @@ export function holdBand(c: CutterState): [number, number] {
   return tight ? c.focalBand : c.band;
 }
 
-function alignment({ right, up }: Approach): Readouts["alignment"] {
+/** What a pilot does first about a nose or a view that lies across the way in, in two short lines. */
+export const TURN_IN: Record<NonNullable<Approach["across"]>, readonly [string, string]> = {
+  nose: ["POINT THE NOSE", "UP THE BAY"],
+  view: ["LOOK", "UP THE BAY"],
+};
+
+function alignment({ right, up, across: astray }: Approach): Readouts["alignment"] {
+  if (astray) return { off: null, lined: false, text: TURN_IN[astray].join(" ") };
   const across = Math.abs(right);
   const along = Math.abs(up);
   const metres = (m: number) => (m < 10 ? m.toFixed(1) : m.toFixed(0));
@@ -332,8 +380,7 @@ function alignment({ right, up }: Approach): Readouts["alignment"] {
     along >= 0.5 && `${metres(along)} m ${up > 0 ? "UP" : "DOWN"}`,
   ].filter(Boolean);
   return {
-    right,
-    up,
+    off: { right, up },
     lined: Math.hypot(right, up) <= LINED_UP,
     text: words.length > 0 ? words.join(" · ") : "LINED UP",
   };

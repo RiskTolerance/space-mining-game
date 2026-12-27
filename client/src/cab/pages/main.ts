@@ -16,6 +16,7 @@ import {
   mustMoveRound,
   REGIME,
 } from "../../ui/cutting";
+import type { Approach } from "../approach";
 import type { CabData, Task } from "../cab-data";
 import { type Drawing, INK, WEIGHT } from "../ink";
 import {
@@ -26,10 +27,12 @@ import {
   kerfOf,
   type KerfStretch,
   LINED_UP,
+  moveInto,
   pausedWord,
   POCKET_HOT,
   ROOF_LINED_UP,
   timeToGo,
+  TURN_IN,
 } from "../readouts";
 import { SOFTKEYS } from "../softkeys";
 import { statusOf } from "../status";
@@ -197,29 +200,13 @@ function docking(d: Drawing, { approach: a, s }: CabData): void {
   const limit = s.rules?.berthSpeed ?? 5;
   const { x, y, r } = RING;
   d.circle(x, y, r, INK.line, WEIGHT.mid);
-  d.circle(x, y, (r * LINED_UP) / RING_METRES + 17, INK.line, WEIGHT.hair);
-  for (const [dx, dy] of [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ] as const) {
-    d.line([x + dx * 14, y + dy * 14, x + dx * (r + 10), y + dy * (r + 10)], INK.line, WEIGHT.hair);
-  }
-  const place = (right: number, up: number): [number, number] => {
-    const out = Math.max(Math.hypot(right, up) / RING_METRES, 1) * RING_METRES;
-    return [x + (right / out) * r, y - (up / out) * r];
-  };
-  const [bx, by] = place(a.right, a.up);
-  // Where the way in will be in four seconds if the tug keeps drifting.
-  const [cx, cy] = place(a.right - a.driftRight * 4, a.up - a.driftUp * 4);
-  if (Math.hypot(cx - bx, cy - by) > 4) {
-    d.line([bx, by, cx, cy], INK.dim, WEIGHT.thin, [8, 6]);
+  if (a.across) {
+    const words = { cap: MAIN.text, align: "center", maxWidth: 2 * r - 24 } as const;
+    TURN_IN[a.across].forEach((line, i) => d.text(line, x, y - 7 + i * 34, words));
+  } else {
+    wayIn(d, a);
   }
   if (a.roll !== null) roofs(d, a.roll);
-  const lined = Math.hypot(a.right, a.up) <= LINED_UP;
-  const color = lined ? INK.nominal : INK.accent;
-  d.shape([bx, by - 17, bx + 17, by, bx, by + 17, bx - 17, by], color, WEIGHT.bold);
 
   const fast = a.closing > limit;
   figure(
@@ -243,7 +230,33 @@ function docking(d: Drawing, { approach: a, s }: CabData): void {
     TOP,
     { align: "right", width: 180 },
   );
-  // How far the way in lies to each side; the ring shows it too.
+}
+
+/** Where the way in lies to each side of the tug, in the docking ring and in numbers beside it. */
+function wayIn(d: Drawing, a: Approach): void {
+  const { x, y, r } = RING;
+  d.circle(x, y, (r * LINED_UP) / RING_METRES + 17, INK.line, WEIGHT.hair);
+  for (const [dx, dy] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    d.line([x + dx * 14, y + dy * 14, x + dx * (r + 10), y + dy * (r + 10)], INK.line, WEIGHT.hair);
+  }
+  const place = (right: number, up: number): [number, number] => {
+    const out = Math.max(Math.hypot(right, up) / RING_METRES, 1) * RING_METRES;
+    return [x + (right / out) * r, y - (up / out) * r];
+  };
+  const [bx, by] = place(a.right, a.up);
+  // Where the way in will be in four seconds if the tug keeps drifting.
+  const [cx, cy] = place(a.right - a.driftRight * 4, a.up - a.driftUp * 4);
+  if (Math.hypot(cx - bx, cy - by) > 4) {
+    d.line([bx, by, cx, cy], INK.dim, WEIGHT.thin, [8, 6]);
+  }
+  const lined = Math.hypot(a.right, a.up) <= LINED_UP;
+  const color = lined ? INK.nominal : INK.accent;
+  d.shape([bx, by - 17, bx + 17, by, bx, by + 17, bx - 17, by], color, WEIGHT.bold);
   const sides = [
     [a.right, "RIGHT", "LEFT"],
     [a.up, "UP", "DOWN"],
@@ -298,7 +311,8 @@ function roofs(d: Drawing, roll: number): void {
 }
 
 /** Under way: speed against the limit, and which way the tug drifts from its nose. */
-function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
+function flight(d: Drawing, data: CabData): void {
+  const { s, ship, target, approach } = data;
   const own = s.ownShip;
   if (!own) return;
   const speed = own.velocity.length();
@@ -326,7 +340,7 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
         foot: `${formatTonnes(target.asteroid.remaining)} t LEFT`,
         tone: "dim",
       }
-    : { label: "ROCK", value: "–", foot: "NONE IN SIGHT", tone: "dim" };
+    : nearestRock(data);
   figure(d, rock, right, TOP, { align: "right", width: 180 });
   if (approach) {
     const berth = { label: "TO THE BERTH", ...distance(approach.distance) };
@@ -353,6 +367,13 @@ function flight(d: Drawing, { s, ship, target, approach }: CabData): void {
   else d.shape(mark, INK.accent, WEIGHT.mid);
 }
 
+/** The nearest rock worth cutting, for a crew with none in sight. */
+function nearestRock({ prospect }: CabData): FigureText {
+  if (!prospect) return { label: "ROCK", value: "–", foot: "NONE IN SIGHT", tone: "dim" };
+  const foot = RESOURCE_INFO[prospect.asteroid.resource].name.toUpperCase();
+  return { label: "NEAREST ROCK", ...distance(prospect.distance), foot, tone: "dim" };
+}
+
 /** The pilot's part of a cut: to hold the tug in the band the cut needs. */
 function station(d: Drawing, data: CabData): void {
   const { s, ship, target } = data;
@@ -360,18 +381,15 @@ function station(d: Drawing, data: CabData): void {
   const cutting = c.mode === "kerf" || c.mode === "crazing";
   const metres = cutting ? c.standoff : (target?.distance ?? 0);
   const band = cutting ? holdBand(c) : (s.scan?.band ?? [0, 0]);
-  const held = metres >= band[0] && metres <= band[1];
-  const move =
-    metres < band[0]
-      ? `BACK OFF ${(band[0] - metres).toFixed(0)} m`
-      : `CLOSE IN ${(metres - band[1]).toFixed(0)} m`;
+  const move = moveInto(band, metres);
+  const way = move?.way === "back" ? "BACK OFF" : "CLOSE IN";
   figure(
     d,
     {
       label: cutting ? "TO THE SPOT" : "TO THE FACE",
       ...distance(metres),
-      foot: held ? "HOLD IT HERE" : move,
-      tone: held ? "nominal" : "caution",
+      foot: move ? `${way} ${move.metres} m` : "HOLD IT HERE",
+      tone: move ? "caution" : "nominal",
     },
     MARGIN,
     TOP,
@@ -549,7 +567,8 @@ function craze(d: Drawing, data: CabData): void {
 function despin(d: Drawing, { ship, s }: CabData): void {
   const c = ship.cutting;
   const slows = c.spinAfterPulse < c.spin - 1e-3;
-  figure(d, { label: "SPIN", value: c.spin.toFixed(2), unit: "rad/s" }, MARGIN, TOP, { cap: 40 });
+  const spin = { label: "SPIN", value: c.spin.toFixed(2), unit: "rad/s" };
+  figure(d, spin, MARGIN, TOP, { cap: 40, width: 260 });
   figure(
     d,
     {
@@ -585,8 +604,7 @@ function blocks(d: Drawing, data: CabData): void {
   if (!scan) return;
   const right = d.width - MARGIN;
   const check = data.ship.cutting.crazeCheck;
-  const rock = data.target?.asteroid;
-  const left = rock?.id === scan.rock ? rock.facesLeft : null;
+  const left = data.scanned?.asteroid.facesLeft ?? null;
   if (scan.blocks.length === 0) {
     const words = { cap: MAIN.text, color: INK.dim };
     d.text("THE FACE IS SHATTERED: NO CLEAN BLOCKS", MARGIN, TOP + 24, {
@@ -701,12 +719,14 @@ function catching(d: Drawing, { ship, s }: CabData): void {
 }
 
 /** Nothing on the beam: the rock in sight, against the reach of the scanners. */
-function search(d: Drawing, { target, s }: CabData): void {
+function search(d: Drawing, data: CabData): void {
+  const { target, s, prospect } = data;
   const reach = target?.reach ?? s.rules?.beamRange ?? 100;
   if (!target) {
     d.text("NO ROCK IN SIGHT", MARGIN, TOP + 40, { cap: 24, color: INK.dim });
     const style = { cap: MAIN.text, color: INK.dim };
     d.text("LOOK AT A ROCK WITHIN 3.5 km", MARGIN, TOP + 80, style);
+    if (prospect) figure(d, nearestRock(data), MARGIN, TOP + 126, { width: 260 });
     return;
   }
   const ready = target.inRange && target.inArc;

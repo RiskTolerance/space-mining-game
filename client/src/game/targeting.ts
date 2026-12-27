@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 
 import type { AsteroidState } from "../net/protocol/AsteroidState";
 import type { EntityId } from "../net/protocol/EntityId";
+import { wanted, workedOut } from "./errand";
 import type { AsteroidField } from "./field";
 import type { Situation } from "./session";
 
@@ -36,18 +37,35 @@ export interface LaserReach {
 /** Finds where a drawn rock's surface is nearest `from` (world), if the rock is drawn. */
 export type RockSurface = (rock: EntityId, from: Vector3) => Vector3 | undefined;
 
-/**
- * The rock the laser is on or could be put on: for the cutter, whatever the
- * line of sight picks out; for a pilot with a cutter aboard, only the rock
- * being cut.
- */
-export function findTarget(
-  { flying, ownShip, myShip, rules, canCut, systems }: Situation,
+/** The rocks the cab's readouts are about. */
+export interface Rocks {
+  /**
+   * The rock the laser is on, or else the one the player's line of sight picks
+   * out. A pilot with a cutter aboard has a target too, to fly by: whatever
+   * puts the beam to work asks `Situation.canCut` first.
+   */
+  target: Target | null;
+  /** The rock of our tug's last scan, whose blocks the cutter's keys pick, wherever the player looks. */
+  scanned: Target | null;
+  /** The nearest rock with something left that the Meridian still needs, wherever the player looks. */
+  prospect: Target | null;
+}
+
+/** Another rock has to be this much nearer to become the prospect, so the prospect doesn't flick between two. */
+const NEARER = 0.85;
+
+/** `was` is the prospect at the last look. */
+export function findRocks(
+  s: Situation,
   field: AsteroidField,
   sight: { forward(): Vector3 },
   surface: RockSurface,
-): Target | null {
-  if (!flying || !ownShip || !myShip || !rules) return null;
+  was: EntityId | null,
+): Rocks {
+  const { flying, ownShip, myShip, rules, systems, scan } = s;
+  if (!flying || !ownShip || !myShip || !rules) {
+    return { target: null, scanned: null, prospect: null };
+  }
   // Range and arc are measured from the tug's cutting head.
   const head = new Vector3()
     .fromArray(rules.cuttingHead)
@@ -64,15 +82,29 @@ export function findTarget(
     arc: rules.laserArc,
     nose: new Vector3(0, 0, -1).applyQuaternion(ownShip.orientation),
   };
-  if (!canCut && job === null) return null;
-  const target = pickTarget(field, head, sight.forward(), laser, job);
-  if (!target || (!canCut && target.asteroid.id !== job)) return null;
   // Measured to the rock as drawn, as the server measures it, not to its
   // bounding sphere: a long rock's side can be well inside that.
-  const drawn = surface(target.asteroid.id, head);
-  if (!drawn) return target;
-  const distance = drawn.distanceTo(head);
-  return { ...target, distance, inRange: distance <= laser.range };
+  const measured = (rock: Target | null): Target | null => {
+    const drawn = rock && surface(rock.asteroid.id, head);
+    if (!drawn) return rock;
+    const distance = drawn.distanceTo(head);
+    return { ...rock, distance, inRange: distance <= laser.range };
+  };
+  const target = measured(pickTarget(field, head, sight.forward(), laser, job));
+  let prospect: Target | null = null;
+  let least = Infinity;
+  for (const { state } of field.asteroids.values()) {
+    if (workedOut(state) || !wanted(s, state)) continue;
+    const seen = seenFrom(head, state, laser);
+    const score = seen.distance * (state.id === was ? NEARER : 1);
+    if (score < least) [prospect, least] = [seen, score];
+  }
+  if (!scan || target?.asteroid.id === scan.rock) {
+    return { target, scanned: scan && target, prospect };
+  }
+  const rock = field.asteroids.get(scan.rock);
+  const scanned = measured(rock ? seenFrom(head, rock.state, laser) : null);
+  return { target, scanned, prospect };
 }
 
 /**
@@ -90,28 +122,21 @@ export function pickTarget(
   laser: LaserReach,
   current: EntityId | null,
 ): Target | null {
-  const pos = new Vector3();
   const dir = new Vector3();
   let best: Target | null = null;
   let bestScore = Infinity;
 
   for (const { state: a } of field.asteroids.values()) {
-    pos.fromArray(a.position);
-    const centreDistance = pos.distanceTo(head);
-    const distance = Math.max(centreDistance - a.radius, 0);
-    const inRange = distance <= laser.range;
+    const target = seenFrom(head, a, laser);
+    const { distance, inRange, inArc } = target;
     const close = distance <= laser.close;
     if (!inRange && distance > SCAN_RANGE) continue;
-
-    dir.subVectors(pos, head).normalize();
-    // Same test as the server: the angle off the nose to the rock's nearest edge.
-    const inArc =
-      centreDistance <= a.radius ||
-      angleBetween(dir, laser.nose) - Math.asin(a.radius / centreDistance) <= laser.arc;
-    const target = { asteroid: a, distance, inRange, reach: laser.range, inArc };
     if (a.id === current && inRange && inArc) return target;
 
     // Angle from the line of sight to the rock's nearest edge.
+    dir.fromArray(a.position).sub(head);
+    const centreDistance = dir.length();
+    dir.normalize();
     const angle = Math.max(
       Math.acos(Math.min(Math.max(dir.dot(aim), -1), 1)) - Math.atan2(a.radius, centreDistance),
       0,
@@ -125,6 +150,22 @@ export function pickTarget(
     }
   }
   return best;
+}
+
+/** Rock `asteroid` from the cutting head at `head`, measured to the rock's bounding sphere. */
+function seenFrom(
+  head: Vector3,
+  asteroid: AsteroidState,
+  { range, arc, nose }: LaserReach,
+): Target {
+  const to = new Vector3().fromArray(asteroid.position).sub(head);
+  const centre = to.length();
+  const distance = Math.max(centre - asteroid.radius, 0);
+  // Same test as the server: the angle off the nose to the rock's nearest edge.
+  const inArc =
+    centre <= asteroid.radius ||
+    angleBetween(to.normalize(), nose) - Math.asin(asteroid.radius / centre) <= arc;
+  return { asteroid, distance, inRange: distance <= range, reach: range, inArc };
 }
 
 function angleBetween(a: Vector3, b: Vector3): number {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { RESOURCE_INFO } from "../game/resources";
-  import { FACE, URGENT, WAYPOINT } from "./marks";
+  import { FACE, PROSPECT, URGENT, WAYPOINT } from "./marks";
   import type { MarkerView } from "./state.svelte";
 
   let { markers }: { markers: MarkerView } = $props();
@@ -44,7 +44,7 @@
   </svg>
 {/snippet}
 
-<!-- Words under a mark, or over it, `gap` pixels from its middle. -->
+<!-- Words that start `gap` pixels under the middle of a mark. -->
 {#snippet words(
   at: { x: number; y: number },
   gap: number,
@@ -58,10 +58,7 @@
     style:transform="translate({at.x}px, {at.y + gap}px)"
   >
     <div
-      class={[
-        "-translate-x-1/2 text-center font-readout text-xs whitespace-nowrap text-shadow-mark",
-        gap < 0 && "-translate-y-full",
-      ]}
+      class="-translate-x-1/2 text-center font-readout text-xs whitespace-nowrap text-shadow-mark"
     >
       <div style:color>{label}</div>
       {#if hint}<div style:color={hintColor}>{hint}</div>{/if}
@@ -79,7 +76,7 @@
   {@const b = markers.block}
   <!-- A freed block: tighter corners than a rock's. -->
   {@render mark(b, corners(b.size, 8), BLOCK_COLOR[b.state], 1.5)}
-  {@render words(b, -b.size / 2 - 6, b.label, b.color)}
+  {@render words({ x: b.x, y: b.top }, 0, b.label, b.color)}
 {/if}
 
 {#if markers.capture}
@@ -111,6 +108,13 @@
   {@const r = w.urgent ? URGENT : WAYPOINT}
   {@render mark(w, `M0 ${-r}L${r} 0L0 ${r}L${-r} 0Z`, "var(--color-nominal)", w.urgent ? 3 : 2)}
   {@render words(w, w.words, w.label, "var(--color-nominal)")}
+{/if}
+
+{#if markers.prospect}
+  {@const p = markers.prospect}
+  <!-- The nearest rock worth cutting: a small rock's corners round a dot. -->
+  {@render mark(p, `${corners(2 * PROSPECT, 5)}M-1 0H1`, p.color)}
+  {@render words(p, p.words, p.label, p.color)}
 {/if}
 
 {#each markers.faces as face (face.number)}

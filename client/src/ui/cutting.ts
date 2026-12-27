@@ -47,7 +47,7 @@ export const CRAZE_CHECK: Record<CrazeCheck, string> = {
   ready: "Craze the whole face · loose ice for the drones",
   noDrones: "The Meridian has no ice drones at this stop",
   noFacesLeft: "Every face of this rock is cracked",
-  alreadyCracked: `This face is cracked · ${keyLabel("scan")} scans another side`,
+  alreadyCracked: "Too near a cracked face · try another rock",
   taken: "The other tug is crazing this face",
 };
 
@@ -71,7 +71,7 @@ export const REGIME: Record<Regime, { word: string; cue: string; tone: Tone }> =
   },
   dross: {
     word: "Dross",
-    cue: "▲ The melt refreezes · tighten the spot or close in",
+    cue: "▲ The melt refreezes · tighten the spot",
     tone: "caution",
   },
   window: { word: "In the window", cue: "Hold it here", tone: "ok" },

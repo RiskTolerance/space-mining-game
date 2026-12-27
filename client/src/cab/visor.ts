@@ -172,7 +172,7 @@ function middleOf({ x, y, width, height }: Box): [number, number] {
 }
 
 /** Draws every readout; `ink` spans the canvas, with the crosshair in its middle. */
-function draw(ink: Ink, readouts: Readouts, overCab: Behind): void {
+export function draw(ink: Ink, readouts: Readouts, overCab: Behind): void {
   ink.clear();
   ink.ctx.save();
   ink.ctx.translate(VISOR_HALF, VISOR_HALF);
@@ -204,7 +204,7 @@ function number(ink: Ink, r: Readout, box: Box, align: "left" | "right"): void {
   const x = align === "left" ? box.x : box.x + box.width;
   const tone = TONES[r.tone];
   ink.text(r.label, x, box.y + 11, { cap: 10, align, maxWidth: box.width });
-  ink.number(r.value, r.unit, x, box.y + 43, { cap: 20, align });
+  ink.number(r.value, r.unit, x, box.y + 43, { cap: 20, align, maxWidth: box.width });
   const caution = r.tone === "caution" && r.foot !== "";
   const room = box.width - (caution ? 13 : 0);
   const foot = { cap: 10, color: tone, align, maxWidth: room } as const;
@@ -213,20 +213,22 @@ function number(ink: Ink, r: Readout, box: Box, align: "left" | "right"): void {
   if (caution) ink.diamond(align === "left" ? x + 5 : x - width - 8, box.y + 60, 4.5, tone);
 }
 
-/** The docking scale: its pointer is where the way in lies, sideways, from the crosshair. */
-function scale(ink: Ink, { right, lined, text }: NonNullable<Readouts["alignment"]>): void {
-  const half = SCALE.width / 2;
+/** The docking scale and its words: the pointer is where the way in lies, sideways, from the crosshair. */
+function scale(ink: Ink, { off, lined, text }: NonNullable<Readouts["alignment"]>): void {
   const color = lined ? INK.nominal : INK.ink;
-  for (let i = -3; i <= 3; i++) {
-    const x = (i / 3) * half;
-    ink.line([x, SCALE.y, x, SCALE.y + (i === 0 ? 11 : 6)], INK.ink, 1.5);
+  if (off) {
+    const half = SCALE.width / 2;
+    for (let i = -3; i <= 3; i++) {
+      const x = (i / 3) * half;
+      ink.line([x, SCALE.y, x, SCALE.y + (i === 0 ? 11 : 6)], INK.ink, 1.5);
+    }
+    const x = Math.min(Math.max(off.right / SCALE_REACH, -1), 1) * half;
+    const y = SCALE.y + 13;
+    ink.solid(
+      [x, y, x + 6, y + 9, x - 6, y + 9],
+      Math.abs(off.right) <= LINED_UP ? INK.nominal : INK.accent,
+    );
   }
-  const x = Math.min(Math.max(right / SCALE_REACH, -1), 1) * half;
-  const y = SCALE.y + 13;
-  ink.solid(
-    [x, y, x + 6, y + 9, x - 6, y + 9],
-    Math.abs(right) <= LINED_UP ? INK.nominal : INK.accent,
-  );
   ink.text(text, 0, SCALE_TEXT.y + SCALE_TEXT.height, {
     cap: 11,
     color,
